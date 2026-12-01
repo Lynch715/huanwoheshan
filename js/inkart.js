@@ -387,5 +387,5 @@ var INKART = (function () {
     canvas.dataset.painted = '1';
   }
 
-  return { get, count, warm, cityArt, BOX, SR, brush, wash, rng, scene };
+  return { get, count, warm, cityArt, BOX, SR, brush, wash, peak, rng, scene };
 })();

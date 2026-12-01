@@ -11,10 +11,11 @@ var AI = (function () {
   const MARCHES_PER_SEASON = 2;
   const AI_ASSAULT = 0.8;      // 攻电脑城池时，军力达到城防的倍数即敢攻（原 0.9）
 
-  function turn(f) {
+  function turn(f, marches) {
     const F = GAME.fac(f);
     if (!F.alive) return;
     const cities = GAME.citiesOf(f);
+    if (f === S().player) GAME.classifySupplies();
     if (f === S().player && GAME.seasonPulses(1)) {
       governSong(F);
       seekRespite(F, cities);
@@ -24,7 +25,10 @@ var AI = (function () {
     const roster = () => officers ??= S().generals.filter(g => g.f === f);
     fillDeputies(f, S().armies, roster);
     if (f === 'rebel' && !cities.length) {
-      for (let i = GAME.seasonPulses(MARCHES_PER_SEASON); i > 0; i--) rebelArmies();
+      for (let i = 0; i < GAME.seasonPulses(MARCHES_PER_SEASON); i++) {
+        if (marches) marches.push({ time: GAME.seasonPulseTime(MARCHES_PER_SEASON, i), march: rebelArmies });
+        else rebelArmies();
+      }
       return;
     }
     research(f);
@@ -33,7 +37,7 @@ var AI = (function () {
     if (f === S().player) dismissForDebt(F, cities, enemies);
     economy(f, cities, enemies, roster);
     const declared = f !== 'rebel' && diplomacy(f, enemies);
-    military(f, cities, declared ? enemiesOf(f) : enemies, roster);
+    military(f, cities, declared ? enemiesOf(f) : enemies, roster, marches);
   }
 
   function maintainUnits(F) {
@@ -181,7 +185,7 @@ var AI = (function () {
 
   function prisonersTurn() {
     for (const g of S().generals) {
-      if (g.status !== 'captive' || g.capBy === S().player || !GAME.fac(g.capBy)?.alive) continue;
+      if (g.status !== 'captive' || g.capT === S().T || g.capBy === S().player || !GAME.fac(g.capBy)?.alive) continue;
       if (g.f === S().player) {
         if (typeof COURT !== 'undefined') COURT.ensure(g);
         if (!(g.hist && g.loyal) && rand() < 0.05) GAME.defectCaptive(g);
@@ -259,7 +263,7 @@ var AI = (function () {
   function governCities(cities, roster) {
     const vacancies = cities.filter(c => c.governor == null);
     if (!vacancies.length) return;
-    const civil = roster().filter(g => g.status === 'idle' && g.zheng >= g.tong)
+    const civil = roster().filter(g => GAME.availableIdle(g) && g.zheng >= g.tong)
       .sort((a, b) => b.zheng - a.zheng);
     if (!civil.length) return;
     vacancies.sort((a, b) => b.pop - a.pop);
@@ -536,7 +540,7 @@ var AI = (function () {
   function fillDeputies(f, armies, roster) {
     const vacancies = armies.filter(a => a.f === f && a.frontier == null && a.gen != null && a.deputy == null);
     if (!vacancies.length) return;
-    const idle = roster().filter(g => g.status === 'idle' && !(g.wound > 0));
+    const idle = roster().filter(g => GAME.availableIdle(g) && !(g.wound > 0));
     const civilian = idle.filter(GAME.civil);
     const military = idle.filter(g => !GAME.civil(g));
     for (const a of vacancies) {
@@ -553,7 +557,7 @@ var AI = (function () {
     }
   }
 
-  function military(f, cities, enemies, roster) {
+  function military(f, cities, enemies, roster, marches) {
     const F = GAME.fac(f);
     const atWarNow = enemies.length > 0;
     const fightSong = f !== S().player && f !== 'rebel' && enemies.includes(S().player);
@@ -571,7 +575,7 @@ var AI = (function () {
     const defending = atWarNow && shoreUpDefenses(f, cities);
     const lead = () => {
       let best;
-      for (const g of roster()) if (g.status === 'idle' && !(g.wound > 0) && (!best || g.tong > best.tong)) best = g;
+      for (const g of roster()) if (GAME.availableIdle(g) && !(g.wound > 0) && (!best || g.tong > best.tong)) best = g;
       return best;
     };
     // 组建
@@ -596,16 +600,29 @@ var AI = (function () {
       if (g && g.tong > g.zheng - 10) GAME.setArmyGeneral(a.id, g.id);
     }
     fillDeputies(f, armies, roster);
-    const es = new Set(enemies);
-    const finalSiege = fightSong && rules.finalSiegeInterval && GAME.citiesOf(S().player).length <= rules.finalSiegeCities;
-    const ctx = { f, es, finalSiege, defending, eCities: S().cities.filter(c => es.has(c.f) && !protectedTown(c, f)), eArmies: S().armies.filter(o => es.has(o.f) && o.frontier == null && !protectedTown(GAME.cityAt(o.tile), f)),
-      frontier: undefined, rules, fightSong, focusSong: focusesOnSong(f) };
-    for (let round = 0; round < sorties; round++) for (const a of armies) {
-      if (!S().armies.includes(a) || S()._defQ?.some(item => item.aid === a.id)) continue;
-      if (round && a.mp > 0 && a.aiGoal == null) continue;
-      a.mp = GAME.armyMP(a) / GAME.mpFactor();
-      ctx.time = GAME.seasonPulseTime(rate, round);
-      try { armyAct(a, cities, enemies, ctx); } catch (e) { console.error('AI army', e); }
+    for (let round = 0; round < sorties; round++) {
+      const time = GAME.seasonPulseTime(rate, round);
+      const march = () => {
+        if (!GAME.fac(f).alive) return;
+        // 别国可能刚打下一城，续发的军令须重查城主和前线所在。
+        const home = marches ? GAME.citiesOf(f) : cities;
+        const foes = marches ? enemiesOf(f) : enemies;
+        const es = new Set(foes);
+        const threatensSong = f !== S().player && f !== 'rebel' && es.has(S().player);
+        const finalSiege = threatensSong && rules.finalSiegeInterval && GAME.citiesOf(S().player).length <= rules.finalSiegeCities;
+        const ctx = { f, time, es, finalSiege, defending, rules, fightSong: threatensSong,
+          eCities: S().cities.filter(c => es.has(c.f) && !protectedTown(c, f)),
+          eArmies: S().armies.filter(o => es.has(o.f) && o.frontier == null && !protectedTown(GAME.cityAt(o.tile), f)),
+          focusSong: focusesOnSong(f), supplied: GAME.supplyForMarch(f) };
+        for (const a of armies) {
+          if (!S().armies.includes(a) || S()._defQ?.some(item => item.aid === a.id)) continue;
+          if (round && a.mp > 0 && a.aiGoal == null) continue;
+          a.mp = GAME.armyMP(a) / GAME.mpFactor();
+          try { armyAct(a, home, foes, ctx); } catch (e) { console.error('AI army', e); }
+        }
+      };
+      if (marches) marches.push({ time, march });
+      else march();
     }
   }
 
@@ -660,14 +677,16 @@ var AI = (function () {
     const front = horde ? facCampaignFront(f, ctx.es) : ctx.focusSong ? S().player : null;
     const otherFront = owner => front && owner !== front ? (horde ? 15 : 8) : 0;
     let goal = null;
-    const worn = avg < (horde ? 32 : rules?.retreat ?? 45) || a.morale < (horde ? 20 : rules?.morale ?? 30);
+    const shortOfFood = a.supplySince != null && !ctx.supplied(a.tile);
+    const worn = avg < (horde ? 32 : rules?.retreat ?? 45) || a.morale < (horde ? 20 : rules?.morale ?? 30) ||
+      shortOfFood && (avg < 75 || a.morale < 55);
     const undermanned = rules && a.units.length <= 2 && a.units.length < GAME.armyCap(a) / 2;
     if (worn || undermanned) {
       // 围城不退：兵员和士气尚能一战，且紧邻的电脑城池守备已弱，方可续攻。
-      const pressOn = !undermanned && f !== S().player && avg >= 30 && a.morale >= 15 &&
+      const pressOn = !undermanned && a.supplySince == null && f !== S().player && avg >= 30 && a.morale >= 15 &&
         ctx.eCities.find(c => ctx.es.has(c.f) && c.f !== S().player && c.f !== 'rebel' &&
           GEO.dist(c.tile, a.tile) === 1 && !(a.badTargets?.[c.id] > S().T) && oddsAgainst(c.tile) * AI_ASSAULT <= 1);
-      const c = pressOn || nearestOwnCity(a, cities, !!rules);
+      const c = pressOn || nearestOwnCity(a, cities, shortOfFood || !!rules);
       if (c && c.tile !== a.tile) goal = c.tile;
       else return;
     } else if (enemies.length) {
@@ -679,7 +698,7 @@ var AI = (function () {
         if (ctx.fightSong && !siegeReady(GAME.cityAt(o.tile), ctx)) continue;
         if (d > 4 && !cities.some(c => GEO.dist(c.tile, o.tile) <= 3)) continue;
         const risk = oddsAgainst(o.tile);
-        const score = d + risk + otherFront(o.f);
+        const score = d + risk + otherFront(o.f) + (ctx.supplied(o.tile) ? 0 : 2);
         if (risk < 1.15 && score < td) { td = score; threat = o; }
       }
       // 进攻目标城市
@@ -699,14 +718,19 @@ var AI = (function () {
         const north = f === 'jin' && border && S().T < 20 ? rules.northPush : 0;
         const weakness = border && c.recentCapture && S().T - c.recentCapture.t < rules.reconquest ? (100 - c.loyalty) * rules.unrestWeight : 0;
         const score = d + def / 15 * (border ? rules.defenseWeight : 1) - (c.cap ? 3 : 0) -
-          north - weakness - (reconquest ? 8 : 0) + otherFront(c.f);
+          north - weakness - (reconquest ? 8 : 0) + otherFront(c.f) + (ctx.supplied(c.tile) ? 0 : 2);
         if (score < best) { best = score; tgt = c; }
       }
       if (threat && (!tgt || td < GEO.dist(tgt.tile, a.tile) + oddsAgainst(tgt.tile) + otherFront(tgt.f) - (horde ? 4 : 0))) goal = threat.tile;
       else if (tgt) goal = tgt.tile;
       else {
+        if (ctx.fightSong && avg >= 65 && a.morale >= 65 && ctx.supplied(a.tile)) {
+          const intruder = ctx.eArmies.find(o => o.f === S().player && S().armies.includes(o) && GEO.dist(o.tile, a.tile) <= 4 &&
+            GAME.tileOwner(o.tile) !== o.f);
+          if (intruder) goal = GAME.supplyChoke(a, intruder, ctx.supplied);
+        }
         // 集结于前线城市
-        if (ctx.frontier === undefined) {
+        if (goal == null && ctx.frontier === undefined) {
           let fr0 = null, fd = 1e9;
           for (const c of cities) {
             let ed = 1e9;
@@ -716,7 +740,7 @@ var AI = (function () {
           ctx.frontier = fr0;
         }
         const fr = ctx.frontier;
-        if (fr && fr.tile !== a.tile && !GAME.armyAt(fr.tile)) goal = fr.tile;
+        if (goal == null && fr && fr.tile !== a.tile && !GAME.armyAt(fr.tile)) goal = fr.tile;
       }
     } else {
       let site = null, sd = 6;
@@ -729,7 +753,7 @@ var AI = (function () {
     }
     if (goal == null) return;
     if (a.aiGoal !== goal || !a.path || !a.path.length) {
-      const p = GAME.findPath(a, goal, 2500);
+      const p = GAME.findPath(a, goal, 2500, ctx.supplied);
       if (!p) {
         a.badTargets = a.badTargets || {};
         const c = GAME.cityAt(goal); if (c) a.badTargets[c.id] = S().T + 2;

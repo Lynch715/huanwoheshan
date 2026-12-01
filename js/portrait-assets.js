@@ -37,3 +37,6 @@ PORTRAIT_ASSETS.push(
   "generic/turkic_female_military_middle_2", "generic/turkic_female_military_young_1", "generic/turkic_female_military_young_2", "generic/viet_female_civil_middle_1", "generic/viet_female_civil_middle_2", "generic/viet_female_civil_young_1", "generic/viet_female_civil_young_2", "generic/viet_female_military_middle_1",
   "generic/viet_female_military_middle_2", "generic/viet_female_military_young_1", "generic/viet_female_military_young_2", "japan_北条政子", "japan_巴御前", "song_李清照", "song_梁红玉"
 );
+
+// 第 34 批宗室画像。
+PORTRAIT_ASSETS.push("emperor_赵桓", "emperor_韦太后");

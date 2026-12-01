@@ -32,6 +32,10 @@ var COURT = (function () {
   const STANCE_NAME = { war: '主战', peace: '主和', mid: '中立' };
   const serving = g => g?.f === P() && ['idle', 'army', 'gov', 'court'].includes(g.status);
   const regent = { id: -21, name: '谢道清', title: '寿和太后', birth: 1210, female: true, f: 'song', art: 'emperor_谢道清', zhi: 81, zheng: 86, tong: 40, wu: 30 };
+  const ER_SHENG = {
+    qin: { id: -22, name: '赵桓', title: '钦宗', birth: 1100, f: 'song', art: 'emperor_赵桓', zheng: 60, wu: 30 },
+    wei: { id: -23, name: '韦氏', title: '韦太后', birth: 1080, female: true, f: 'song', art: 'emperor_韦太后', zheng: 65, wu: 30 },
+  };
 
   function init() {
     const s = S();
@@ -39,7 +43,7 @@ var COURT = (function () {
     if (s.court) { s.court.clan ??= clan; s.court.regency ??= false; return; }
     s.court = { auth: 55, lean: -20, offices: {}, emp: 0, wins: 0, losses: 0, lastEv: -9, log: [], commandReleased: false, regency: false, clan };
     // 开局朝臣
-    const byName = n => s.generals.find(g => g.name === n && g.f === P() && g.status === 'idle');
+    const byName = n => s.generals.find(g => g.name === n && g.f === P() && GAME.availableIdle(g));
     const put = (o, n) => { const g = byName(n); if (g) assign(o, g.id); };
     put('zaixiang', '秦桧'); put('shumi', '张浚'); put('hanlin', '赵鼎');
   }
@@ -83,7 +87,7 @@ var COURT = (function () {
   function assign(k, gid) {
     const c = S().court;
     const g = GAME.gen(gid);
-    if (!g || g.f !== P()) return false;
+    if (!g || g.busy || g.f !== P()) return false;
     GAME.unassign(gid);
     const old = holder(k); if (old) { old.status = 'idle'; old.loc = null; }
     c.offices[k] = gid; g.status = 'court'; g.loc = k;
@@ -419,7 +423,7 @@ var COURT = (function () {
   };
   function register() { if (typeof EVENTS !== 'undefined') Object.assign(EVENTS.DEFS, DEFS); }
   register();
-  return { candidates, OFFICES, EMPERORS, STANCE_NAME, init, ensure, emperor, regency, updateEmperorArt, reignNote, holder, assign, vacate, bonus, officeOf, officeScore,
+  return { candidates, OFFICES, EMPERORS, ER_SHENG, STANCE_NAME, init, ensure, emperor, regency, updateEmperorArt, reignNote, holder, assign, vacate, bonus, officeOf, officeScore,
     vote, applyVote, turn, onWin, onLoss, reward, members, rankTerms, grantRank, powerBase, marriageDecree };
 })();
 if (typeof module !== 'undefined') module.exports = COURT;

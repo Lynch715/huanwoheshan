@@ -729,6 +729,7 @@ var RENDER = (function () {
     // 城市与军队（屏幕坐标）
     labels = []; labelBlocks = [];
     if (opts.showSites) drawSites(S, z);
+    drawCaptivity(S, z);
     drawFrontier(S, z);
     const cities = drawCityArt(S, z);
     drawArmies(S, z, now);
@@ -929,6 +930,26 @@ var RENDER = (function () {
       if (z >= 1.0 && st.famous) pushLabel(st.name, x, y + s * 0.95 + 4, Math.max(10, 9 + 2 * z), '#6a3e0e', 20, 3);
     }
   }
+  function drawCaptivity(S, z) {
+    const tile = GAME.captivityTile;
+    if (z < 0.38 || !S.explored[tile]) return;
+    const [x, y] = w2s(tx(tile), ty(tile));
+    if (!onScreen(x, y, 32)) return;
+    const size = Math.max(14, Math.min(17, 5 + 8 * z));
+    const markerY = GAME.armyAt(tile) ? y - size : y;
+    ctx.save();
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#f6f0df';
+    ctx.strokeStyle = '#3d5a8a';
+    ctx.lineWidth = 1.5;
+    roundRect(ctx, x - size / 2, markerY - size / 2, size, size, 1.5);
+    ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#3d5a8a';
+    ctx.font = `bold ${Math.max(12, Math.round(size * .75))}px ${FONT}`;
+    ctx.fillText('狩', x, markerY + 1);
+    ctx.restore();
+    if (z >= 1) pushLabel(DATA.CAPTIVITY[0], x + 14, markerY + size + 3, Math.max(12, 9 + 2 * z), '#3d5a8a', 22, 3, { owner: 'captivity', bold: true });
+  }
   function drawFrontier(S, z) {
     if (z < 0.38) return;
     const size = Math.max(13, Math.min(26, 7 + z * 11));
@@ -962,8 +983,8 @@ var RENDER = (function () {
   const cityLabelOffsets = [[0, 0], [10, 0], [-10, 0]];
   const armyLabelOffsets = [0, 11, 21, 33].flatMap(dy => [0, 16, -16, 29, -29, 42, -42].map(dx => [dx, dy]));
   const countOffsets = [[0, 0], [12, 1], [-12, 1], [0, 11], [23, 2], [-23, 2], [14, 11], [-14, 11], [0, 22]];
-  function pushLabel(text, x, y, size, fill, pri, sw, { owner, bold, count, radius } = {}) {
-    labels.push({ text, x, y, size, fill, pri, sw, owner, bold, count, radius });
+  function pushLabel(text, x, y, size, fill, pri, sw, { owner, bold, count, radius, cut } = {}) {
+    labels.push({ text, x, y, size, fill, pri, sw, owner, bold, count, radius, cut });
   }
   function labelWidth(font, text) {
     const key = font + ':' + text;
@@ -980,7 +1001,7 @@ var RENDER = (function () {
     const clear = (left, top, right, bottom, owner) => !placed.some(q =>
       left < q[2] && right > q[0] && top < q[3] && bottom > q[1] && (owner == null || q[4] !== owner));
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    const hiddenArmyLabels = [];
+    const hiddenArmyLabels = [], cutStamps = [];
     for (const L of labels) {
       const isArmy = L.count != null;
       const h = L.size + (isArmy ? 5 : 3);
@@ -1019,6 +1040,7 @@ var RENDER = (function () {
         ctx.font = countFont;
         ctx.fillStyle = '#6b5f4f';
         ctx.fillText(count, x + nameWidth / 2 + 2.5, y);
+        if (L.cut) cutStamps.push({ x, y, w, h });
       } else {
         ctx.lineJoin = 'round';
         ctx.lineWidth = L.sw + 1.8; ctx.strokeStyle = 'rgba(230,219,191,0.65)'; ctx.strokeText(L.text, x, y);
@@ -1040,6 +1062,16 @@ var RENDER = (function () {
       drawArmySign(x, y, w, h);
       ctx.font = compactFont;
       ctx.fillStyle = '#6b5f4f'; ctx.fillText(count, x, y);
+      if (L.cut) cutStamps.push({ x, y, w, h });
+    }
+    for (const { x, y, w, h } of cutStamps) {
+      const spot = [[x + w / 2 + 14, y], [x - w / 2 - 14, y], [x, y + h / 2 + 8], [x, y - h / 2 - 8]]
+        .find(([sx, sy]) => sx >= 12 && sx <= innerWidth - 12 && sy >= 6 && sy <= innerHeight - 6 &&
+          clear(sx - 12, sy - 6, sx + 12, sy + 6));
+      if (!spot) continue;
+      const [sx, sy] = spot;
+      drawSupplyStamp(sx, sy);
+      placed.push([sx - 12, sy - 6, sx + 12, sy + 6]);
     }
     labels = [];
   }
@@ -1047,6 +1079,12 @@ var RENDER = (function () {
     roundRect(ctx, x - w / 2, y - h / 2, w, h, Math.min(9, h / 2));
     ctx.fillStyle = '#f6f0df'; ctx.fill();
     ctx.strokeStyle = 'rgba(74,66,56,.5)'; ctx.lineWidth = 1; ctx.stroke();
+  }
+  function drawSupplyStamp(x, y) {
+    ctx.font = `bold 10px ${FONT}`;
+    ctx.fillStyle = '#a8302a'; ctx.strokeStyle = '#a8302a'; ctx.lineWidth = 1;
+    ctx.strokeRect(x - 12, y - 6, 24, 12);
+    ctx.fillText('断粮', x, y);
   }
   function roundRect(c, x, y, w, h, r) {
     c.beginPath(); c.moveTo(x + r, y); c.lineTo(x + w - r, y); c.quadraticCurveTo(x + w, y, x + w, y + r); c.lineTo(x + w, y + h - r); c.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
@@ -1101,6 +1139,7 @@ var RENDER = (function () {
       id: a.id, f: a.f, tile: a.tile, x, y, gen: a.gen, n: a.units.length, str: GAME.sumStr(a.units),
       idle: a.mp > 0 && !(a.path && a.path.length) && !a.sentry, spent: a.mp <= 0,
       routed: !!(a.path && a.path.length), sentry: !!a.sentry, camp: a.frontier != null ? a.name : null,
+      cut: !GAME.supplyStatus(a).ok,
     };
   }
   function drawArmies(S, z, now) {
@@ -1188,7 +1227,7 @@ var RENDER = (function () {
     const fs = Math.max(11, Math.min(14, 8 + 3.8 * z));
     const name = d.camp || g?.name || '偏师';
     pushLabel(name, x, y + R + fs / 2 + 8, fs, mine ? 'rgba(20,18,16,1)' : 'rgba(120,30,22,1)',
-      sel ? 200 : mine ? 110 : 80, 3.2, { owner: d, bold: true, count: d.str, radius: R });
+      sel ? 200 : mine ? 110 : 80, 3.2, { owner: d, bold: true, count: d.str, radius: R, cut: d.cut });
     if (mine && !anim && (d.spent || d.routed)) {
       const bx = x - R * 0.85, by = y - R * 0.85;
       ctx.fillStyle = d.spent ? 'rgba(120,115,105,0.95)' : 'rgba(168,48,42,0.95)'; ctx.beginPath(); ctx.arc(bx, by, 7, 0, 7); ctx.fill();

@@ -83,28 +83,28 @@ var DATA = (function () {
     heirSeasons: 30, heirPower: 0.3, heirChance: 0.06 };
   const UNIT_RECOVERY = { city: 40, home: 16, ally: 8, garrison: 15 };
   const DIFFICULTY = [
-    { name: '宽仁', aiYield: 1.03, aiBattle: 0.94, startReserve: 1.14, northGarrison: -2, northArmy: 0, eraRecruit: 0, ransom: 0.8, requestProtection: 12, regenMan: 0.65, refillGold: 0.9, mongolOffense: 1.7,
+    { name: '宽仁', supplyLoss: .5, aiYield: 1.03, aiBattle: 0.94, startReserve: 1.14, northGarrison: -2, northArmy: 0, eraRecruit: 0, ransom: 0.8, requestProtection: 12, regenMan: 0.65, refillGold: 0.9, mongolOffense: 1.7,
       coalition: { threat: 0.21, ratio: 0.8, opinion: -12, rapport: 4, allyAt: 42, peaceRate: 0.45, dislike: 3, warDelay: 2,
         speedW: 1, brokenW: 0.02, leagueGap: 0.10, ratioSlope: 4.1, ratioFloor: 0.3, waveMax: 3, waveCool: 12, giftMult: 0.4 },
       command: { armies: 1, defenseWeight: 1.4, unrestWeight: 0.09, assault: 1.08, retreat: 46, morale: 32, reconquest: 4, northPush: 1, siegeInterval: 0.72 },
       occupation: { seasons: 4, production: 0.2, loyalty: 26, unrest: 35, revolt: 0.06 },
       debt: { governance: 0.013, morale: 10, desertion: 0.09, hunger: 5, famine: 0.035 } },
-    { name: '中庸', aiYield: 1.11, aiBattle: 1.092, startReserve: 1.14, northGarrison: 1, northArmy: 0, eraRecruit: 4, ransom: 1, requestProtection: 10, regenMan: 0.6, refillGold: 0.85, mongolOffense: 1.7,
+    { name: '中庸', supplyLoss: .8, aiYield: 1.11, aiBattle: 1.085, startReserve: 1.14, northGarrison: 3, northArmy: 0, eraRecruit: 4, ransom: 1, requestProtection: 10, regenMan: 0.6, refillGold: 0.85, mongolOffense: 1.7,
       coalition: { threat: 0.16, ratio: 0.6, opinion: 0, rapport: 6, allyAt: 32, peaceRate: 0.65, dislike: 5, warDelay: 1,
         speedW: 1.3, brokenW: 0.03, leagueGap: 0.08, ratioSlope: 3, ratioFloor: 0.25, waveMax: 3, waveCool: 10, giftMult: 1 },
-      command: { armies: 2, defenseWeight: 1.75, unrestWeight: 0.14, assault: 1.02, retreat: 50, morale: 35, reconquest: 6, northPush: 2, siegeInterval: 0.56, focusSong: false, peaceCities: 26 },
+      command: { armies: 2, defenseWeight: 1.75, unrestWeight: 0.14, assault: 1.16, retreat: 50, morale: 35, reconquest: 6, northPush: 0, siegeInterval: 0.9, lateSiegeInterval: 1.6, focusSong: false, peaceCities: 26 },
       occupation: { seasons: 6, production: 0.32, loyalty: 22, unrest: 42, revolt: 0.11 },
       debt: { governance: 0.023, morale: 15, desertion: 0.20, hunger: 8, famine: 0.055 } },
-    { name: '严苛', aiYield: 1.23, aiBattle: 1.25, startReserve: 0.95, northGarrison: 1, northArmy: 1, eraRecruit: 5, ransom: 1.15, requestProtection: 6, regenMan: 0.9, refillGold: 0.86, mongolOffense: 1.7,
+    { name: '严苛', supplyLoss: 1, aiYield: 1.23, aiBattle: 1.25, startReserve: 0.95, northGarrison: 1, northArmy: 1, eraRecruit: 5, ransom: 1.15, requestProtection: 6, regenMan: 0.9, refillGold: 0.86, mongolOffense: 1.7,
       coalition: { threat: 0.15, ratio: 0.5, opinion: 0, rapport: 6, allyAt: 32, peaceRate: 0.65, dislike: 8, warDelay: 0,
         speedW: 1.3, brokenW: 0.03, leagueGap: 0.08, ratioSlope: 3, ratioFloor: 0.25, waveMax: 4, waveCool: 9, giftMult: 1.15 },
-      command: { armies: 3, defenseWeight: 2.05, unrestWeight: 0.17, assault: 1.00, retreat: 54, morale: 38, reconquest: 10, northPush: 3, siegeInterval: 0.58, northHosts: 2, sorties: 3 },
+      command: { armies: 3, defenseWeight: 2.05, unrestWeight: 0.17, assault: 1.085, retreat: 54, morale: 38, reconquest: 10, northPush: 1, siegeInterval: 0.58, northHosts: 2, sorties: 3 },
       occupation: { seasons: 6, production: 0.35, loyalty: 22, unrest: 42, revolt: 0.11 },
       debt: { governance: 0.027, morale: 15, desertion: 0.20, hunger: 8, famine: 0.055 } },
-    { name: '绝境', aiYield: 2.7, aiBattle: 1.45, startReserve: 0.55, northGarrison: 8, northArmy: 6, eraRecruit: 8, ransom: 1.3, requestProtection: 4, regenMan: 1.6, refillGold: 1, mongolOffense: 1,
+    { name: '绝境', supplyLoss: 1, aiYield: 2.28, aiBattle: 1.45, startReserve: 0.55, northGarrison: 8, northArmy: 6, eraRecruit: 8, ransom: 1.3, requestProtection: 4, regenMan: 1.6, refillGold: 1, mongolOffense: 1,
       coalition: { threat: 0.13, ratio: 0.45, opinion: 12, rapport: 9, allyAt: 24, peaceRate: 0.85, dislike: 10, warDelay: 0,
         speedW: 1.6, brokenW: 0.04, leagueGap: 0.06, ratioSlope: 3.5, ratioFloor: 0.2, waveMax: 7, waveCool: 6, giftMult: 1.3 },
-      command: { armies: 6, defenseWeight: 2.05, unrestWeight: 0.17, assault: 0.77, retreat: 40, morale: 22, reconquest: 10, northPush: 10, siegeInterval: 0.22, lateSiegeInterval: 0.60, finalSiegeCities: 16, finalSiegeInterval: 0.15, finalAssault: 0.48, transports: true, northMarch: 5, northMarchEnd: 1.5, northHosts: 9, sorties: 6, recruitSpeed: 1.6 },
+      command: { armies: 6, defenseWeight: 2.05, unrestWeight: 0.17, assault: 0.77, retreat: 40, morale: 22, reconquest: 10, northPush: 10, siegeInterval: 0.38, lateSiegeInterval: 0.62, finalSiegeCities: 16, finalSiegeInterval: 0.73, finalAssault: 0.66, transports: true, northMarch: 4, northMarchEnd: 1.5, northHosts: 9, sorties: 6, recruitSpeed: 1.6 },
       occupation: { seasons: 8, production: 0.42, loyalty: 18, unrest: 48, revolt: 0.19 },
       debt: { governance: 0.035, morale: 22, desertion: 0.34, hunger: 12, famine: 0.09 } },
   ];
@@ -335,6 +335,104 @@ var DATA = (function () {
   }
   function unitBase(t) { return UNITS[t]?.base || t; }
   // 按交战目标格取值。defBow 仅限守军弓营，siege 列只在野战生效；缺省为一倍。
+  // 局部地貌按母格混合比例抽取；同一地点沿用同一幅舆图。
+  const FIELD_GEN = {
+    PLAIN: { plain: 0.73, hill: 0.10, forest: 0.11, village: 0.06 },
+    STEPPE: { grass: 0.88, plain: 0.07, hill: 0.05 },
+    HILL: { hill: 0.54, plain: 0.29, forest: 0.17 },
+    MTN: { mountain: 0.57, hill: 0.24, plain: 0.13, forest: 0.06 },
+    FOREST: { forest: 0.71, plain: 0.19, hill: 0.10 },
+    JUNGLE: { forest: 0.76, swamp: 0.13, plain: 0.11 },
+    DESERT: { plain: 0.86, hill: 0.14 },
+    PLATEAU: { hill: 0.48, mountain: 0.24, grass: 0.28 },
+    TUNDRA: { grass: 0.58, plain: 0.23, forest: 0.19 },
+    WETLAND: { swamp: 0.38, plain: 0.32, forest: 0.13, hill: 0.08, village: 0.09 },
+    SEA: { water: 1 },
+    LAKE: { water: 1 },
+  };
+  // 每项均来自踏足的格。a/d 为攻守乘数，null 表示禁行。
+  const FIELD_CLASSES = ['inf', 'bow', 'cav', 'fire', 'siege', 'navy', 'elephant'];
+  function fieldTerrain(name, move, attack, defense, options = {}) {
+    const { movement = {}, offense = {}, guard = {}, ...traits } = options;
+    const units = Object.fromEntries(FIELD_CLASSES.map(group => [group, {
+      move: Object.hasOwn(movement, group) ? movement[group] : move,
+      attack: offense[group] ?? attack,
+      defense: guard[group] ?? defense,
+      cover: !!traits.cover,
+    }]));
+    return { name, units, ...traits };
+  }
+  const FOOT = { inf: 3, bow: 3 }, SHIP = { navy: 1 };
+  const FIELD_TERRAIN = {
+    plain: fieldTerrain('平地', 1, 1, 1, { offense: { cav: 1.10 } }),
+    grass: fieldTerrain('草原', 1, 1, 1, { offense: { cav: 1.10 } }),
+    road: fieldTerrain('道路', 1, 1, 1, { movement: { cav: 0.5, siege: 0.5 } }),
+    hill: fieldTerrain('丘陵', 2, 1, 1.15, { high: true, offense: { cav: 0.90 } }),
+    mountain: fieldTerrain('山岭', null, 1, 1.30, { high: true, cover: true, movement: FOOT }),
+    forest: fieldTerrain('林地', 2, 1, 1, { cover: true, shot: 0.80, movement: { cav: 3 }, offense: { cav: 0.75 }, guard: { inf: 1.15 } }),
+    swamp: fieldTerrain('沼泽', 3, 1, 0.85, { movement: { siege: null, elephant: null }, offense: { cav: 0.70 } }),
+    river: fieldTerrain('河道', null, 1, 1, { movement: SHIP }),
+    water: fieldTerrain('水面', null, 1, 1, { movement: SHIP }),
+    ice: fieldTerrain('冰河', 2, 1, 0.90, { movement: { navy: null } }),
+    ford: fieldTerrain('浅滩', 3, 1, 0.70, { crossing: true, movement: SHIP }),
+    ferry: fieldTerrain('渡口', 3, 1, 0.70, { crossing: true, movement: SHIP }),
+    bridge: fieldTerrain('桥', 1, 1, 0.85),
+    village: fieldTerrain('村庄', 1, 1, 1.10),
+    pass: fieldTerrain('隘口', 2, 1, 1.25),
+    wall: fieldTerrain('城墙', 1, 1, 1, { elevated: true }),
+    gate: fieldTerrain('城门', 1, 1, 1),
+    hall: fieldTerrain('府衙', 1, 1, 1),
+    camp: fieldTerrain('营寨', 1, 1, 1.20),
+  };
+  const FIELD_SKIES = { clear: '晴', rain: '雨', snow: '雪', fog: '雾' };
+  const FIELD_WINDS = ['北', '东北', '东', '东南', '南', '西南', '西', '西北'];
+  // 各行依次为春夏秋冬，各列依次为晴雨雪雾。
+  const FIELD_WEATHER = {
+    jiangnan: [[.36, .40, 0, .24], [.44, .50, 0, .06], [.48, .28, 0, .24], [.52, .29, .09, .10]],
+    sichuan: [[.36, .24, 0, .40], [.49, .41, 0, .10], [.41, .23, 0, .36], [.53, .17, .18, .12]],
+    north: [[.66, .23, .04, .07], [.67, .29, 0, .04], [.72, .16, .02, .10], [.37, .05, .53, .05]],
+    other: [[.62, .26, 0, .12], [.57, .36, 0, .07], [.65, .23, 0, .12], [.67, .22, .04, .07]],
+  };
+  const FIELD_STRATAGEMS = {
+    fire: { name: '火攻', base: .65, aim: true, text: '点燃近旁林地或草原，风中火势可蔓。雨雪禁行。', success: '野火骤起，烟焰随风' },
+    flood: { name: '水淹', base: .59, aim: true, once: true, text: '近河蓄水，淹没下游低地。每战一次。', success: '决流而下，低地尽淹' },
+    rocks: { name: '落石', base: .71, aim: true, text: '居高投石，击相邻隘口或谷地至多三格。', success: '乱石下山，谷道受创' },
+    feint: { name: '疑兵', base: .83, aim: true, text: '在我军所见处立两面假旗，乱敌三回。', success: '张旗为疑，敌莫知虚实' },
+    provoke: { name: '激将', base: .60, aim: true, text: '激守墙或守隘一营，令其下回离阵出击。', success: '守营中激，已约出战' },
+    bridge: { name: '断桥', base: .76, aim: true, text: '毁相邻之桥，使舟楫之外难以通过。', success: '桥梁断绝，来路难通' },
+    rally: { name: '鼓舞', base: .88, aim: false, text: '鼓舞主将统帅所及诸营，士气加十五。', success: '鼓声传阵，将士增气' },
+  };
+  const FIELD_SKILLS = {
+    撼山: ['全军冲锋', '本回全军攻增两成半，行军加一。'],
+    大汗: ['全军冲锋', '本回全军攻增两成半，行军加一，骑营击后可再行。'],
+    骁勇: ['陷阵', '坐镇营本回可攻两次。'],
+    铁骑: ['突骑', '统帅所及骑营本回行军加二，可越过敌营牵制。'],
+    神射: ['齐射', '统帅所及弓弩、弓骑各射一次，免遭反击。'],
+    坚守: ['固守', '统帅所及各营守增三成，维持两回。'],
+    守险: ['据险', '统帅所及高地与隘口诸营守增四成，维持两回。'],
+    水战: ['舟师奋击', '舟师附近三格诸营攻守增三成，维持两回，我军半渡折损减半。'],
+    攻城: ['破城门', '立减一处城门半数门固。'],
+    运筹: ['运筹画策', '本战计策上限加一点，当即领得一点。'],
+    疾行: ['疾行', '统帅所及诸营本回行军加二。'],
+  };
+  const FIELD_DUEL_LINES = {
+    相持: ['两骑交错，兵刃并举，各护门户。', '枪来刀往，谁也未曾退让。', '{a}横兵架住来势，{b}拨马复来。',
+      '两将踏尘鏖战，进退皆有法度。', '金铁相鸣，马头交错，仍在一处厮杀。', '两阵鼓声相应，阵前尚未分出高低。'],
+    小胜: ['{a}拨开来兵，回马占了先手。', '{a}横扫一记，{b}略退半骑。', '{a}虚晃一招，顺势逼上前去。',
+      '{a}斜身避过，回手逼得敌将收兵。', '{a}并骑抢攻，{b}侧身避让。', '{a}见隙进招，{b}急收兵刃。'],
+    大胜: ['{a}纵马猛进，{b}招架不迭。', '{a}连攻数招，{b}只得退马。', '{a}一击震开兵刃，敌骑倒退数步。',
+      '{a}挺兵当胸直取，{b}险些坠鞍。', '{a}勒马回身再斩，{b}仓皇避开。', '{a}抢入内圈，{b}门户尽失。'],
+    负伤: ['{a}刺伤{b}，敌将伏鞍退阵。', '{b}臂上带伤，由亲骑迎回。', '{a}一击破甲，{b}负创而退。',
+      '{b}被击中肩，拨马向本军奔去。', '{b}战袍染血，勉强勒马归阵。', '{a}斗得上风，{b}受创难继，退入阵中。'],
+    被擒: ['{a}击落{b}，军士上前生擒。', '{b}失了兵刃，落马就缚。', '{a}挡住退路，亲骑擒下{b}。',
+      '{b}缰断坠鞍，当场为敌所执。', '{a}一合夺兵，遂擒{b}于阵前。', '{b}退马不及，被军士围住擒去。'],
+    阵斩: ['{a}兵锋既至，{b}殁于阵前。', '{b}一失门户，应声坠马身亡。', '{a}乘势一击，{b}顿毙阵中。',
+      '{b}力竭还斗，终被{a}阵斩。', '{a}迎面进击，{b}倒在马前，再不能起。', '{b}马下授首，敌阵为之惊动。'],
+    拒战: ['{b}勒马不出，本军气沮。', '{a}阵前邀战，{b}退入旗后。', '{b}按兵避战，阵中一时无声。',
+      '{a}再三叫阵，{b}终未出迎。', '{b}回马本阵，麾下士气稍挫。', '{b}闭阵不应，军中闻之气馁。'],
+    收兵: ['鸣金收兵，两将各回本阵。', '金声一起，两骑分道而归。', '阵前传下收兵令，两将拨马回营。',
+      '两边收旗停鼓，各引将军归阵。', '金声穿阵，两骑勒马止斗。', '阵前各自收住兵锋，两将回到旗下。'],
+  };
   const TERRAIN_COMBAT = {
     groups: { cav: 'cav', hbow: 'cav', hcav: 'cav', elite: 'cav', inf: 'inf', bow: 'bow', fire: 'fire', siege: 'siege', navy: 'navy' },
     byTerrain: {
@@ -1395,7 +1493,52 @@ var DATA = (function () {
     ['梅丽桑德', 'crusader', 1105, 67, 45, 84, 91, '治世', 1131], // 生年约。
     ['阿基坦的埃莉诺', 'france', 1122, 64, 46, 88, 92, '运筹', 1137], // 生年约。
   );
+  GEN_ADDITIONS.push(
+    ['耿京', 'song', 1130, 81, 83, 74, 61, '骁勇', 1161],
+    ['贾瑞', 'song', 1133, 72, 73, 70, 58, '疾行', 1161],
+    ['开赵', 'song', 1133, 69, 75, 60, 51, '骁勇', 1161],
+  );
   GEN.push(...GEN_ADDITIONS);
+  const SEEK = {
+    毕再遇: { city: '临安', source: '《宋史》卷四〇二，恩补殿前武职，隶侍卫马司。' },
+    王坚: { city: '重庆', source: '《宋史》卷四四，守合州并领兴元都统。合州未设，暂取川东治所。' },
+    张珏: { city: '重庆', source: '《宋史》卷四五一，十八岁从军合州钓鱼山，后守重庆。' },
+    吴拱: { city: '鄂州', source: '《宋史》卷三二，成闵遣吴拱戍鄂州。' },
+    姜才: { city: '庐州', source: '《宋史》卷四五一，濠州人。濠州未设，暂取淮南西路首府。' },
+    吕文焕: { city: '寿州', source: '《新元史》卷一七七，安丰人。安丰军治寿春。' },
+    范文虎: { city: '庐州', source: '《元史》卷八，知安庆府。安庆未设，暂取淮南西路首府。' },
+    向士璧: { city: '临安', source: '《宋史》卷四一六，常州人，曾通判平江。两地未设，暂取两浙西路首府。' },
+    彭义斌: { city: '济南', source: '《宋史》卷四七六，初附泰安义军，后统山东忠义军。泰安未设，借济南寻其部曲。', rebel: true },
+    张顺: { city: '鄂州', source: '《宋史》卷四五〇及卷四六，率民兵援襄，赠官诏载鄂州左水军统制。' },
+    张贵: { city: '襄阳', source: '《宋史》卷四五〇，率民兵与张顺援襄，入城后约援。' },
+    李全: { city: '益都', source: '《宋史》卷四七六，潍州北海人，后屯青州。取青州治益都。', rebel: true },
+    杨妙真: { city: '益都', source: '《宋史》卷四七六，杨安儿妹，继统义军，与李全合军。潍州未设，取义军所据青州。', rebel: true },
+    冉琎: { city: '重庆', source: '《宋史》卷四一六，播州人，为余玠陈守御计，择合州钓鱼山。' },
+    冉璞: { city: '重庆', source: '《宋史》卷四一六，与兄冉琎同见余玠于蜀，建钓鱼山之议。' },
+    王立: { city: '重庆', source: '《元史》卷十，任合州安抚使。合州未设，暂取川东治所。' },
+    王夔: { city: '利州', source: '《宋史纪事本末》卷九四，任利州都统。' },
+    昝万寿: { city: '成都', source: '《元史·汪良臣传》，守嘉定府。嘉定府未设，暂取成都府路首府。' },
+    杨巨源: { city: '利州', source: '《宋史》卷四〇二，其父客居益昌，遂家焉。益昌在利州境。' },
+    李曾伯: { city: '临安', source: '《宋史》卷四二〇，后居嘉兴。嘉兴未设，暂取两浙西路首府。' },
+    王登: { city: '江陵', source: '《宋史》卷四一二，德安人，初入孟珙幕，后修江陵城。' },
+    耿京: { city: '济南', source: '《宋史》卷四〇一、《续资治通鉴》卷一三六，于山东起兵，受命知东平府。东平未设，借济南寻其部曲。', rebel: true },
+    魏胜: { city: '海州', source: '《宋史》卷三六八，起义于涟水，进取并守海州。', rebel: true },
+    辛弃疾: { city: '济南', source: '《宋史》卷四〇一，历城人，任耿京掌书记。', rebel: true, first: 1161, historical: true },
+    贾瑞: { city: '济南', source: '《续资治通鉴》卷一三六，耿京军诸军都提领，与辛弃疾奉表归宋。借济南寻其部曲。', rebel: true },
+    开赵: { city: '海州', source: '《续资治通鉴》宋纪绍兴三十一年，山东豪杰，在李宝舟师到东海县后遣使纳款。', rebel: true },
+    王友直: { city: '大名', source: '《宋史》卷三七〇，博州高平人，聚义往大名。', rebel: true },
+  };
+  const SEEK_AUTO = ['辛弃疾', '孟珙', '张世杰'];
+  const RECOMMEND = [
+    ['吴璘', '吴拱', '亲属', '侄', '《宋史》卷三六六，吴拱为吴玠之子、吴璘之侄。'],
+    ['吴璘', '吴挺', '亲属', '子', '《宋史》卷三六六，吴挺是吴璘之子，后来领其旧军。'],
+    ['范成大', '陆游', '僚属', '幕僚', '《宋史》卷三九五，范成大帅蜀，陆游为参议官。'],
+    ['辛弃疾', '陈亮', '师友', '诗友', '辛弃疾《贺新郎·把酒长亭说》序，陈亮访稼轩，留谈十日。'],
+    ['朱熹', '吕祖谦', '师友', '讲友', '朱熹《近思录序》，二人共读理学诸家之书，合编《近思录》。'],
+    ['韩世忠', '梁红玉', '亲属', '妻', '《建炎以来系年要录》卷三十二、三十五，载韩世忠之妻梁氏战中执桴，后封护国夫人。'],
+    ['孟珙', '王登', '僚属', '幕僚', '《宋史》卷四一二，王登出孟珙制置幕府。'],
+    ['吕文德', '吕文焕', '亲属', '弟', '《新元史》卷一七七，吕文德为吕文焕之兄。'],
+  ];
   const FEMALE = new Set(['梁红玉', '李清照', '杨妙真', '巴御前', '北条政子', '塔玛尔', '梅丽桑德', '阿基坦的埃莉诺']);
   const YUE_GUARD = new Set(['岳飞', '岳云', '岳雷', '张宪', '杨再兴', '牛皋', '王贵', '徐庆']);
   const SKILLS = {
@@ -1478,6 +1621,21 @@ var DATA = (function () {
     joyeuse: { name: '咎瓦尤斯剑', desc: '武 +3，统 +4', wu: 3, tong: 4, slot: 'weapon' },
     varangian: { name: '瓦兰吉长斧', desc: '武 +4，统 +1', wu: 4, tong: 1, slot: 'weapon' },
     mail: { name: '拂菻锁子甲', desc: '武 +2，全军防御 +8%', wu: 2, armor: 0.08, slot: 'armor' },
+    ridingBow: { name: '漆角弓', desc: '武 +3，弓弩 +8%', wu: 3, bow: .08, slot: 'weapon', fieldOnly: true },
+    lacquerArmor: { name: '漆札甲', desc: '全军防御 +7%', armor: .07, slot: 'armor', fieldOnly: true },
+    seaBlade: { name: '金柄短刀', desc: '武 +4', wu: 4, slot: 'weapon', fieldOnly: true },
+    hillSaddle: { name: '银鞍', desc: '武 +2，行军 +1', wu: 2, mv: 1, slot: 'mount', fieldOnly: true },
+    ironSword: { name: '嵌银长剑', desc: '武 +4，统 +1', wu: 4, tong: 1, slot: 'weapon', fieldOnly: true },
+  };
+  const FIELD_TROPHIES = {
+    han: ['zhanlu', 'sunzi', 'wuxue', 'mingguang'], jurchen: ['ridingBow', 'lacquerArmor'], tangut: ['lacquerArmor', 'hillSaddle'],
+    bai: ['hillSaddle', 'lacquerArmor'], tibetan: ['hillSaddle', 'lacquerArmor'], khitan: ['ridingBow', 'hillSaddle'], mongol: ['ridingBow', 'hillSaddle'],
+    korean: ['lacquerArmor', 'ridingBow'], japanese: ['lacquerArmor'], viet: ['lacquerArmor', 'seaBlade'], cham: ['seaBlade'], khmer: ['seaBlade'],
+    burmese: ['seaBlade'], turkic: ['ridingBow', 'baodao'], persian: ['shahnameh', 'damascus'], indian: ['seaBlade'], arab: ['xingpan', 'damascus'],
+    greek: ['mail', 'varangian'], georgian: ['mail', 'ironSword'], rus: ['varangian', 'ironSword'], cuman: ['ridingBow', 'hillSaddle'],
+    magyar: ['ridingBow', 'ironSword'], polish: ['ironSword', 'mail'], german: ['ironSword', 'mail'], frankish: ['joyeuse', 'shengqiang', 'ironSword'],
+    english: ['ironSword', 'mail'], iberian: ['ironSword', 'mail'], moorish: ['damascus', 'xingpan'], italian: ['ironSword', 'shengqiang'],
+    norse: ['varangian', 'ironSword'], ethiopian: ['seaBlade', 'ironSword'], filipino: ['seaBlade'],
   };
   // 边地落点按经纬度就近择地。地名与寨主均为本局虚构。
   const FRONTIER = {
@@ -1525,7 +1683,9 @@ var DATA = (function () {
     granary: { name: '屯粮所', glyph: '粮', desc: '获粮 200 石（一次）', repeat: 'once' },
     library: { name: '藏书楼', glyph: '书', desc: '典籍助学，当前科研进度大增（一次）', repeat: 'once' },
   };
+  const CAPTIVITY = ['五国城', 'captivity', 129.8, 46.3];
   const LANDMARKS = [
+    CAPTIVITY, ['临平', 'historical', 120.30, 30.42],
     ['梁山泊', 'volunteers', 116.1, 35.8], ['太行八字军寨', 'volunteers', 113.6, 36.6], ['少林寺', 'temple', 113.0, 34.5], ['武当山', 'temple', 111.0, 32.4],
     ['峨眉山', 'temple', 103.3, 29.5], ['泰山', 'temple', 117.1, 36.2], ['赤壁', 'battlefield', 113.9, 29.9], ['长平', 'battlefield', 112.9, 35.8],
     ['垓下', 'battlefield', 117.6, 33.3], ['莫高窟', 'library', 94.4, 39.8], ['怛罗斯', 'battlefield', 72.0, 42.3], ['高加米拉', 'battlefield', 43.5, 36.6],
@@ -1570,7 +1730,8 @@ var DATA = (function () {
   for (const [culture, given] of Object.entries(femaleNames)) NAMES[culture].female = given.split(' ');
   const HAN_NAME_INITIALS = [...NAMES.han.g].filter(ch => !NAME_INITIAL_EXCLUSIONS.has(ch)).join('');
 
-  return { HAN_NAME_INITIALS, HAN_SURNAMES, HAN_COMPOUND_SURNAMES, ITEMS, ITEM_SLOTS, FRONTIER, SITES, LANDMARKS, SKILL_POOL, FACTIONS, FACTION_INFO, DIFFICULTY, SONG_RECLAIM, RANKS, OVERMIGHTY, VASSAL, MARRIAGE, UNIT_RECOVERY,
-    CITIES, CITY_TIERS, CITY_ROLES, CITY_ROLE_CHANGE, GREAT_WORKS, STATE_ECONOMY, MONGOL_RISE, UNITS, UPGRADES, unitBase, TERRAIN_COMBAT, BEATS, UNIT_GRADES, TRIANGLE, COUNTER_MULT, counter, counterFactor, COMBAT, matchup, BATTALION_WINS, CULTURE_UNIT_NAME, NOMAD, BUILDINGS, ERAS, TECHS, START_TECH, GEN, GEN_ADDITIONS, FEMALE, YUE_GUARD, SKILLS, NAMES };
+  return { HAN_NAME_INITIALS, HAN_SURNAMES, HAN_COMPOUND_SURNAMES, ITEMS, ITEM_SLOTS, FRONTIER, SITES, LANDMARKS, CAPTIVITY, SKILL_POOL, FACTIONS, FACTION_INFO, DIFFICULTY, SONG_RECLAIM, RANKS, OVERMIGHTY, VASSAL, MARRIAGE, UNIT_RECOVERY,
+    CITIES, CITY_TIERS, CITY_ROLES, CITY_ROLE_CHANGE, GREAT_WORKS, STATE_ECONOMY, MONGOL_RISE, UNITS, UPGRADES, unitBase, TERRAIN_COMBAT, FIELD_GEN, FIELD_TERRAIN, FIELD_CLASSES,
+    FIELD_SKIES, FIELD_WINDS, FIELD_WEATHER, FIELD_STRATAGEMS, FIELD_SKILLS, FIELD_DUEL_LINES, FIELD_TROPHIES, BEATS, UNIT_GRADES, TRIANGLE, COUNTER_MULT, counter, counterFactor, COMBAT, matchup, BATTALION_WINS, CULTURE_UNIT_NAME, NOMAD, BUILDINGS, ERAS, TECHS, START_TECH, GEN, GEN_ADDITIONS, SEEK, SEEK_AUTO, RECOMMEND, FEMALE, YUE_GUARD, SKILLS, NAMES };
 })();
 if (typeof module !== 'undefined') module.exports = DATA;

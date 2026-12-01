@@ -22,7 +22,7 @@ var EVENTS = (function () {
     if (GAME.armyAt(t) || GEO.isWater(t) || (GAME.cityAt(t) && GAME.cityAt(t).f !== f)) t = freeTileNear(nearTile, 4);
     if (t < 0) return null;
     let g = genName ? genByName(genName) : null;
-    if (g && (!['idle', 'future'].includes(g.status) || g.wound > 0 || g.f === P() && f !== P())) g = null;
+    if (g && (g.busy || !['idle', 'future'].includes(g.status) || g.wound > 0 || g.f === P() && f !== P())) g = null;
     if (g) { g.f = f; g.status = 'idle'; }
     else g = GAME.randomGeneral(f, 'mil', 62);
     const a = GAME.createArmyRaw(f, t, units.map(u => GAME.mkUnit(u)), g.id, name || '');
@@ -211,7 +211,311 @@ var EVENTS = (function () {
     return `和约互归俘将。归朝：${names(returning)}；放回：${names(releasing)}。若欲招降所俘敌将，须先处置，再议和。`;
   }
 
+  const FIVE_KINGDOMS = DATA.CAPTIVITY[0];
+  const YUAN_SHENG = '渊圣皇帝（钦宗）';
+  const JINPAI_TRIBUTE = { from: 'song', to: 'jin', amt: 25, turns: 80 };
+  const ER_SHENG_EVENTS = new Set(['erShengWei', 'erShengReturn', 'erShengCoffin', 'erShengCourt', 'erShengObituary']);
+  const ER_SHENG_EPILOGUES = {
+    endingHuanglong: '史臣又曰，王师北定，迎渊圣生还，终践南渡父老之望。',
+    endingUnify: '史臣又曰，自渊圣生归至于天下一统，故国宗庙与山河俱全。',
+    endingRetreat: '史臣又曰，慈宁得奉，先帝得归，惟渊圣终不得南还，此恨犹在。',
+  };
+
+  function initErSheng(s) {
+    s.flags.erSheng ??= {
+      qin: 'held', wei: 'north', site: FIVE_KINGDOMS, remainsAt: null, arrivalYear: null, transferAt: null,
+      deferred: false, reviewAt: null, honor: null, dual: false, courtYear: null, healthYear: null,
+      northDeath: false, obituary: false,
+    };
+    s.flags.erSheng.weiDeath ??= false;
+  }
+  const erSheng = () => G().flags.erSheng;
+  const erShengPlace = name => name === FIVE_KINGDOMS ? GAME.captivityTile : byName(name)?.tile;
+  function validErSheng(state) {
+    if (!state || !['held', 'sheltered', 'returned', 'dead'].includes(state.qin) || !['north', 'south'].includes(state.wei) ||
+        typeof state.weiDeath !== 'boolean') return false;
+    if (state.qin === 'held' ? erShengPlace(state.site) == null : state.site !== null) return false;
+    if (state.remainsAt != null && (erShengPlace(state.remainsAt) == null || state.qin !== 'dead' || !state.northDeath || state.honor)) return false;
+    if (state.transferAt != null && (state.qin !== 'held' || !Number.isFinite(state.transferAt))) return false;
+    if (state.reviewAt != null && (state.qin !== 'sheltered' || !state.deferred || !Number.isFinite(state.reviewAt))) return false;
+    if (state.honor === 'living' ? !['returned', 'dead'].includes(state.qin) : state.honor === 'coffin' ? state.qin !== 'dead' : state.honor !== null) return false;
+    if (state.honor != null && state.wei !== 'south' || state.qin === 'returned' && state.honor !== 'living') return false;
+    if (state.arrivalYear != null && (state.wei !== 'north' || !Number.isInteger(state.arrivalYear) || state.arrivalYear < 1142 || state.arrivalYear > 1146)) return false;
+    return (!state.dual || state.qin === 'returned' && state.honor === 'living') &&
+      (!state.obituary || state.northDeath) && (!state.northDeath || state.qin === 'dead' && state.honor !== 'living' && !state.deferred);
+  }
+  const erShengPending = ev => G().pending.some(p => p.ev === ev);
+  function queueErSheng(ev, context = {}) {
+    if (!erShengPending(ev)) G().pending.push({ ev, ...context });
+  }
+  function recordErSheng(text, tile) {
+    if (P() === 'song') GAME.log(text, 'big', tile);
+    else worldLog(text);
+    writeAnnalsFact(annalsState(), text);
+  }
+  function erShengPeace(a, b, opening = false) {
+    if (P() !== 'song' || ![a, b].includes('song') || ![a, b].includes('jin')) return;
+    const year = G().year, e = erSheng();
+    if (e.wei === 'north' && (opening && year === 1140 || year >= 1141 && year <= 1145)) {
+      e.arrivalYear ??= Math.max(1142, year + 1);
+    }
+  }
+  function erShengEffects({ happy = 0, auth = 0, gold = 0, war = 0, peace = 0, morale = 0 } = {}) {
+    const s = G();
+    if (happy) for (const c of GAME.citiesOf('song')) changeLoyalty(c, happy);
+    if (gold) fac('song').gold += gold;
+    if (s.court && auth) s.court.auth = GAME.clamp(s.court.auth + auth, 0, 100);
+    if (war || peace) for (const [g] of COURT.members()) g.loyalty = GAME.clamp(g.loyalty + (g.stance === 'war' ? war : g.stance === 'peace' ? peace : 0), 0, 100);
+    if (morale) for (const a of s.armies) if (a.f === 'song') a.morale = Math.min(GAME.moraleCap('song'), a.morale + morale);
+  }
+  function returnWei() {
+    erSheng().wei = 'south';
+    erSheng().arrivalYear = null;
+  }
+  const withWei = () => erSheng().wei === 'north';
+  const weiDeathDue = () => G().year > 1159 || G().year === 1159 && G().doy >= 259;
+  const northFamily = () => weiDeathDue() ? '韦太后、徽宗、显肃郑后、懿节邢后四具梓宫' : '韦太后与徽宗、显肃郑后、懿节邢后三具梓宫';
+  const welcomingPlace = () => ownedName('临安', 'song') ? '临平' : '行在城外';
+  function recordWeiDeath() {
+    if (erSheng().weiDeath || !weiDeathDue()) return;
+    erSheng().weiDeath = true;
+    if (withWei()) GAME.log('韦太后崩于北地。', 'info');
+    else recordErSheng('皇太后崩。');
+  }
+  function welcomeWei(grand) {
+    const e = erSheng();
+    const stillHeld = e.qin === 'held';
+    recordWeiDeath();
+    returnWei();
+    erShengEffects({ happy: grand ? 4 : 1, gold: grand ? -300 : 0, auth: grand ? 3 : 0, war: stillHeld ? -3 : 0 });
+    const welcome = weiDeathDue() ? `朝廷奉迎四具梓宫于${welcomingPlace()}` : `朝廷迎韦太后于${welcomingPlace()}`;
+    const coffins = weiDeathDue() ? '太后、徽宗与二后梓宫' : '徽宗与二后梓宫';
+    recordErSheng(`${welcome}，${grand ? '以隆礼奉安' : '从简奉安'}${coffins}。` +
+      (stillHeld ? `${YUAN_SHENG}尚在北方。` : ''));
+  }
+  function gatherErSheng(site, cause) {
+    const e = erSheng();
+    e.transferAt = null;
+    if (e.qin === 'held') {
+      e.qin = 'sheltered';
+      e.site = null;
+      queueErSheng('erShengReturn', { site, cause });
+    } else {
+      e.remainsAt = null;
+      queueErSheng('erShengCoffin', { site, cause });
+    }
+  }
+  function settleErShengReturn(mode) {
+    const e = erSheng();
+    recordWeiDeath();
+    const family = withWei() ? `${northFamily()}一并南归。` : '';
+    if (family) returnWei();
+    if (mode === 'defer') {
+      e.deferred = true;
+      e.reviewAt = G().T + 12;
+      erShengEffects({ happy: -3, war: -5 });
+      recordErSheng(`${YUAN_SHENG}已至宋境，朝廷姑留于前线州郡，俟三年复议迎礼。${family}`);
+      return;
+    }
+    e.qin = 'returned';
+    e.honor = 'living';
+    e.reviewAt = null;
+    e.dual = mode === 'honor' && G().year < 1162;
+    e.courtYear = e.dual ? G().year : null;
+    erShengEffects(mode === 'honor' ? { happy: 8, war: 5 } : { happy: 4, peace: 3 });
+    recordErSheng(`${YUAN_SHENG}生还，${mode === 'honor' ? '朝廷尊为太上皇，迎居别宫' : '朝廷厚礼封王，奉居外第'}。${family}`);
+    awardAchievements(annalsState());
+  }
+  function settleErShengCoffin(grand) {
+    recordWeiDeath();
+    const family = withWei() ? `${northFamily()}一并南归。` : '';
+    const e = erSheng();
+    e.honor = 'coffin';
+    if (family) returnWei();
+    erShengEffects({ happy: grand ? 3 : 1, gold: grand ? -200 : 0, auth: grand ? 2 : 0 });
+    recordErSheng(`钦宗梓宫还朝，${grand ? '有司备隆礼奉安' : '有司从简奉安'}。${family}`);
+    awardAchievements(annalsState());
+  }
+  function erShengRansomTerms(other) {
+    if (P() !== 'song' || other !== 'jin' || G().year >= 1156 || erSheng().qin !== 'held' ||
+        !alive('jin') || !GAME.atWar('song', 'jin') || GAME.warScore('song', 'jin') <= 0) return null;
+    const amt = Math.max(40, Math.round(10 + GAME.totalPower('jin') / 60) + 15);
+    return { from: 'song', to: 'jin', amt, turns: 20 };
+  }
+  function ransomErSheng(other) {
+    const terms = erShengRansomTerms(other);
+    if (!terms) return { ok: false, msg: '赎还之议已不可行。' };
+    GAME.makePeace('song', other, terms);
+    gatherErSheng(erSheng().site, 'ransom');
+    recordErSheng(`金使受岁币之约，许释${YUAN_SHENG}归宋。`);
+    return { ok: true, msg: '金使许和，渊圣即日南还。' };
+  }
+  function erShengRansomText(terms, title = YUAN_SHENG) {
+    return `宋付金${GAME.tributeText(terms.amt, terms.turns)}。两国休兵 ${GAME.peaceTruce('song', 'jin')} 季，金放还${title}。`;
+  }
+  function erShengDistance(tile) {
+    let distance = Infinity;
+    for (const c of GAME.citiesOf('song')) distance = Math.min(distance, GEO.dist(tile, c.tile));
+    for (const a of G().armies) if (a.f === 'song' && a.frontier == null) distance = Math.min(distance, GEO.dist(tile, a.tile));
+    return distance;
+  }
+  function moveErShengTo(c, capitalMove = false) {
+    const e = erSheng();
+    if (e.qin !== 'held') return;
+    e.transferAt = null;
+    if (e.site === c.name) return;
+    e.site = c.name;
+    recordErSheng(capitalMove ? `金主移都，传闻${YUAN_SHENG}亦自北地转押${c.name}。` :
+      `金人闻王师北来，移${YUAN_SHENG}于${c.name}。`, c.tile);
+  }
+  function erShengReach(marchedTile, force = false) {
+    const e = erSheng();
+    if (P() !== 'song' || !alive('song') || e.qin === 'held' && G().year >= 1156) return;
+    const place = e.qin === 'held' ? e.site : e.remainsAt;
+    if (!place) return;
+    const tile = erShengPlace(place);
+    const onMarker = place === FIVE_KINGDOMS && (marchedTile === tile ||
+      G().armies.some(a => a.f === 'song' && a.frontier == null && a.tile === tile));
+    if (!alive('jin') || onMarker || place !== FIVE_KINGDOMS && ownedName(place, 'song')) {
+      gatherErSheng(place, !alive('jin') ? 'fallen' : 'march');
+    } else if (e.qin === 'held' && erShengDistance(tile) <= 4) {
+      e.transferAt ??= G().T + GAME.E();
+      if (force && GAME.coalitionDue(e.transferAt)) {
+        const seat = capital('jin');
+        let destination = seat && erShengDistance(seat.tile) > 4 ? seat : null;
+        if (!destination) {
+          let distance = -1;
+          for (const c of GAME.citiesOf('jin')) {
+            const dist = erShengDistance(c.tile);
+            if (dist > distance && c.name !== e.site) { destination = c; distance = dist; }
+          }
+        }
+        if (destination) moveErShengTo(destination);
+        else e.transferAt = null;
+      }
+    } else e.transferAt = null;
+  }
+  function endErShengDual(reason) {
+    if (!erSheng().dual) return;
+    erSheng().dual = false;
+    recordErSheng(reason);
+  }
+  function erShengTurn() {
+    const s = G(), e = erSheng();
+    if (P() !== 'song' && s.year >= 1142 && withWei()) {
+      returnWei();
+      recordErSheng('韦太后自北南归，宋主出迎临平。徽宗、显肃郑后、懿节邢后梓宫亦还于宋。');
+    }
+    recordWeiDeath();
+    if (s.year >= 1156 && e.qin === 'held') {
+      e.qin = 'dead';
+      e.northDeath = true;
+      e.remainsAt = e.site;
+      e.site = e.transferAt = null;
+      if (P() === 'song') GAME.log('钦宗崩于北方，凶问尚未南传。', 'info');
+      else recordErSheng('宋钦宗赵桓薨于北方。');
+    }
+    const obituaryDue = e.northDeath && !e.obituary && (s.year > 1161 || s.year === 1161 && s.doy >= 120);
+    if (P() !== 'song') {
+      if (obituaryDue) {
+        e.obituary = true;
+        recordErSheng('凶问至宋，宋廷为钦宗发丧。');
+      }
+      return;
+    }
+    if (e.dual && s.year >= 1162) endErShengDual('高宗内禅，嗣君即位，二帝并尊之议遂息。');
+    if (s.year >= 1156 && (e.qin === 'returned' || e.qin === 'sheltered') && e.healthYear !== s.year) {
+      e.healthYear = s.year;
+      if (s.year >= 1162 || r() < (COURT.holder('taiyi') ? .20 : .30)) {
+        const wasSheltered = e.qin === 'sheltered';
+        e.qin = 'dead';
+        e.reviewAt = null;
+        recordErSheng('钦宗病薨于宋境，朝廷辍朝致哀。');
+        endErShengDual('渊圣既薨，二帝并尊之议遂息。');
+        if (wasSheltered) queueErSheng('erShengCoffin', { cause: 'sheltered' });
+      }
+    }
+    erShengReach(undefined, true);
+    if (e.qin === 'sheltered' && e.reviewAt != null && GAME.coalitionDue(e.reviewAt)) {
+      e.reviewAt = null;
+      queueErSheng('erShengReturn', { cause: 'review' });
+    }
+    if (e.arrivalYear != null && s.year >= e.arrivalYear && withWei() &&
+        !erShengPending('erShengReturn') && !erShengPending('erShengCoffin')) queueErSheng('erShengWei');
+    if (obituaryDue) queueErSheng('erShengObituary');
+    if (e.dual && e.courtYear !== s.year) {
+      e.courtYear = s.year;
+      if (r() < .20) queueErSheng('erShengCourt');
+    }
+  }
+
   const DEFS = {
+    erShengWei: {
+      title: '太后南归',
+      portraits: () => weiDeathDue() ? [] : ['wei'],
+      text: () => (weiDeathDue() ? `宋金既定和书，${northFamily()}自北至。天子出迎${welcomingPlace()}，命礼官奉安。` :
+        `宋金既定和书，金人许韦太后南还。天子出迎${welcomingPlace()}，奉太后还宫。徽宗与显肃郑后、懿节邢后三具梓宫亦自北至。`) +
+        (erSheng().qin === 'held' ? `\n\n${YUAN_SHENG}犹留北庭。朝中有人请并迎渊圣，而和书未载，执兵诸臣为之怏怏。` : ''),
+      choices: [
+        { t: '隆礼迎奉，奉安梓宫', d: () => '钱 −300 · 全国民心 +4 · 权威 +3' + (erSheng().qin === 'held' ? ' · 主战诸臣忠诚 −3' : ''), fn: () => welcomeWei(true) },
+        { t: '从简迎奉', d: () => '全国民心 +1' + (erSheng().qin === 'held' ? ' · 主战诸臣忠诚 −3' : ''), fn: () => welcomeWei(false) },
+      ],
+    },
+    erShengReturn: {
+      title: '迎还钦宗',
+      portraits: p => withWei() && !weiDeathDue() && p.cause !== 'review' ? ['qin', 'wei'] : ['qin'],
+      text: p => (p.cause === 'ransom' ? `金使既受和约，遣${YUAN_SHENG}还我疆内。` :
+        p.cause === 'fallen' ? `金国已亡，${YUAN_SHENG}得脱北狩，宋使护至境内。` :
+        p.cause === 'review' ? `${YUAN_SHENG}留居前线州郡，三年之期已至，有司请重议迎礼。` :
+        `王师至${p.site}，得奉${YUAN_SHENG}出北地，护入宋境。`) +
+        (withWei() ? `${northFamily()}一并南归。` : '') +
+        (G().year < 1162 ? '\n\n渊圣乃今上之兄，尝亲御大宝。若奉入行在，兄弟之礼固不可废，两宫名分又将何以定之？' :
+          '\n\n渊圣尝亲御大宝。若奉入行在，宗庙之礼与两宫之分，当先议定。'),
+      choices: p => [
+        { t: '尊为太上皇，迎居别宫', d: () => '全国民心 +8 · 主战诸臣忠诚 +5' + (G().year < 1162 ? ' · 此后二帝并尊' : ''), fn: () => settleErShengReturn('honor') },
+        { t: '礼遇优厚，封王居外，不预朝政', d: '全国民心 +4 · 主和诸臣忠诚 +3', fn: () => settleErShengReturn('prince') },
+        ...(!erSheng().deferred && p.cause !== 'ransom' ? [{
+          t: '暂缓迎归，留于前线州郡安置', d: '全国民心 −3 · 主战诸臣忠诚 −5 · 三年后再议', fn: () => settleErShengReturn('defer'),
+        }] : []),
+      ],
+    },
+    erShengCoffin: {
+      title: '奉迎梓宫',
+      portraits: () => withWei() && !weiDeathDue() ? ['wei'] : [],
+      text: p => (p.cause === 'sheltered' ? '钦宗薨于宋境，州郡奉梓宫至。' :
+        p.cause === 'fallen' ? '金国已亡，宋使自北得迎钦宗梓宫。' :
+        `王师抵${p.site}，钦宗已薨，惟得奉梓宫南还。`) +
+        (withWei() ? (p.cause === 'sheltered' ? `朝廷另遣使往北，奉迎${northFamily()}。` :
+          `${northFamily()}亦随${p.cause === 'fallen' ? '使者' : '王师'}南归。`) : '') +
+        '若迎入行在，礼官请定奉安之仪。',
+      choices: [
+        { t: '隆礼奉安', d: '全国民心 +3 · 钱 −200 · 权威 +2', fn: () => settleErShengCoffin(true) },
+        { t: '从简奉安', d: '全国民心 +1', fn: () => settleErShengCoffin(false) },
+      ],
+    },
+    erShengCourt: {
+      title: '朝议风波',
+      portraits: ['qin'],
+      text: `太上皇${YUAN_SHENG}既居别宫，群臣封事相继。或请凡大政先禀渊圣，或言国有今上，政令不可出于两宫。若听其各援一宫，则朝议益纷。请陛下裁之。`,
+      choices: [
+        { t: '申明尊卑，安抚太上', d: '权威 −2 · 民心如故', fn: () => {
+          erShengEffects({ auth: -2 }); recordErSheng('诏百司各守名分，遣礼臣慰奉太上皇。');
+        } },
+        { t: '严惩妄议', d: '权威 +2 · 主战诸臣忠诚 −4', fn: () => {
+          erShengEffects({ auth: 2, war: -4 }); recordErSheng('诏治借两宫之名摇动朝议者。');
+        } },
+      ],
+    },
+    erShengObituary: {
+      title: '钦宗凶问',
+      portraits: ['qin'],
+      text: '北使入朝，始告渊圣皇帝崩于北方。天子闻兄凶问，命百官举哀。边臣亦请整饬甲兵，以慰北望之人。',
+      choices: [{ t: '举哀，谕告诸军', d: '全国民心 −2 · 主战诸臣忠诚 +3 · 全军士气 +5', fn: () => {
+        erSheng().obituary = true;
+        erShengEffects({ happy: -2, war: 3, morale: 5 });
+        recordErSheng('渊圣凶问至，朝廷发丧，谕告诸军。');
+      } }],
+    },
     frontierSpoils: {
       title: '寨破善后',
       text: p => {
@@ -234,8 +538,9 @@ var EVENTS = (function () {
       title: '十二道金牌',
       text: () => '郾城一战，金兀术拐子马、铁浮屠尽为岳家军所破，中原父老箪食壶浆以迎王师。然朝中秦桧力主和议，奏请急发十二道金字牌，催岳飞班师。\n\n岳飞北望中原，上表请乘胜北进。\n\n陛下，此诏发与不发，在此一念。',
       choices: [
-        { t: '发金牌，召岳飞班师，与金议和', d: () => `岁币 25 贯/季，和约 ${GAME.peaceTruce('song', 'jin', { truce: 40 })} 季；岳家军南撤。` + peaceTerms('jin'), fn: () => {
-          GAME.makePeace('song', 'jin', { from: 'song', to: 'jin', amt: 25, turns: 80 }, { truce: 40 });
+        { t: '发金牌，召岳飞班师，与金议和', d: () => `岁币${GAME.tributeText(JINPAI_TRIBUTE.amt, JINPAI_TRIBUTE.turns)}。和约 ${GAME.peaceTruce('song', 'jin', { truce: 40 })} 季，岳家军南撤。` + peaceTerms('jin'), fn: () => {
+          GAME.makePeace('song', 'jin', { ...JINPAI_TRIBUTE }, { truce: 40 });
+          erShengPeace('song', 'jin', true);
           for (const a of G().armies.filter(a => a.f === 'song')) {
             const o = GAME.tileOwner(a.tile);
             if (o !== 'song') { const c = nearestOwnCity('song', a.tile); const t = freeTileNear(c.tile, 3); if (t >= 0) { a.tile = t; a.path = []; } }
@@ -455,6 +760,25 @@ var EVENTS = (function () {
       type: 'pick',
       text: p => `春诏求才，诸州举其通晓吏事者入阙。请择贤授职，至多录 ${p.max} 人；亦可悉留乡里。`,
     },
+    seekFound: {
+      title: '寻访回报',
+      text: p => `${GAME.gen(p.scout).name}自${GAME.city(p.city).name}回报，已访得${GAME.gen(p.gen).name}。此人愿听朝廷礼聘。`,
+      choices: [
+        { t: '礼聘入仕', d: '录为本朝将领', fn: p => GAME.settleSeek(p, true) },
+        { t: '暂不录用', d: '下次再访，必可相见', fn: p => GAME.settleSeek(p, false) },
+      ],
+    },
+    historicalRecommend: {
+      title: '在廷举贤',
+      text: p => {
+        const [source, target, , title] = DATA.RECOMMEND[p.pair];
+        return `${source}奏举其${title}${target}，请朝廷召见。`;
+      },
+      choices: [
+        { t: '准其所荐', d: '所举之人即入仕，荐者忠诚 +5', fn: p => settleRecommendation(p, true) },
+        { t: '不准', d: '荐者忠诚 −5', fn: p => settleRecommendation(p, false) },
+      ],
+    },
     oldOfficial: {
       title: '旧吏请降',
       text: p => `${GAME.city(p.city).name}初定，旧吏${GAME.gen(p.gen).name}奉籍来见，愿为新朝效力。`,
@@ -504,7 +828,7 @@ var EVENTS = (function () {
             return `宗室女 −1，嫁妆 ${terms.cost} 贯，好感 +30。${effect}。权威 −6，朝议偏和 10，主战者忠诚 −5${terms.enabled ? '' : '。国帑不足'}`;
           }, disabled: p => !GAME.marriageRequestTerms(p.from).enabled, fn: p => GAME.answerMarriageRequest(p.from, 'accept') },
         { t: '严词拒之', d: '好感 −30，权威 +4，主战者忠诚 +5。彼国或于两季内举兵', fn: p => GAME.answerMarriageRequest(p.from, 'refuse') },
-        { t: '以岁币代之', d: p => `季输 ${p.amt ?? GAME.marriageTribute(p.from)} 贯，凡十二季，好感 +10`,
+        { t: '以岁币代之', d: p => `${GAME.tributeText(p.amt ?? GAME.marriageTribute(p.from), DATA.MARRIAGE.tributeSeasons)}，好感 +10`,
           fn: p => GAME.answerMarriageRequest(p.from, 'tribute', p.amt) },
       ],
     },
@@ -526,16 +850,20 @@ var EVENTS = (function () {
     },
     peaceoffer: {
       title: p => p.longxing ? '隆兴和议' : fac(p.from).name + '遣使求和',
-      text: p => p.longxing ? '江淮交兵日久，行阵疲敝，沿边百姓屡离故土。金使持书至阙，愿议叔侄之礼，减岁币而罢两国戍兵。诸臣各陈可否：一谓休民为急，一谓关河未复，不宜以此时伏甲。和战之议，请陛下决之。' : `【${fac(p.from).name}】使臣入朝，愿罢兵言和` + (p.trib ? `，并岁输钱 ${p.trib} 贯，凡五年。` : '。'),
-      choices: [
+      text: p => p.longxing ? '江淮交兵日久，行阵疲敝，沿边百姓屡离故土。金使持书至阙，愿议叔侄之礼，减岁币而罢两国戍兵。诸臣各陈可否：一谓休民为急，一谓关河未复，不宜以此时伏甲。和战之议，请陛下决之。' : `【${fac(p.from).name}】使臣入朝，愿罢兵言和` + (p.trib ? `，并输贡${GAME.tributeText(p.trib, 20)}。` : '。') +
+        (erShengRansomTerms(p.from) ? `\n\n金使另陈，若宋许添岁币，愿以放归${YUAN_SHENG}为约。` : ''),
+      choices: p => [
         { t: '许和', d: p => `两国休兵 ${GAME.peaceTruce(P(), p.from)} 季。` +
-          (p.longxing ? '宋付金 20 贯/季。' : '') + peaceTerms(p.from), fn: p => {
+          (p.longxing ? `宋付金${GAME.tributeText(20, 24)}。` : '') + peaceTerms(p.from), fn: p => {
           if (!alive(p.from) || !GAME.atWar(P(), p.from)) return;
           const tribute = p.longxing ? { from: P(), to: p.from, amt: 20, turns: 24 } :
             p.trib ? { from: p.from, to: P(), amt: p.trib, turns: 20 } : null;
           GAME.makePeace(P(), p.from, tribute);
         } },
         { t: '不许，战事继续', d: '', fn: () => {} },
+        ...(!p.longxing && erShengRansomTerms(p.from) ? [{
+          t: '以岁币赎还渊圣', d: erShengRansomText(erShengRansomTerms(p.from), '渊圣'), fn: () => ransomErSheng(p.from),
+        }] : []),
       ],
     },
     allyoffer: {
@@ -849,7 +1177,8 @@ var EVENTS = (function () {
     const out = [];
     let total = 0;
     const homes = cities.map(c => [c.id, total += c.pop * (1 + (GAME.cityRoleFx(c).keju || 0))]);
-    for (const g of S.generals) if (g.f === P() && g.status === 'future' && S.year >= g.avail && g.zheng > g.wu + 5) { g.status = 'cand'; out.push(g.id); }
+    for (const g of S.generals) if (g.f === P() && g.status === 'future' && S.year >= g.avail && g.zheng > g.wu + 5 &&
+      !GAME.seekingOffer(g)) { g.status = 'cand'; out.push(g.id); }
     while (out.length < n) {
       const roll = r(), mil = roll < 0.4;
       const g = GAME.randomGeneral(P(), mil ? 'mil' : 'civil', q);
@@ -883,6 +1212,27 @@ var EVENTS = (function () {
     if (g?.status !== 'cand') return;
     g.status = accept && owned(p.city, P()) ? 'idle' : 'gone';
     if (g.status === 'idle') GAME.log(`${g.name}归附，录为我朝官员。`, 'sci');
+  }
+  function validRecommendation(source, target) {
+    return source?.f === P() && ['gov', 'court'].includes(source.status) && source.loyalty >= 60 &&
+      target?.f === P() && target.status === 'future' && G().year >= target.avail;
+  }
+  function historicalRecommendations() {
+    if (!G().newYear || !alive(P())) return;
+    DATA.RECOMMEND.forEach(([from, to], pair) => {
+      const source = genByName(from), target = genByName(to);
+      if (validRecommendation(source, target) && !GAME.seekingOffer(target) && r() < .25) {
+        G().pending.push({ ev: 'historicalRecommend', source: source.id, gen: target.id, pair });
+      }
+    });
+  }
+  function settleRecommendation(p, accept) {
+    const source = GAME.gen(p.source), target = GAME.gen(p.gen);
+    source.loyalty = GAME.clamp(source.loyalty + (accept ? 5 : -5), 0, 100);
+    if (accept) {
+      GAME.enterService(target);
+      GAME.log(`${target.name}由${source.name}荐入本朝，听候差遣。`, 'big');
+    }
   }
 
   // ---------- 史实大事 ----------
@@ -1005,6 +1355,7 @@ var EVENTS = (function () {
       GAME.setCapital(next);
       next.buildings.walls = 1; next.wall = GAME.maxWall(next);
       worldLog('金主自会宁移都燕京，号为中都，百司随驾南迁。', ['jin'], 'jinCapital');
+      if (P() === 'song' && G().year < 1156) moveErShengTo(next, true);
     } },
     { y: 1164, s: 3, fn: () => {
       if (!ownedName('汴京', 'jin') || !ownedName('临安', 'song') || !GAME.atWar('song', 'jin') || GAME.warScore('song', 'jin') > 0) return;
@@ -1428,7 +1779,7 @@ var EVENTS = (function () {
 
   function playerGeneral(id) {
     const g = GAME.gen(id);
-    return g && g.f === P() && active(g) ? g : null;
+    return g && !g.busy && g.f === P() && active(g) ? g : null;
   }
   function battlePrisoner(id) {
     const g = GAME.gen(id);
@@ -1722,6 +2073,8 @@ var EVENTS = (function () {
     ['bian', '收复汴京', '占领汴京', f => f.bian, 25, '疆土'],
     ['customs', '海港开埠', '一座港口设有市舶司', f => f.customs, 10, '文治'],
     ['threeReigns', '三朝元老', '同一大臣在三位皇帝治下担任朝官', f => f.threeReigns, 50, '人物'],
+    ['erShengLiving', '迎还二圣', '渊圣在世时奉迎还朝', f => f.erShengHonor === 'living', 50, '人物'],
+    ['erShengCoffin', '奉迎梓宫', '迎回钦宗梓宫', f => f.erShengHonor === 'coffin', 25, '人物'],
     ['distant', '千里奔袭', '距当朝都城至少二十格进攻获胜', f => f.distant, 25, '武功'],
     ['veteran', '宿将', '本朝一位将领升至十级', f => f.veteran, 25, '人物'],
     ['wealth', '府库充盈', '府库积钱一万贯', f => f.gold >= 10000, 25, '文治'],
@@ -1754,6 +2107,7 @@ var EVENTS = (function () {
     ['tenPeacefulYears', '十载无乱', '连续十年治下未生民变', f => f.peaceful >= 40, 50, '文治'],
     ['tenVeterans', '十将并起', '麾下同时有十位十级将领', f => f.maxed >= 10, 50, '人物'],
     ['tenRecruits', '降将归心', '招降十位敌将', f => f.recruits >= 10, 25, '人物'],
+    ['loyalistReturn', '义士南归', '访得北方义军首领并礼聘', () => G().flags.loyalistReturned, 10, '人物'],
     ['fullCourt', '六官咸备', '朝堂六官同时任满', f => f.fullCourt, 10, '人物'],
     ['yueNatural', '武穆考终', '岳飞活过五十二岁，病逝于任上或退居时', f => f.yueNatural, 25, '人物'],
     ['fiveAllies', '五国连盟', '同时与五国结盟', f => f.allies >= 5, 25, '外交'],
@@ -1935,7 +2289,8 @@ var EVENTS = (function () {
       peaceful: S.T - progress.lastRevolt, fullCourt: typeof COURT !== 'undefined' && COURT.OFFICES.slice(0, 6).every(o => COURT.holder(o.id)),
       captureStreak: times.length === 5 && times[4] - times[0] <= 4, visits: Object.keys(progress.visits).length,
       treasures: new Set(S.vault.concat(ranks.flatMap(g => g.items || []))).size, allies, tributes,
-      unify: result === 'unify', capLost: S.flags.capLost, difficulty: S.difficulty, elapsed: S.T / 4 };
+      unify: result === 'unify', capLost: S.flags.capLost, difficulty: S.difficulty, elapsed: S.T / 4,
+      erShengHonor: p === 'song' ? erSheng().honor : null };
     for (const [id, name, , test, pts, cat] of ACHIEVEMENTS) {
       if ((cat !== '挑战' || result) && !book.honors[id] && test(facts)) {
         book.honors[id] = GAME.dateStr();
@@ -2182,10 +2537,14 @@ var EVENTS = (function () {
         finally { recordingHistory = false; }
       }
     }
+    erShengTurn();
     historyChoices();
     if (S.newYear) mongolMuster();
     // 秦桧
-    if (S.flags.qin === 'angry' && S.T >= S.flags.qinTurn && !S.flags.qinDone) { S.flags.qinDone = 1; S.pending.push({ ev: 'qinhui' }); }
+    if (S.flags.qin === 'angry' && S.T >= S.flags.qinTurn && !S.flags.qinDone) {
+      S.flags.qinDone = 1;
+      if (presentable({ ev: 'qinhui' })) S.pending.push({ ev: 'qinhui' });
+    }
     if (S.flags.qin === 'kept' && S.season === 3 && S.newSeason) fac(p).gold += 60;
     // 蒙古鼎盛期增援
     if (alive('mongol') && fac('mongol').mongolBoost && S.year < 1260 && S.season === 0 && S.newSeason && r() < 0.6) {
@@ -2309,7 +2668,7 @@ var EVENTS = (function () {
     }
     const towns = cs.filter(c => !c.buildings.market);
     if (towns.length) pool.push({ ev: 'merchantProposal', city: GAME.pick(towns).id });
-    const items = Object.keys(DATA.ITEMS).filter(id => !S.itemsTaken[id] &&
+    const items = Object.keys(DATA.ITEMS).filter(id => !DATA.ITEMS[id].fieldOnly && !S.itemsTaken[id] &&
       !S.pending.some(v => v.ev === 'offeredTreasure' && v.item === id));
     const gens = S.generals.filter(g => g.f === p && active(g) && (g.items || []).length < 3);
     const eligible = items.filter(id => gens.some(g => !GAME.itemEquipReason(g, id)));
@@ -2322,7 +2681,7 @@ var EVENTS = (function () {
 
   // 冷却以季计；年度从玩家开局之日算起，换刻度不重开年度。
   const categoryWait = { local: 0.4, situation: 0.45, person: 1, court: 2, diplomacy: 1, battle: 0.5, 农事: 1.5, 灾异: 2, 风俗: 1.5, 工役: 1.5, 释道: 2, 市易: 1.5, 学术: 1.5, 乡政: 1.5, 宾客: 2 };
-  const systemEvents = new Set(['levelup', 'info', 'cityPromotion', 'frontierSpoils', 'leagueMuster', 'keju', 'recommend', ...Object.keys(ENDINGS), 'wanyanliang', 'temujin']);
+  const systemEvents = new Set(['levelup', 'info', 'cityPromotion', 'frontierSpoils', 'leagueMuster', 'keju', 'recommend', ...Object.keys(ENDINGS), 'wanyanliang', 'temujin', 'erShengObituary']);
   const registry = [];
   const elapsedDays = () => (G().year - 1140) * 360 + G().doy - 189;
   const isDecision = id => !systemEvents.has(id);
@@ -2554,6 +2913,7 @@ var EVENTS = (function () {
       const city = h.cities.map(byName).find(c => c?.f === P()) || capital(P());
       if (!city) continue;
       const g = genByName(h.people[0]);
+      if (h.id === 'xinReturn' && g?.seekJoined) continue;
       if (h.fieldDeath) {
         const a = g.status === 'army' && GAME.army(g.loc);
         if (!a || GEO.dist(a.tile, city.tile) > 6) continue;
@@ -2877,6 +3237,26 @@ var EVENTS = (function () {
     ['校印式，存本于官', { gold: -25, sci: 35 }], ['延邻老作证，免其券费', { gold: -20, happy: 5 }]);
 
   function presentable(p) {
+    if (ER_SHENG_EVENTS.has(p.ev)) {
+      if (P() !== 'song' || !alive('song')) return false;
+      const e = erSheng();
+      if (p.ev === 'erShengWei') return withWei() && e.arrivalYear != null &&
+        !erShengPending('erShengReturn') && !erShengPending('erShengCoffin');
+      if (p.ev === 'erShengReturn') return e.qin === 'sheltered' && e.reviewAt == null;
+      if (p.ev === 'erShengCoffin') return e.qin === 'dead' && e.remainsAt == null && e.honor == null;
+      if (p.ev === 'erShengCourt') return e.dual && G().year < 1162;
+      return e.northDeath && !e.obituary;
+    }
+    if (p.ev === 'seekFound') {
+      const g = GAME.gen(p.gen);
+      return g?.f === P() && g.status === 'future' && g.seek?.city === GAME.city(p.city)?.name;
+    }
+    if (p.ev === 'historicalRecommend') return validRecommendation(GAME.gen(p.source), GAME.gen(p.gen)) && !!DATA.RECOMMEND[p.pair];
+    if (p.ev === 'xinReturn' && GAME.gen(p.gen)?.seekJoined) return false;
+    if (p.ev === 'qinhui' || p.ev === 'yueVolunteers') {
+      const yue = genByName('岳飞');
+      return yue?.f === P() && (p.ev === 'qinhui' ? active(yue) : yue.status === 'army');
+    }
     if (p.ev === 'battleWound') return playerGeneral(p.gen)?.wound > 0;
     if (p.ev === 'plague') return !!owned(p.city, P());
     if (p.ev === 'frontierSpoils') return !!GAME.campSpoils(p.point);
@@ -2898,10 +3278,16 @@ var EVENTS = (function () {
     const val = (x) => typeof x === 'function' ? x(p) : x;
     if (d.type === 'pick') return { title: val(d.title), text: val(d.text), type: 'pick', options: p.options, max: p.max };
     let text = val(d.text);
+    const epilogue = ER_SHENG_EPILOGUES[p.ev];
+    if (epilogue && P() === 'song') {
+      const e = erSheng();
+      const applies = p.ev === 'endingRetreat' ? e.wei === 'south' && e.honor !== 'living' : e.honor === 'living';
+      if (applies) text += '\n\n' + epilogue;
+    }
     if (touch && p.ev === 'info' && (p.marchGuide || p.title === '御前须知')) {
       text = text.replace(/点选军队，右键目标即可行军或进攻[。；]/, '点选军队，轻点目标格看路线，再点一次即出发；目标为敌则进攻。');
     }
-    return { title: val(d.title), text, gen: p.gen,
+    return { title: val(d.title), text, gen: p.gen, portraits: val(d.portraits),
       choices: val(d.choices).map(c => ({ t: val(c.t), d: (val(c.d) || '').trimEnd().replace(/。$/, ''), disabled: !!val(c.disabled) })) };
   }
   function resolve(p, choice) {
@@ -2920,6 +3306,7 @@ var EVENTS = (function () {
     GAME.emit('change');
   }
   // 自动处理（无人值守/AI）
-  return { presentable, initSchedule, isDecision, offer, offerFormerOfficial, registry, turn, onBattle, annals, generalBio, initAchievements, achievements, customSlots, finalScore, settlementScore, settlementChronicle, view, resolve, peaceTerms, DEFS, spawnArmy };
+  return { presentable, initSchedule, isDecision, offer, offerFormerOfficial, historicalRecommendations, registry, turn, onBattle, annals, generalBio, initAchievements, achievements, customSlots, finalScore, settlementScore, settlementChronicle, view, resolve, peaceTerms, DEFS, spawnArmy,
+    initErSheng, validErSheng, erShengPeace, erShengReach, erShengRansomTerms, erShengRansomText, ransomErSheng };
 })();
 if (typeof module !== 'undefined') module.exports = EVENTS;

@@ -1,8 +1,7 @@
 // 战斗体验：战前军议（计策、胜算）与临阵指挥（六角小战场）
 var TACTIC = (function () {
-  const U = DATA.UNITS, COMBAT = DATA.COMBAT;
+  const U = DATA.UNITS;
   const S = () => GAME.S;
-  const rnd = (a, b) => a + Math.random() * (b - a);
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const T = GEO.T;
@@ -139,7 +138,7 @@ var TACTIC = (function () {
     let pick = null;
     const terr = GEO.TERRAIN[B.tt];
     const unitsHTML = (units, f) => { const m = {}; for (const u of units) m[u.t] = (m[u.t] || 0) + 1; return Object.entries(m).map(([t, n]) => `<span class="chip uchip">${UNITART.img(f, t, 22)}${unitName(f, t)}×${n}</span>`).join(' '); };
-    const canManual = !B.water;
+    const canManual = FIELD.canCommand(B);
     const render = () => {
       const plan = pick ? P.list.find(x => x.id === pick) : null;
       const base = GAME.previewBattle(a, tile, {});
@@ -182,543 +181,980 @@ var TACTIC = (function () {
           if (window.UI && UI.toast) UI.toast(`${plan.name}${ok ? '得手！' : '未成……'}`, ok ? 'big' : 'war');
         }
         if (k === 'auto') { close(); done({ mods, plan: planText }); }
-        else { close(); field(a, tile, Object.assign({}, mods, { dMult: (mods.dMult || 1) * B.fortMult }), planText, done); }
+        else { close(); muster(a, tile, mods, planText, done, 0); }
       };
     };
     render();
   }
 
   // ---------- 临阵指挥 ----------
-  const COLS = 11, ROWS = 7, R = 34, SQ = Math.sqrt(3);
-  const OX = 40, OY = 44;
-  const TER = { P: 0, HILL: 1, FOREST: 2, RIVER: 3, WALL: 4, ROCK: 5 };
-  const TNAME = ['平地', '丘陵', '林地', '河道', '城墙', '乱石'];
-  const MV = { inf: 2, bow: 2, siege: 1, fire: 2, navy: 1, cav: 4, hbow: 4, hcav: 3, elite: 3 };
-  const RNG = { bow: 3, hbow: 2, fire: 2, siege: 3 };
-  for (const [id, unit] of Object.entries(U)) {
-    if (!unit.base) continue;
-    MV[id] = unit.tacticalMove ?? MV[unit.base];
-    RNG[id] = unit.tacticalRange ?? RNG[unit.base];
+  const FR = 16, FW = Math.ceil(FR * (3 + Math.sqrt(3) * FIELD.COLS)),
+    FH = FR * (3 + 1.5 * (FIELD.ROWS - 1));
+  const paint = { paper: '#f6f0df', old: '#e6dbbf', ink: '#221e19', faint: '#6b5f4f',
+    red: '#a8302a', gold: '#7d5f16', blue: '#3d5a8a', pine: '#3f6636' };
+  const px = i => FR * (1.5 + Math.sqrt(3) * FIELD.x(i));
+  const py = i => FR * (1.5 + 1.5 * FIELD.y(i));
+  const HEX_POINTS = FIELD.CELLS.map(i => Array.from({ length: 6 }, (_, k) => {
+    const a = (k * 60 - 90) * Math.PI / 180;
+    return [px(i) + Math.cos(a) * FR, py(i) + Math.sin(a) * FR];
+  }));
+  const waterArt = new Set(['river', 'water', 'ford', 'ferry', 'bridge', 'ice']);
+  const roads = new Set(['road', 'bridge', 'gate', 'ferry', 'ford', 'pass', 'village', 'hall']);
+  function patches(terrain, kind) {
+    const match = typeof kind === 'string' ? i => terrain[i] === kind : i => kind.has(terrain[i]);
+    const seen = new Set(), groups = [];
+    for (const i of FIELD.CELLS) {
+      if (seen.has(i) || !match(i)) continue;
+      const cells = [i];
+      seen.add(i);
+      for (let k = 0; k < cells.length; k++) for (const j of FIELD.NBR[cells[k]]) {
+        if (!seen.has(j) && match(j)) { seen.add(j); cells.push(j); }
+      }
+      groups.push(cells);
+    }
+    return groups;
   }
-  const hx = (c, r) => OX + R * SQ * (c + 0.5 * (r & 1)), hy = r => OY + R * 1.5 * r;
-  function nbrs(c, r) {
-    const d = (r & 1) ? [[1, 0], [-1, 0], [1, -1], [0, -1], [1, 1], [0, 1]] : [[1, 0], [-1, 0], [0, -1], [-1, -1], [0, 1], [-1, 1]];
-    return d.map(([dc, dr]) => [c + dc, r + dr]).filter(([x, y]) => x >= 0 && x < COLS && y >= 0 && y < ROWS);
+  function contours(cells, reachesEdge = false) {
+    // 相邻格的内边相抵，只留下整片的岸线和内洲。
+    const edges = new Map(), key = ([x, y]) => Math.round(x * 100) + ',' + Math.round(y * 100);
+    for (const i of cells) {
+      const pts = HEX_POINTS[i];
+      for (let k = 0; k < 6; k++) {
+        const a = pts[k], b = pts[(k + 1) % 6], ka = key(a), kb = key(b);
+        if (!edges.delete(kb + '/' + ka)) edges.set(ka + '/' + kb, { ka, kb, a });
+      }
+    }
+    const next = new Map([...edges.values()].map(e => [e.ka, e]));
+    const shape = new Path2D();
+    for (const first of next.keys()) {
+      const pts = [];
+      let at = first;
+      while (next.has(at)) {
+        const e = next.get(at);
+        next.delete(at); pts.push(e.a); at = e.kb;
+      }
+      if (pts.length < 3) continue;
+      const midpoint = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+      const bank = pts.map((p, i) => {
+        const [x, y] = midpoint(p, midpoint(pts[(i + pts.length - 1) % pts.length], pts[(i + 1) % pts.length]));
+        if (!reachesEdge) return [x, y];
+        // 岸线越出纸幅，卷幅裁去水道的两端。
+        return [p[0] < FR * 1.45 ? -FR : p[0] > px(FIELD.COLS - 1) + 5 ? FW + FR : x,
+          p[1] < FR * 1.10 ? -FR : p[1] > FH - FR * 1.10 ? FH + FR : y];
+      });
+      shape.moveTo(...midpoint(bank.at(-1), bank[0]));
+      for (let i = 0; i < bank.length; i++) shape.quadraticCurveTo(...bank[i], ...midpoint(bank[i], bank[(i + 1) % bank.length]));
+      shape.closePath();
+    }
+    return shape;
   }
-  function cube(c, r) { const x = c - (r - (r & 1)) / 2; return [x, -x - r, r]; }
-  function hdist(a, b) { const A = cube(a[0], a[1]), B = cube(b[0], b[1]); return Math.max(Math.abs(A[0] - B[0]), Math.abs(A[1] - B[1]), Math.abs(A[2] - B[2])); }
-
-  function field(a, tile, mods, planText, done, me) {
-    AUDIO.play('battle');
-    me = me || 0; const ai = 1 - me;
-    const B = GAME.battleSides(a, tile);
-    const city = B.c && B.c.f === B.defF ? B.c : null;
-    const before = { a: GAME.sumStr(a.units), d: GAME.sumStr(B.D.units), wall: city ? city.wall : 0 };
-    const unitBefore = { a: GAME.strengthByType(a.units), d: GAME.strengthByType(B.D.units) };
-    // 施计（与自动战同口径）
-    const preApply = (units, loss) => { for (const u of units) u.s = Math.max(1, Math.round(u.s * (1 - loss * rnd(0.8, 1.2)))); };
-    if (mods.preA) preApply(a.units, mods.preA);
-    if (mods.preD) preApply(B.D.units, mods.preD);
-    if (mods.wallHit && city) city.wall = Math.max(0, city.wall - Math.round(GAME.maxWall(city) * mods.wallHit * GAME.siegeDamage(a.f)));
-    // 地形
-    const grid = [];
-    const tt = B.tt;
-    for (let r = 0; r < ROWS; r++) { grid.push([]); for (let c = 0; c < COLS; c++) {
-      let t = TER.P; const h = Math.random();
-      if (c >= 2 && c <= COLS - 3) {
-        if ((tt === T.HILL || tt === T.PLATEAU) && h < 0.35) t = TER.HILL;
-        else if ((tt === T.FOREST || tt === T.JUNGLE) && h < 0.35) t = TER.FOREST;
-        else if (tt === T.MTN) t = h < 0.3 ? TER.HILL : h < 0.42 ? TER.ROCK : TER.P;
-        else if (h < 0.08) t = TER.HILL; else if (h < 0.13) t = TER.FOREST;
+  function centre(cells) {
+    return [cells.reduce((a, i) => a + px(i), 0) / cells.length, cells.reduce((a, i) => a + py(i), 0) / cells.length];
+  }
+  const fromGrid = ([x, y]) => [FR * (1.5 + Math.sqrt(3) * x), FR * (1.5 + 1.5 * y)];
+  function drawWater(g, terrain, grid, r) {
+    const { brush, wash } = INKART;
+    const channel = new Path2D();
+    for (const band of grid.riverBands.values()) {
+      if (!band.cells.size) continue;
+      let previous;
+      for (const [a, b] of band.lines) {
+        if (!previous || previous[0] !== a[0] || previous[1] !== a[1]) channel.moveTo(...fromGrid(a));
+        channel.lineTo(...fromGrid(b));
+        previous = b;
       }
-      grid[r].push(t);
-    } }
-    if (GEO.river[tile]) for (let r = 0; r < ROWS; r++) grid[r][5] = (r === 2 || r === 5) ? TER.P : TER.RIVER;
-    const wallCol = 8;
-    if (city && !mods.noWall) for (let r = 0; r < ROWS; r++) grid[r][wallCol] = r === 3 ? TER.P : TER.WALL;
-    if (mods.noTerrain) for (let r = 0; r < ROWS; r++) for (let c = 6; c < COLS; c++) if (grid[r][c] === TER.HILL || grid[r][c] === TER.FOREST) grid[r][c] = TER.P;
-    // 布阵
-    const units = [];
-    const place = (list, side, cols) => {
-      const melee = list.filter(u => !RNG[u.t]), ranged = list.filter(u => RNG[u.t]);
-      const order = side === 0 ? [...melee, ...ranged] : [...melee, ...ranged];
-      const slots = [];
-      for (const c of cols) for (const r of [3, 2, 4, 1, 5, 0, 6]) slots.push([c, r]);
-      let k = 0;
-      for (const u of order) {
-        while (k < slots.length && grid[slots[k][1]][slots[k][0]] === TER.ROCK) k++;
-        if (k >= slots.length) break;
-        const [c, r] = slots[k++];
-        units.push({ side, u, t: u.t, hp: u.s, hp0: u.s, c, r, done: false, mvLeft: 0 });
-      }
-    };
-    place(a.units, 0, [2, 1, 0]);
-    place(B.D.units, 1, city && !mods.noWall ? [wallCol, 9, 10] : [8, 9, 10]);
-    const st = {
-      round: 1, maxR: 10, sel: null, hover: null, busy: false, log: [], floats: [],
-      morale: [clamp(a.morale + (mods.aMorale || 0), 5, GAME.moraleCap(a.f)), clamp(B.D.morale + (mods.dMorale || 0), 5, GAME.moraleCap(B.defF))],
-      gens: [GAME.gen(a.gen), GAME.gen(B.D.gen)], facs: [a.f, B.defF], wall: city ? city.wall : 0, wallMax: city ? GAME.maxWall(city) : 1,
-      total0: [units.filter(x => x.side === 0).reduce((s, x) => s + x.hp, 0), units.filter(x => x.side === 1).reduce((s, x) => s + x.hp, 0)],
-      dMult: mods.dMult || 1, aMult: mods.aMult || 1, over: false,
-    };
-    const combatGens = [GAME.campaignCommand(B.A, 'att', B.ctx), GAME.campaignCommand(B.D, 'def', B.ctx)];
-    const at = (c, r) => units.find(x => x.hp > 0 && x.c === c && x.r === r);
-    const alive = side => units.filter(x => x.side === side && x.hp > 0);
-    const frac = side => alive(side).reduce((s, x) => s + x.hp, 0) / Math.max(1, st.total0[side]);
-
-    // ---- 战力计算 ----
-    function combatPower(x, role, foe) {
-      const g = combatGens[x.side], f = st.facs[x.side];
-      const armyRole = x.side === 0 ? 'att' : 'def';
-      let m = GAME.terrainPower(x.t, role, armyRole, B.ctx, g);
-      if (armyRole === 'def') m *= GAME.terrainDefense(B.ctx, mods.noTerrain);
-      if (g) {
-        m *= role === 'att' ? 1 + (g.wu - 50) / 180 + (g.tong - 50) / 300 : 1 + (g.tong - 50) / 180 + (g.zhi - 50) / 300;
-        const ter = grid[(role === 'def' ? x : foe).r][(role === 'def' ? x : foe).c];
-        const skillCtx = { ...B.ctx, city: ter === TER.WALL || (city && role === 'att' && x.side === 0) };
-        m *= GAME.skillMult(g, x, skillCtx, role, armyRole);
-        if (role === 'def') m *= 1 + GAME.itemSum(g, 'armor');
-        if (DATA.unitBase(x.t) === 'bow') m *= 1 + GAME.itemSum(g, 'bow');
-      } else m *= 0.9;
-      { const tu = GAME.techFx(f).unit; m *= (1 + (tu[DATA.unitBase(x.t)] || 0)) * (1 + (tu.all || 0)); }
-      if (f !== S().player && f !== 'rebel') m *= GAME.difficultyRules().aiBattle;
-      if (armyRole === 'att' && role === 'att') m *= GAME.campaignOffense(f);
-      m *= (0.6 + 0.4 * st.morale[x.side] / 100) * GAME.weakCommand(st.gens[x.side]) * (1 + 0.1 * GAME.unitRank(x.u));
-      if (x.side === 1) m *= st.dMult; else m *= st.aMult;
-      return m;
     }
-    function damage(att, def, ranged) {
-      let A = combatPower(att, 'att', def), D = combatPower(def, 'def', att);
-      const close = hdist([att.c, att.r], [def.c, def.r]) === 1;
-      const factors = close ? COMBAT.closeFactors : COMBAT.factors;
-      A *= factors[COMBAT.index[att.t]][COMBAT.index[def.t]];
-      const dt = grid[def.r][def.c];
-      if (dt === TER.WALL) {
-        D *= U[att.t].siege ? 1.15 : 1.6;
-        if (U[att.t].siege) A *= U[att.t].siege;
+    for (const cells of patches(terrain, waterArt)) {
+      const shape = contours(cells, true);
+      g.save();
+      g.clip(shape, 'evenodd');
+      g.fillStyle = 'rgba(77,110,131,.23)'; g.fillRect(0, 0, FW, FH);
+      g.lineJoin = 'round';
+      for (const [w, a] of [[37, .08], [21, .08], [9, .07]]) {
+        g.lineWidth = w; g.strokeStyle = 'rgba(56,83,101,' + a + ')'; g.stroke(shape);
       }
-      const flank = nbrs(def.c, def.r).filter(([c, r]) => { const o = at(c, r); return o && o.side === att.side && o !== att; }).length;
-      A *= 1 + 0.12 * Math.min(2, flank);
-      let d = 24 * Math.pow(A / D, 0.8) * (0.4 + 0.6 * att.hp / 100) * rnd(0.85, 1.15);
-      if (ranged && close) d *= 0.7;
-      return Math.max(1, d);
-    }
-    function hit(att, def, ranged) {
-      AUDIO.play('clash');
-      const d = Math.min(def.hp, damage(att, def, ranged));
-      def.hp -= d;
-      push(def, -Math.round(d * 5), '#b3322a');
-      if (U[att.t].siege && city && grid[def.r][def.c] === TER.WALL) {
-        const damage = (att.t === 'siege' ? 5 : 3) * (att.side === 0 ? GAME.siegeDamage(a.f) : 1);
-        st.wall = Math.max(0, st.wall - damage);
+      for (const w of [31, 22, 12, 5]) {
+        g.lineWidth = w; g.strokeStyle = 'rgba(246,240,223,.18)'; g.stroke(channel);
       }
-      let back = 0;
-      if (!ranged && def.hp > 0) {
-        back = Math.min(att.hp, damage(def, att, false) * (RNG[def.t] ? 0.3 : 0.55));
-        att.hp -= back;
-        push(att, -Math.round(back * 5), '#7a1d16');
-      }
-      const close = hdist([att.c, att.r], [def.c, def.r]) === 1;
-      const matches = close ? COMBAT.closeMatches : COMBAT.matches;
-      const ai = COMBAT.index[att.t], di = COMBAT.index[def.t];
-      if (def.hp <= 0.5 && matches[ai][di] > 0) att.counterWin = true;
-      if (att.hp <= 0.5 && matches[di][ai] > 0) def.counterWin = true;
-      for (const x of [def, att]) if (x.hp <= 0.5) { x.hp = 0; st.morale[x.side] = Math.max(0, st.morale[x.side] - 8); st.morale[1 - x.side] = Math.min(GAME.moraleCap(st.facs[1 - x.side]), st.morale[1 - x.side] + 3); log(`${sideName(x.side)}${unitName(st.facs[x.side], x.t)}一营溃灭`); }
-      st.morale[def.side] = Math.max(0, st.morale[def.side] - d / 12);
-      flash = { a: [att.c, att.r], b: [def.c, def.r], t: performance.now() };
-    }
-    function sideName(s) { return s === me ? '我军' : '敌军'; }
-    function push(x, v, color) { st.floats.push({ c: x.c, r: x.r, text: v.toString(), color, t: performance.now() }); }
-    function log(t) { st.log.unshift(t); if (st.log.length > 6) st.log.pop(); }
-    let flash = null;
-
-    // ---- 移动 ----
-    function cost(x, c, r) {
-      const t = grid[r][c];
-      if (t === TER.ROCK) return 99;
-      if (t === TER.RIVER) return 3;
-      if (t === TER.HILL || t === TER.FOREST) return 2;
-      if (t === TER.WALL) return x.side === 1 ? 1 : 2;
-      return 1;
-    }
-    function zoc(x, c, r) { return nbrs(c, r).some(([cc, rr]) => { const o = at(cc, rr); return o && o.side !== x.side; }); }
-    function reach(x) {
-      const mv = MV[x.t] || 2;
-      const best = new Map(); const key = (c, r) => c * 100 + r;
-      best.set(key(x.c, x.r), mv);
-      const q = [[x.c, x.r, mv]];
-      while (q.length) {
-        const [c, r, m] = q.shift();
-        if (m <= 0) continue;
-        if (!(c === x.c && r === x.r) && zoc(x, c, r)) continue;
-        for (const [nc, nr] of nbrs(c, r)) {
-          if (at(nc, nr)) continue;
-          const k = cost(x, nc, nr);
-          if (k >= 99) continue;
-          const left = m - k >= 0 ? m - k : (m === mv ? 0 : -1);
-          if (left < 0) continue;
-          const kk = key(nc, nr);
-          if (!best.has(kk) || best.get(kk) < left) { best.set(kk, left); q.push([nc, nr, left]); }
+      const set = new Set(cells);
+      for (let k = 0; k < cells.length; k++) {
+        const i = cells[k], bank = FIELD.NBR[i].find(j => !set.has(j));
+        if (bank != null && r() < .72) {
+          const x = px(i) * .47 + px(bank) * .53, y = py(i) * .47 + py(bank) * .53;
+          wash(g, x, y, 13 + r() * 24, 7 + r() * 14, r() < .17 ? '146,112,57' : '47,77,91', .09 + r() * .16);
+          if (r() < .24) brush(g, [[x - 13, y + 1], [x - 4, y - 1], [x + 9, y]], .8, 1.7, 'rgba(49,65,61,.28)');
         }
+        if (k % 13 !== 0) continue;
+        const y = py(i) + (r() - .4) * 17, x = px(i), len = 13 + 45 * r();
+        brush(g, [[x - len, y], [x - len * .4, y - 2], [x + len * .4, y + 1], [x + len, y - 2]], .45, 1.5, 'rgba(61,90,110,.33)');
       }
-      best.delete(key(x.c, x.r));
-      return [...best.keys()].map(k => [Math.floor(k / 100), k % 100]);
+      g.restore();
     }
-    function targets(x, fromC, fromR) {
-      const rng = RNG[x.t] || 1;
-      return units.filter(o => o.hp > 0 && o.side !== x.side && hdist([fromC, fromR], [o.c, o.r]) <= rng);
+  }
+  function ridge(cells) {
+    const inPatch = new Set(cells);
+    function walk(start) {
+      const queue = [start], previous = new Map([[start, null]]);
+      for (let k = 0; k < queue.length; k++) for (const j of FIELD.NBR[queue[k]]) {
+        if (inPatch.has(j) && !previous.has(j)) { queue.push(j); previous.set(j, queue[k]); }
+      }
+      return { tip: queue.at(-1), previous };
     }
-
-    // ---- 电脑行动 ----
-    function aiAct(x) {
-      if (x.hp <= 0 || st.over) return;
-      const foes = alive(1 - x.side);
-      if (!foes.length) return;
-      const score = o => {
-        const matches = hdist([x.c, x.r], [o.c, o.r]) === 1 ? COMBAT.closeMatches : COMBAT.matches;
-        const match = matches[COMBAT.index[x.t]][COMBAT.index[o.t]];
-        return 2000 - o.hp * 10 + (match > 0 ? 600 : match < 0 ? -500 : 0);
-      };
-      const holdWall = x.side === 1 && city && grid[x.r][x.c] === TER.WALL;
-      if (RNG[x.t]) {
-        let ts = targets(x, x.c, x.r);
-        if (!ts.length && !holdWall) {
-          const opts = reach(x).filter(([c, r]) => targets(x, c, r).length);
-          if (opts.length) { opts.sort((p, q) => Math.min(...foes.map(o => hdist(q, [o.c, o.r]))) - Math.min(...foes.map(o => hdist(p, [o.c, o.r])))); [x.c, x.r] = opts[0]; }
-          else moveToward(x, foes);
-          ts = targets(x, x.c, x.r);
-        }
-        if (ts.length) { ts.sort((p, q) => score(q) - score(p)); hit(x, ts[0], true); }
-        return;
-      }
-      // 近战：寻可攻之敌
-      let best = null, bs = -1e9;
-      const spots = [[x.c, x.r], ...reach(x)];
-      for (const [c, r] of spots) for (const [nc, nr] of nbrs(c, r)) {
-        const o = at(nc, nr); if (!o || o.side === x.side) continue;
-        let sc = score(o) - (c === x.c && r === x.r ? 0 : 20);
-        if (holdWall && !(c === x.c && r === x.r)) sc -= 400;
-        if (sc > bs) { bs = sc; best = [c, r, o]; }
-      }
-      if (best && (!holdWall || bs > 0)) { x.c = best[0]; x.r = best[1]; hit(x, best[2], false); return; }
-      if (holdWall && foes.some(o => hdist([o.c, o.r], [x.c, x.r]) <= 3)) return;
-      moveToward(x, foes);
+    const { tip, previous } = walk(walk(cells[0]).tip), line = [];
+    for (let i = tip; i != null; i = previous.get(i)) line.push(i);
+    return line;
+  }
+  function drawRidge(g, cells, tall, r) {
+    const { wash, peak } = INKART;
+    const axis = ridge(cells);
+    const knots = axis.filter((_, k) => k % (tall ? 2 : 3) === 0);
+    const width = Math.min(tall ? 64 : 82, 18 + Math.sqrt(cells.length) * 3.6);
+    for (let k = 0; k < cells.length; k += tall ? 5 : 8) {
+      const i = cells[k];
+      wash(g, px(i), py(i), width, width * .70, '107,95,79', tall ? .26 : .15);
     }
-    function moveToward(x, foes) {
-      const opts = reach(x); if (!opts.length) return;
-      const d = p => Math.min(...foes.map(o => hdist(p, [o.c, o.r])));
-      opts.sort((p, q) => d(p) - d(q));
-      if (d(opts[0]) < d([x.c, x.r])) [x.c, x.r] = opts[0];
+    for (const i of axis) wash(g, px(i), py(i) + 3, width * .64, width * .32, '107,95,79', tall ? .18 : .13);
+    for (const i of knots) {
+      const w = width * (.7 + .7 * r()), h = (tall ? 13 : 5) + w * (tall ? .65 : .22) * (.53 + r() * .48);
+      const y = py(i) + FR * .62;
+      peak(g, r, px(i), y, w * 1.6, h, tall ? {
+        top: 'rgba(34,30,25,.63)', mid: 'rgba(85,78,66,.48)', lw: 1.7, ia: .68, cun: 9, dots: 2,
+      } : {
+        top: 'rgba(107,95,79,.31)', mid: 'rgba(107,95,79,.17)', lw: .8, ia: .32, cun: 4, dots: 0,
+      });
     }
-
-    // ---- 胜负 ----
-    function check() {
-      for (const s of [0, 1]) {
-        if (!alive(s).length || frac(s) < 0.28 || st.morale[s] < 12) { end(s === 0 ? 'def' : 'att', s); return true; }
-      }
-      return false;
+  }
+  function tree(g, x, y, r) {
+    const { brush } = INKART, h = 7 + r() * 21, wide = 2 + h * .19;
+    brush(g, [[x - 1, y], [x + 1, y - h]], .8, 1.2, 'rgba(34,30,25,.60)');
+    for (let k = 1; k <= 3; k++) {
+      const yy = y - h + h * k * .19;
+      brush(g, [[x - wide * k * .55, yy + 3], [x + .5, yy], [x + wide * k * .63, yy + 4]],
+        1.1 + k * .25, .67, k === 3 ? 'rgba(63,102,54,.70)' : 'rgba(63,102,54,.54)');
     }
-    function end(winner, routed) {
-      if (st.over) return;
-      st.over = true;
-      const fa = frac(0), fd = frac(1);
-      let r;
-      if (winner === 'att') r = clamp(0.62 + 0.3 * fa, 0.62, 0.92);
-      else if (winner === 'def') r = clamp(0.38 - 0.25 * fd, 0.08, 0.38);
-      else r = city ? Math.min(0.45, 0.5 + (fa - fd) / 2) : clamp(0.5 + (fa - fd) / 2, 0.3, 0.62);
-      // 回写兵力
-      for (const x of units) x.u.s = Math.max(0, Math.round(x.hp));
-      let wall = st.wall;
-      if (city && winner === 'att') { for (const x of units) if (x.side === 1) x.u.s = 0; wall = 0; }
-      const text = me === 0
-        ? (winner === 'att' ? (routed === 1 ? '敌军阵脚大乱，溃不成军！' : '敌军全线崩溃！') : winner === 'def' ? (routed === 0 && st.retreat ? '我军鸣金收兵，退出战场。' : '我军攻势受挫，被迫收兵。') : (city ? '鏖战竟日，城池未下，鸣金收兵。' : '两军相持，各自收兵。'))
-        : (winner === 'def' ? (routed === 0 ? '来犯之敌阵脚大乱，狼狈退走！' : '敌军攻势瓦解，铩羽而归！') : winner === 'att' ? (st.retreat ? (city ? '我军弃城突围。' : '我军撤出战场。') : (city ? '守军崩溃，城池失陷！' : '我军阵线崩溃，败退而走。')) : (city ? '敌军久攻不下，城池固守无虞。' : '两军相持，各自收兵。'));
-      const res = (winner === 'att') === (me === 0) ? 'win' : winner === 'none' ? (me === 1 && city ? 'win' : 'draw') : 'lose';
-      setTimeout(() => {
-        const attended = [0, 1].map(side => units.filter(x => x.side === side).map(x => x.u));
-        const counterWins = units.filter(x => x.counterWin).map(x => x.u);
-        overlayEnd(text, res, () => { close(); done({ manual: { r, before, wall, unitBefore, winner, attended, counterWins }, plan: (planText ? planText + '；' : '') + '临阵指挥：' + text }); });
-      }, 500);
+  }
+  function drawForest(g, cells, r) {
+    const { wash } = INKART, set = new Set(cells);
+    for (let k = 0; k < cells.length; k += 5) {
+      const i = cells[k];
+      wash(g, px(i), py(i), 29 + r() * 28, 15 + r() * 13, '63,102,54', .24);
     }
-
-    // ---- 界面 ----
-    const W = Math.ceil(OX * 2 + R * SQ * (COLS + 0.5)), H = Math.ceil(OY + R * 1.5 * (ROWS - 1) + R + 26);
-    const el = overlay(`<div class="thead"><div class="tg">${st.gens[0] ? PORTRAIT.img(st.gens[0], 42) : seal(a.f)}<div><b>${esc(GAME.armyName(a))}</b><div class="mbar"><i id="m0"></i></div></div></div>
-      <div class="tround"><div id="tround"></div><div class="note">${planText ? esc(planText) : ''}</div></div>
-      <div class="tg r"><div style="text-align:right"><b>${B.defArmy ? esc(GAME.armyName(B.defArmy)) : esc(city.name) + '守军'}</b><div class="mbar red"><i id="m1"></i></div></div>${st.gens[1] ? PORTRAIT.img(st.gens[1], 42) : seal(B.defF)}</div></div>
-      <div class="tboard"><canvas id="tcv" width="${W}" height="${H}" aria-label="六角战场"></canvas></div>
-      <div class="field-controls"><button type="button" class="btn" id="field-drawer" aria-controls="field-orders" aria-expanded="false">军令</button>
-      <div id="field-orders"><div class="field-summary"><div id="field-round"></div>${planText ? '<div class="note">' + esc(planText) + '</div>' : ''}</div>
-      <div class="tfoot"><div id="tinfo" class="note"></div><div class="btns"><button class="btn red" id="tend">结束本回合</button><button class="btn" id="tauto">全军自动</button><button class="btn" id="tretreat">鸣金撤退</button></div></div>
-      <div id="tlog" class="note"></div></div></div>`, true);
-    const cv = el.querySelector('#tcv'), cx = cv.getContext('2d');
-    const board = cv.parentElement;
-    const drawer = el.querySelector('#field-drawer');
-    let portrait = null, dpr = 1, zoom = 1, panX = 0, panY = 0;
-    const view = { fit: 1, scale: 1, x: 0, y: 0, width: W, height: H };
-    const point = (c, r) => {
-      const x = hx(c, r), y = hy(r);
-      if (!portrait) return [x, y];
-      return me === 0 ? [y, W - x] : [H - y, x];
-    };
-    function updateView() {
-      view.scale = view.fit * zoom;
-      const x = (view.width - H * view.scale) / 2, y = (view.height - W * view.scale) / 2;
-      panX = clamp(panX, -Math.max(0, -x), Math.max(0, -x));
-      panY = clamp(panY, -Math.max(0, -y), Math.max(0, -y));
-      view.x = portrait ? x + panX : 0;
-      view.y = portrait ? y + panY : 0;
-      cv.dataset.zoom = zoom.toFixed(2);
-    }
-    const resizeBoard = () => {
-      const vertical = innerWidth < innerHeight;
-      if (portrait !== vertical) {
-        portrait = vertical; zoom = 1; panX = panY = 0;
-        el.classList.toggle('field-portrait', portrait);
-        cv.dataset.layout = portrait ? 'portrait' : 'landscape';
-      }
-      const fit = portrait ? board.clientWidth / H : Math.min(1, board.clientWidth / W, isPhone() ? board.clientHeight / H : 1);
-      if (fit <= 0) return;
-      dpr = window.devicePixelRatio || 1;
-      view.width = portrait ? board.clientWidth : W * fit;
-      view.height = portrait ? board.clientHeight : H * fit;
-      view.fit = fit;
-      cv.style.width = view.width + 'px';
-      cv.style.height = view.height + 'px';
-      const w = Math.round(view.width * dpr), h = Math.round(view.height * dpr);
-      if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
-      updateView();
-    };
-    drawer.onclick = () => {
-      const open = drawer.getAttribute('aria-expanded') === 'true';
-      drawer.setAttribute('aria-expanded', String(!open));
-    };
-    resizeBoard();
-    boardResize = new ResizeObserver(resizeBoard);
-    boardResize.observe(board);
-    const FONT = RENDER.FONT;
-    let reachSet = [], tgtSet = [];
-    function draw() {
-      const now = performance.now();
-      cx.setTransform(1, 0, 0, 1, 0, 0);
-      cx.fillStyle = '#e9dfc6'; cx.fillRect(0, 0, cv.width, cv.height);
-      if (portrait) cx.setTransform(dpr * view.scale, 0, 0, dpr * view.scale, view.x * dpr, view.y * dpr);
-      else cx.setTransform(cv.width / W, 0, 0, cv.height / H, 0, 0);
-      for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
-        const [x, y] = point(c, r), t = grid[r][c];
-        cx.beginPath(); for (let k = 0; k < 6; k++) { const ang = Math.PI / 180 * (60 * k + (portrait ? 60 : -30)); const px = x + (R - 1) * Math.cos(ang), py = y + (R - 1) * Math.sin(ang); k ? cx.lineTo(px, py) : cx.moveTo(px, py); } cx.closePath();
-        cx.fillStyle = ['#ece3cb', '#ddd0b0', '#cfd5b6', '#b9c9c9', '#a8a090', '#8f8a80'][t]; cx.fill();
-        cx.strokeStyle = 'rgba(40,35,30,0.25)'; cx.lineWidth = 1; cx.stroke();
-        if (reachSet.some(([a1, b1]) => a1 === c && b1 === r)) { cx.fillStyle = 'rgba(80,140,60,0.25)'; cx.fill(); }
-        cx.fillStyle = 'rgba(40,35,30,0.55)'; cx.font = `11px ${FONT}`; cx.textAlign = 'center';
-        if (t === TER.HILL) { cx.beginPath(); cx.moveTo(x - 12, y + 8); cx.quadraticCurveTo(x, y - 8, x + 12, y + 8); cx.strokeStyle = 'rgba(60,55,45,0.6)'; cx.lineWidth = 1.5; cx.stroke(); }
-        if (t === TER.FOREST) for (const [dx, dy] of [[-8, 4], [6, -2], [0, 10]]) { cx.fillStyle = 'rgba(60,80,55,0.55)'; cx.beginPath(); cx.arc(x + dx, y + dy, 5, 0, 7); cx.fill(); }
-        if (t === TER.RIVER) { cx.strokeStyle = 'rgba(70,100,115,0.7)'; cx.lineWidth = 2; cx.beginPath(); cx.moveTo(x - 10, y - 4); cx.quadraticCurveTo(x, y + 4, x + 10, y - 4); cx.stroke(); }
-        if (t === TER.WALL) { cx.fillStyle = 'rgba(60,50,40,0.85)'; cx.fillRect(x - 14, y - 6, 28, 12); for (let k = -12; k <= 8; k += 8) cx.fillRect(x + k, y - 11, 5, 5); }
-        if (t === TER.ROCK) { cx.fillStyle = 'rgba(60,55,50,0.7)'; cx.beginPath(); cx.moveTo(x - 10, y + 8); cx.lineTo(x - 2, y - 10); cx.lineTo(x + 10, y + 8); cx.fill(); }
-      }
-      // 目标
-      for (const o of tgtSet) { cx.strokeStyle = 'rgba(180,40,30,0.9)'; cx.lineWidth = 3; cx.beginPath(); cx.arc(...point(o.c, o.r), R * 0.7, 0, 7); cx.stroke(); }
-      if (flash && now - flash.t < 400) {
-        cx.strokeStyle = `rgba(180,40,30,${1 - (now - flash.t) / 400})`; cx.lineWidth = 3;
-        cx.beginPath(); cx.moveTo(...point(...flash.a)); cx.lineTo(...point(...flash.b)); cx.stroke();
-      }
-      // 单位
-      for (const x of units) {
-        if (x.hp <= 0) continue;
-        const [px, py] = point(x.c, x.r);
-        const F = GAME.fac(st.facs[x.side]);
-        cx.globalAlpha = x.side === me && x.done && !st.over ? 0.55 : 1;
-        // 兵种立绘圆章：攻方面右、守方面左
-        UNITART.token(cx, st.facs[x.side], x.t, px, py - 7, R * 0.66, { flip: x.side === 1, sel: st.sel === x });
-        const tag = unitName(st.facs[x.side], x.t).slice(0, 2);
-        cx.font = `bold 10px ${FONT}`; cx.textAlign = 'center'; cx.textBaseline = 'middle';
-        const tw = cx.measureText(tag).width + 8;
-        cx.fillStyle = F.color; cx.fillRect(px - tw / 2, py + 9, tw, 12);
-        cx.strokeStyle = 'rgba(20,18,16,0.8)'; cx.lineWidth = 1; cx.strokeRect(px - tw / 2, py + 9, tw, 12);
-        cx.fillStyle = '#f6eedb'; cx.fillText(tag, px, py + 15.5);
-        cx.fillStyle = 'rgba(0,0,0,0.5)'; cx.fillRect(px - 16, py + 22, 32, 4);
-        cx.fillStyle = x.side === me ? '#5f9a4a' : '#c0463a'; cx.fillRect(px - 16, py + 22, 32 * x.hp / 100, 4);
-        cx.globalAlpha = 1;
-      }
-      st.floats = st.floats.filter(f => now - f.t < 1100);
-      for (const f of st.floats) {
-        const p = (now - f.t) / 1100, [x, y] = point(f.c, f.r), rise = y - 10 - 24 * p;
-        cx.globalAlpha = 1 - p; cx.font = `bold 15px ${FONT}`; cx.lineWidth = 3;
-        cx.strokeStyle = '#f4ecd8'; cx.strokeText(f.text, x, rise); cx.fillStyle = f.color; cx.fillText(f.text, x, rise); cx.globalAlpha = 1;
-      }
-      el.querySelector('#m0').style.width = (100 * st.morale[0] / GAME.moraleCap(st.facs[0])) + '%';
-      el.querySelector('#m1').style.width = (100 * st.morale[1] / GAME.moraleCap(st.facs[1])) + '%';
-      const round = `第 <b>${st.round}</b> / ${st.maxR} 回合　我军 ${Math.round(frac(me) * 100)}%　敌军 ${Math.round(frac(ai) * 100)}%${city ? '　城防 ' + Math.round(st.wall) : ''}`;
-      el.querySelector('#tround').innerHTML = el.querySelector('#field-round').innerHTML = round;
-      const label = `军令 · 第 ${st.round} / ${st.maxR} 回合`;
-      if (drawer.textContent !== label) drawer.textContent = label;
-      el.querySelector('#tlog').innerHTML = st.log.map(esc).join('　·　');
-      if (!st.over && document.body.contains(cv)) requestAnimationFrame(draw);
-    }
-    function info(x) {
-      const panel = el.querySelector('#tinfo');
-      if (!x) panel.textContent = '点选我军各营：绿色为可移动范围，红圈为可攻击之敌。每营每回合可移动后攻击一次。弓弩、火器、砲车可远射。';
+    const canopies = Math.max(2, Math.round(cells.length * 1.8));
+    for (let k = 0; k < canopies; k++) {
+      const i = cells[Math.floor(r() * cells.length)], core = FIELD.NBR[i].filter(j => set.has(j)).length >= 4;
+      if (!core && k > cells.length * .64 && r() < .64) continue;
+      const x = px(i) + (r() - .5) * 23, y = py(i) + (r() - .55) * 23;
+      if (r() < (core ? .55 : .25)) tree(g, x, y, r);
       else {
-        const t = grid[x.r][x.c];
-        panel.innerHTML = `${UNITART.img(st.facs[x.side], x.t, 56, 'tinfo-art' + (x.side === 1 ? ' flip' : ''))}<b>${unitName(st.facs[x.side], x.t)}</b>　兵 ${Math.round(x.hp * 5)}　士气 ${Math.round(st.morale[x.side])}　攻 ${U[x.t].atk} 守 ${U[x.t].def} 行 ${MV[x.t] || 2}${RNG[x.t] ? ' 射程 ' + RNG[x.t] : ''}　地形：${TNAME[t]}　${U[x.t].desc}`;
+        g.fillStyle = 'rgba(63,102,54,.55)';
+        g.beginPath(); g.ellipse(x, y, 1 + r() * 2.5, .7 + r() * 1.2, r() * 3, 0, Math.PI * 2); g.fill();
       }
-      UI.layoutText(panel);
     }
-    function selectUnit(x) {
-      st.sel = x; reachSet = []; tgtSet = [];
-      if (x && !x.done) { reachSet = x.moved ? [] : reach(x); tgtSet = targets(x, x.c, x.r); }
-      info(x);
-    }
-    function pickHex(mx, my) {
-      let best = null, bd = 1e9;
-      for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
-        const [x, y] = point(c, r), d = (x - mx) ** 2 + (y - my) ** 2;
-        if (d < bd) { bd = d; best = [c, r]; }
+  }
+  function roof(g, x, y, size, hall = false) {
+    g.fillStyle = paint.old; g.fillRect(x - size * .65, y - 1, size * 1.3, size * .62);
+    INKART.brush(g, [[x - size, y], [x - size * .46, y - size * .35], [x, y - size * .8],
+      [x + size * .48, y - size * .37], [x + size, y]], .8, hall ? 3.1 : 2.05, paint.ink);
+    g.fillStyle = paint.ink; g.fillRect(x - size * .12, y + 1, size * .24, size * .47);
+  }
+  function drawCrossings(g, terrain) {
+    for (const kind of ['bridge', 'ford', 'ferry']) for (const cells of patches(terrain, kind)) {
+      const accesses = [...new Set(cells.flatMap(i => FIELD.NBR[i].filter(j => !waterArt.has(terrain[j]) && roads.has(terrain[j]))))];
+      const line = accesses.length > 1 ? accesses : cells;
+      let a = line[0], b = line.at(-1);
+      for (const i of line) for (const j of line) if (FIELD.dist(i, j) > FIELD.dist(a, b)) { a = i; b = j; }
+      const [x, y] = centre(cells), angle = a === b ? -.3 : Math.atan2(py(b) - py(a), px(b) - px(a));
+      const length = a === b ? 13 : Math.min(66, Math.hypot(py(b) - py(a), px(b) - px(a)) / 2);
+      g.save(); g.translate(x, y); g.rotate(angle);
+      const { brush } = INKART;
+      if (kind === 'bridge') {
+        brush(g, [[-length, 3], [-length * .54, -3], [0, -5], [length * .54, -3], [length, 3]], 4.7, 5.8, paint.old);
+        brush(g, [[-length, 2], [-length * .45, -3], [0, -5], [length * .45, -3], [length, 2]], 1.9, 2.6, paint.ink);
+        brush(g, [[-length, 6], [-length * .48, 1], [0, -1], [length * .48, 1], [length, 6]], 1.2, 2.1, paint.gold);
+      } else if (kind === 'ford') {
+        for (let k = -3; k <= 3; k++) {
+          g.fillStyle = k % 2 ? paint.faint : paint.old; g.beginPath();
+          g.ellipse(length * k / 4, k % 2 * 2, 2.5, 1.7, 0, 0, Math.PI * 2); g.fill();
+        }
+      } else {
+        brush(g, [[-length, 2], [-length * .56, 2], [-length * .42, 5]], 3.8, 3, paint.gold);
+        brush(g, [[length, 2], [length * .6, 2], [length * .43, 5]], 3.8, 3, paint.gold);
+        brush(g, [[-11, 1], [-6, 6], [6, 6], [11, 1]], 2.5, 3.25, paint.ink);
+        brush(g, [[-2, 3], [-2, -9], [5, 1], [-2, 1]], 1.35, 1.5, paint.faint);
       }
-      return bd < (portrait ? Math.max(R, 22 / view.scale) : R) ** 2 ? best : null;
+      g.restore();
     }
-    const fingers = new Map();
-    const tapDelay = 350;
-    let gestured = false, ignoreClick = 0, lastTap = null;
-    const pos = e => { const rect = cv.getBoundingClientRect(); return [e.clientX - rect.left, e.clientY - rect.top]; };
-    const separation = ([a, b]) => Math.hypot(a[0] - b[0], a[1] - b[1]);
-    const resetView = () => { zoom = 1; panX = panY = 0; updateView(); };
-    function finishTap(apply) {
-      const tap = lastTap;
-      lastTap = null;
-      if (!tap) return;
-      clearTimeout(tap.timer);
-      if (apply) tap.order?.();
+  }
+  function drawTerrain(canvas, terrain, grid, dpr, gridLines = true) {
+    canvas.width = Math.ceil(FW * dpr); canvas.height = Math.ceil(FH * dpr);
+    const g = canvas.getContext('2d'), { brush, wash } = INKART;
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.fillStyle = paint.paper; g.fillRect(0, 0, FW, FH);
+    const r = INKART.rng(grid.tile + 1140);
+    for (const cells of patches(terrain, 'hill')) drawRidge(g, cells, false, r);
+    for (const cells of patches(terrain, 'mountain')) drawRidge(g, cells, true, r);
+    for (const cells of patches(terrain, 'forest')) drawForest(g, cells, r);
+    for (const cells of patches(terrain, 'grass')) {
+      const shape = contours(cells);
+      g.save(); g.clip(shape, 'evenodd');
+      g.fillStyle = 'rgba(145,155,74,.22)'; g.fillRect(0, 0, FW, FH);
+      for (const i of cells) {
+        const x = px(i), y = py(i);
+        wash(g, x, y, 19, 13, '125,139,66', .12);
+        for (let k = 0; k < 4; k++) {
+          const gx = x + (r() - .5) * 23, gy = y + (r() - .5) * 19;
+          brush(g, [[gx - 3, gy - 3], [gx, gy], [gx + 2, gy - 5 - r() * 3]], .8, .5, 'rgba(108,125,57,.44)');
+        }
+      }
+      g.restore();
+    }
+    for (const cells of patches(terrain, 'swamp')) {
+      const shape = contours(cells);
+      g.save(); g.clip(shape, 'evenodd');
+      g.fillStyle = 'rgba(82,105,89,.15)'; g.fillRect(0, 0, FW, FH);
+      if (cells.length >= 5) {
+        const creek = ridge(cells).map(i => [px(i) + (r() - .5) * 17, py(i) + (r() - .5) * 13]);
+        g.beginPath(); g.moveTo(...creek[0]);
+        for (let k = 1; k < creek.length - 1; k++) {
+          const [x, y] = creek[k], [nx, ny] = creek[k + 1];
+          g.quadraticCurveTo(x, y, (x + nx) / 2, (y + ny) / 2);
+        }
+        g.lineTo(...creek.at(-1));
+        g.lineCap = 'round'; g.lineWidth = 5 + r() * 5;
+        g.strokeStyle = 'rgba(64,105,115,.24)'; g.stroke();
+      }
+      for (let k = 0; k < cells.length; k += 2) {
+        const i = cells[k], x = px(i) + (r() - .5) * 12, y = py(i) + (r() - .5) * 12;
+        wash(g, x, y, 21 + r() * 20, 10 + r() * 14, '52,87,70', .20);
+        if (r() < .29) {
+          g.fillStyle = 'rgba(77,115,122,.25)'; g.beginPath();
+          g.ellipse(x - 3, y + 2, 8 + r() * 10, 3 + r() * 4, -.3 + r() * .7, 0, Math.PI * 2); g.fill();
+        }
+        for (let n = -1; n <= 1; n++) brush(g, [[x + n, y + 2], [x + 3 * n, y - 8 - r() * 6]], 1.1, .4, 'rgba(63,92,51,.68)');
+      }
+      g.restore();
+    }
+    for (const i of FIELD.CELLS) if (terrain[i] === 'plain' && r() < .06) {
+      const x = px(i), y = py(i);
+      brush(g, [[x - 4, y], [x + 1, y - 1], [x + 7, y]], .6, .9, 'rgba(107,95,79,.24)');
+    }
+    drawWater(g, terrain, grid, r);
+    for (const cells of patches(terrain, 'ice')) {
+      g.save(); g.clip(contours(cells, true), 'evenodd');
+      g.fillStyle = 'rgba(243,247,238,.64)'; g.fillRect(0, 0, FW, FH);
+      for (let n = 0; n < cells.length; n += 3) {
+        const i = cells[n], x = px(i), y = py(i);
+        brush(g, [[x - 12, y - 4], [x - 2, y + 1], [x + 4, y - 3], [x + 15, y + 3]], .85, .8, 'rgba(79,107,128,.44)');
+      }
+      g.restore();
+    }
+    for (const i of FIELD.CELLS) if (roads.has(terrain[i]) && !waterArt.has(terrain[i])) {
+      for (const j of FIELD.NBR[i]) {
+        if (j <= i || !roads.has(terrain[j]) || waterArt.has(terrain[j]) || ![terrain[i], terrain[j]].includes('road')) continue;
+        brush(g, [[px(i), py(i)], [px(j), py(j)]], 1.2, 2.9, 'rgba(125,95,22,.38)');
+      }
+    }
+    for (const cells of patches(terrain, 'pass')) {
+      const [x, y] = centre(cells);
+      wash(g, x, y, 24, 19, '246,240,223', .88);
+      for (const d of [-1, 1]) brush(g, [[x + 14 * d, y - 9], [x + 7 * d, y - 2], [x + 12 * d, y + 8]],
+        2.25, .7, 'rgba(34,30,25,.65)');
+      brush(g, [[x - 6, y + 11], [x - 1, y + 3], [x + 3, y - 11]], 1.4, 2.3, paint.gold);
+    }
+    for (const cells of patches(terrain, 'village')) {
+      const [x, y] = centre(cells);
+      wash(g, x, y, 28, 12, '125,95,22', .24);
+      const count = 3 + Math.min(2, cells.length - 1);
+      for (let k = 0; k < count; k++) roof(g, x + (k % 3 - 1) * 12 + r() * 3, y + Math.floor(k / 3) * 12 - 5, 5 + r() * 3);
+    }
+    for (const i of FIELD.CELLS) {
+      const x = px(i), y = py(i), t = terrain[i];
+      if (t === 'camp') brush(g, [[x - 8, y + 4], [x, y - 7], [x + 8, y + 4], [x - 8, y + 4]], .8, 1.7, paint.gold);
+      if (t === 'wall' || t === 'gate') {
+        for (const j of FIELD.NBR[i]) if (j > i && (terrain[j] === 'wall' || terrain[j] === 'gate')) {
+          const a = x, b = y + 5, c = px(j), d = py(j) + 5;
+          brush(g, [[a, b], [c, d]], 5, 7.5, 'rgba(107,95,79,.79)');
+          brush(g, [[a, b - 3], [c, d - 3]], 1.4, 2.1, 'rgba(34,30,25,.64)');
+        }
+        g.fillStyle = paint.faint;
+        for (let k = -8; k <= 8; k += 5) g.fillRect(x + k, y - 1, 2.5, 3.3);
+      }
+      if (t === 'hall' || t === 'gate') roof(g, x, y, t === 'hall' ? 13 : 10, true);
+    }
+    drawCrossings(g, terrain);
+    if (gridLines) {
+      g.globalAlpha = .12; g.lineWidth = .55; g.strokeStyle = paint.faint;
+      // 每段格线只描一次，避免相邻格重描加深。
+      const edges = new Set();
+      g.beginPath();
+      for (const points of HEX_POINTS) for (let k = 0; k < 6; k++) {
+        const a = points[k], b = points[(k + 1) % 6];
+        const ka = a.map(v => Math.round(v * 10)).join(','), kb = b.map(v => Math.round(v * 10)).join(',');
+        const key = ka < kb ? ka + '/' + kb : kb + '/' + ka;
+        if (edges.has(key)) continue;
+        edges.add(key); g.moveTo(...a); g.lineTo(...b);
+      }
+      g.stroke(); g.globalAlpha = 1;
+    }
+  }
+  function muster(a, tile, mods, plan, done, me) {
+    const B = GAME.battleSides(a, tile), options = FIELD.candidates(GAME, a, tile, me, B);
+    const open = selected => {
+      const reinforcement = [[], []];
+      reinforcement[me] = selected;
+      reinforcement[1 - me] = FIELD.calls(GAME, a, tile, 1 - me, B, mods);
+      field(a, tile, mods, plan, done, me, reinforcement);
+    };
+    if (!options.length) { open([]); return; }
+    const panel = overlay(`<div class="field-sheet tac-body"><h1>飞符调援</h1>
+      <p class="note">可调两军。奉召者本回合止行，战罢仍归原处。</p>
+      <fieldset aria-label="援军">${options.map(o => `<label class="field-recruit"><input type="checkbox" value="${o.id}">
+        <b>${esc(GAME.armyName(o))}</b><span class="chip">第 ${GEO.dist(o.tile, tile) === 1 ? 3 : 5} 回入阵</span>
+        <span>兵 ${GAME.sumStr(o.units)}</span></label>`).join('')}</fieldset>
+      <div class="disabled-why" id="field-call-limit" hidden>援军以两军为限</div>
+      <div class="sheet-primary"><button class="btn red" id="field-call">赴战布阵</button></div></div>`);
+    panel.classList.add('field-muster');
+    const checks = [...panel.querySelectorAll('input')];
+    for (const check of checks) check.onchange = () => {
+      const full = checks.filter(c => c.checked).length >= 2;
+      for (const c of checks) c.disabled = full && !c.checked;
+      panel.querySelector('#field-call-limit').hidden = !full || checks.length <= 2;
+    };
+    panel.querySelector('#field-call').onclick = () => open(options.filter((o, i) => checks[i].checked));
+  }
+  function field(a, tile, mods, planText, done, me = 0, reinforcement = [[], []], seed = Math.floor(Math.random() * 4294967296)) {
+    AUDIO.play('battle');
+    const st = FIELD.create(GAME, a, tile, { seed, mods, reinforcements: reinforcement });
+    const armyTitles = st.forces.map(list => list[0].title);
+    const lineSetting = UI.fieldGrid();
+    const el = overlay(`<header class="thead"><div class="tg">${seal(st.facs[0])}<div><b>${esc(armyTitles[0])}</b><div class="mbar"><i id="m0"></i></div></div></div>
+      <div class="field-clock"><div class="tround" id="tround"></div><span id="field-weather"></span></div>
+      <div class="tg r"><div><b>${esc(armyTitles[1])}</b><div class="mbar red"><i id="m1"></i></div></div>${seal(st.facs[1])}</div></header>
+      <div class="tboard"><canvas id="tcv" aria-label="六角战场"></canvas><span class="field-north" aria-label="上北下南">北</span>
+        <canvas id="field-mini" aria-label="战场小图"></canvas>
+        <div id="field-aim" hidden><span></span><button class="btn sm" type="button">取消</button></div>
+        <button class="btn text field-overview" type="button">全图</button>
+      </div>
+      <div class="field-controls"><button type="button" class="btn" id="field-drawer" aria-controls="field-orders" aria-expanded="false">阵令</button>
+      <div id="field-orders"><div class="tfoot"><div id="tinfo" class="note"></div>
+        <div class="field-form"><div class="field-forms" aria-label="阵形">${Object.entries(FIELD.forms).map(([key, name]) =>
+          `<button class="btn" data-form="${key}" type="button">${name}</button>`).join('')}</div>
+          <div id="field-flags"></div><button class="btn red" id="field-start" type="button">击鼓开阵</button></div>
+        <div class="btns field-fight" hidden><button class="btn red" id="tend" type="button">结束本回合</button><button class="btn" id="tauto" type="button">全军自动</button>
+        ${me === 1 && st.city ? '' : '<button class="btn" id="tretreat" type="button">鸣金撤退</button>'}</div>
+        <div id="field-actions" hidden>
+          <div id="field-selected-actions" class="btns"></div>
+          <details id="field-tactics"><summary>临阵用计 <span id="field-points"></span></summary><div class="field-action-list"></div></details>
+          <details id="field-skills"><summary>将领战技</summary><div class="field-action-list"></div></details>
+        </div>
+        <label class="field-grid-setting"><input type="checkbox" id="field-grids"${lineSetting ? ' checked' : ''}> 显格线</label>
+        ${planText ? '<div class="note">' + esc(planText) + '</div>' : ''}</div>
+      <div id="tlog" class="note"></div></div></div>
+      <div id="field-duel" class="field-duel" role="dialog" aria-modal="true" aria-label="斗将" hidden>
+        <section><h2>斗将</h2><div id="field-duel-bouts"></div>
+        <div class="btns"><button class="btn red" data-duel="next">再斗一合</button>
+          <button class="btn" data-duel="leave">收兵回阵</button><button class="btn red" data-duel="close">掩卷</button></div></section>
+      </div>`, true);
+    el.classList.add('large-field');
+    const $ = selector => el.querySelector(selector);
+    const cv = $('#tcv'), g = cv.getContext('2d'), mini = $('#field-mini'), mg = mini.getContext('2d');
+    const layer = document.createElement('canvas'), miniLayer = document.createElement('canvas');
+    const drawer = $('#field-drawer');
+    const view = { w: 0, h: 0, fit: 1, zoom: 1, x: 0, y: 0, dpr: 1 };
+    const floats = [];
+    let selected = null, reach = new Map(), targets = new Set(), frame = 0, gameOver = false;
+    let touch = null, tap = null, pendingTap = 0, terrainKey = '', shownForm = 'command', aimed = null;
+    const pointers = new Map();
+    const scale = () => view.fit * view.zoom;
+    const minZoom = () => 44 / (FR * Math.sqrt(3) * view.fit);
+    const visible = u => st.visibleTo(me, u);
+    const look = (x, y, zoom) => {
+      view.zoom = clamp(zoom, 1, Math.max(9, minZoom() * 1.8));
+      view.x = view.w / 2 - x * scale();
+      view.y = view.h / 2 - y * scale();
+      constrain();
+    };
+    function constrain() {
+      const s = scale();
+      view.x = FW * s < view.w ? (view.w - FW * s) / 2 : clamp(view.x, view.w - FW * s, 0);
+      view.y = FH * s < view.h ? (view.h - FH * s) / 2 : clamp(view.y, view.h - FH * s, 0);
+      cv.dataset.zoom = view.zoom.toFixed(3);
+      redraw();
+    }
+    function redraw() {
+      if (!frame) frame = requestAnimationFrame(draw);
+    }
+    function reset() { look(FW / 2, FH / 2, 1); }
+    function zoom(x, y, multiplier) {
+      const old = scale(), wx = (x - view.x) / old, wy = (y - view.y) / old;
+      view.zoom = clamp(view.zoom * multiplier, 1, Math.max(9, minZoom() * 1.8));
+      view.x = x - wx * scale(); view.y = y - wy * scale();
+      constrain();
+    }
+    function paintUnit(u, compact) {
+      const x = px(u.pos), y = py(u.pos), color = GAME.fac(u.f).color;
+      if (u.wagon) {
+        INKART.wash(g, x, y, 12, 9, '125,95,22', .30);
+        g.fillStyle = paint.faint; g.fillRect(x - 8, y - 5, 12, 8);
+        g.strokeStyle = paint.ink; g.lineWidth = 1.1;
+        g.beginPath(); g.arc(x - 5, y + 4, 3.1, 0, 2 * Math.PI); g.stroke();
+        g.beginPath(); g.arc(x + 2, y + 4, 3.1, 0, 2 * Math.PI); g.stroke();
+        INKART.brush(g, [[x + 4, y], [x + 9, y + 1], [x + 12, y - 2]], 0.9, 1.5, paint.ink);
+        if (!compact) {
+          g.font = '12px "WenKai", serif'; g.fillStyle = paint.ink; g.textAlign = 'center'; g.fillText('辎重', x, y + 14);
+        }
+      } else {
+        UNITART.token(g, u.f, u.t, x, y, FR * 0.64, { flip: u.side === 1, sel: u === selected });
+        g.save();
+        g.strokeStyle = u.routed || u.morale < 45 ? paint.red : 'rgba(107,95,79,.60)';
+        g.lineWidth = u.routed ? 1.45 : .9;
+        if (u.routed) g.setLineDash([2.8, 2.2]);
+        g.beginPath(); g.arc(x, y, FR * .75, 0, Math.PI * 2); g.stroke();
+        g.restore();
+        g.fillStyle = color; g.fillRect(x - 4, y + 7, 8, 2.6);
+        if (u.decoy && u.side === me) {
+          INKART.brush(g, [[x + 6, y + 4], [x + 6, y - 15], [x + 17, y - 11], [x + 6, y - 7]], 1.2, 1.4, paint.gold);
+        }
+      }
+      const flag = st.flag(u);
+      if (flag) {
+        INKART.brush(g, [[x + 6, y + 6], [x + 6, y - 18]], .75, .95, paint.ink);
+        g.fillStyle = color;
+        g.beginPath(); g.moveTo(x + 6, y - 18); g.quadraticCurveTo(x + 10, y - 21, x + 20, y - 17);
+        g.lineTo(x + 18, y - 4); g.quadraticCurveTo(x + 13, y - 7, x + 6, y - 6); g.closePath(); g.fill();
+        if (!compact) {
+          g.font = '12px "WenKai", serif'; g.textAlign = 'center'; g.fillStyle = paint.paper;
+          const first = /^(完颜|耶律|慕容|诸葛|欧阳|司马|上官|独孤|拓跋|长孙)/u.exec(flag.name)?.[0] || flag.name[0];
+          g.fillText(first, x + 12, y - 8, 13);
+        }
+      }
+    }
+    function paintNumbers(units, s, dpr) {
+      cv.dataset.numberSigns = '0';
+      if (FR * Math.sqrt(3) * s < 30) return;
+      const radius = FR * 0.64 * s, boxes = [], glyph = 6.8;
+      const tokens = units.map(u => ({ u, x: px(u.pos) * s + view.x, y: py(u.pos) * s + view.y }));
+      const order = tokens.filter(o => o.x + radius >= 0 && o.x - radius <= view.w &&
+        o.y + radius >= 0 && o.y - radius <= view.h && !o.u.wagon).sort((a, b) => a.y - b.y || a.x - b.x);
+      const intersects = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+      const coversToken = (box, p) => {
+        const dx = p.x - clamp(p.x, box.left, box.right), dy = p.y - clamp(p.y, box.top, box.bottom);
+        return dx * dx + dy * dy < (radius - 1) ** 2;
+      };
+      g.save();
+      g.setTransform(dpr, 0, 0, dpr, 0, 0);
+      g.font = '11.5px "WenKai", serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+      for (const { u, x, y } of order) {
+        const value = String(Math.round(u.hp * 5)), w = glyph * value.length + 5, h = 14;
+        const signs = [[0, radius + 1], [radius + 4, radius * .58], [-radius - 4, radius * .58],
+          [radius + w * .5, radius * .58], [-radius - w * .5, radius * .58]];
+        let box;
+        for (const [dx, dy] of signs) {
+          const left = clamp(x + dx - w / 2, 0, view.w - w), top = clamp(y + dy, 0, view.h - h);
+          const trial = { left, right: left + w, top, bottom: top + h };
+          if (!boxes.some(other => intersects(trial, other)) &&
+              !tokens.some(p => p.u !== u && coversToken(trial, p))) { box = trial; break; }
+        }
+        if (!box) continue;
+        boxes.push(box);
+        g.fillStyle = paint.paper; g.strokeStyle = 'rgba(107,95,79,.54)'; g.lineWidth = .65;
+        g.beginPath(); g.roundRect(box.left, box.top, w, h, 2); g.fill(); g.stroke();
+        g.fillStyle = paint.ink;
+        for (let i = 0; i < value.length; i++) g.fillText(value[i], box.left + 2.5 + glyph * (i + .5), box.top + h / 2 + .5);
+      }
+      cv.dataset.numberSigns = String(boxes.length);
+      g.restore();
+    }
+    function paintWeather(dpr) {
+      if (st.weather === 'clear') return;
+      g.save(); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const random = INKART.rng(st.seed ^ 0x12a9c);
+      if (st.weather === 'fog') for (let i = 0; i < 11; i++) {
+        INKART.wash(g, random() * view.w, random() * view.h, 66 + random() * 150, 19 + random() * 32, '246,240,223', .55);
+      }
+      if (st.weather === 'rain') {
+        g.strokeStyle = 'rgba(62,86,100,.25)'; g.lineWidth = 1.1;
+        g.beginPath();
+        const drift = -Math.sin(st.wind * Math.PI / 4) * 7 + 3;
+        for (let i = 0; i < view.w * view.h / 2000; i++) {
+          const x = random() * view.w, y = random() * view.h, len = 5 + random() * 13;
+          g.moveTo(x, y); g.lineTo(x + drift, y + len);
+        }
+        g.stroke();
+      }
+      if (st.weather === 'snow') {
+        g.fillStyle = 'rgba(204,213,208,.20)'; g.fillRect(0, 0, view.w, view.h);
+        for (let i = 0; i < view.w * view.h / 1700; i++) {
+          const x = random() * view.w, y = random() * view.h;
+          g.fillStyle = 'rgba(107,95,79,.25)'; g.beginPath(); g.arc(x, y, 1 + random() * 1.6, 0, Math.PI * 2); g.fill();
+          g.fillStyle = 'rgba(255,255,250,.85)'; g.beginPath(); g.arc(x, y - .7, 1.25, 0, Math.PI * 2); g.fill();
+        }
+      }
+      g.restore();
+    }
+    function paintEvents() {
+      const { brush, wash } = INKART;
+      for (const i of st.flooded) wash(g, px(i), py(i), 22, 17, '50,99,125', .40);
+      for (const i of st.fire.keys()) {
+        const x = px(i), y = py(i);
+        wash(g, x, y - 1, 23, 16, '168,48,42', .48);
+        brush(g, [[x - 7, y + 4], [x - 5, y - 4], [x, y - 1], [x + 2, y - 12], [x + 7, y - 4], [x + 10, y + 4]],
+          2.2, 2.8, 'rgba(168,48,42,.79)');
+        brush(g, [[x + 2, y - 14], [x + 5, y - 18], [x + 9, y - 20]], 2, 4, 'rgba(80,59,45,.24)');
+      }
+      for (const [i, ladder] of st.ladders) {
+        const x = px(i), y = py(i);
+        g.save(); g.translate(x, y); g.rotate(-.5);
+        g.strokeStyle = ladder.ready <= st.round ? paint.gold : paint.faint; g.lineWidth = 1.5;
+        g.beginPath();
+        for (const xx of [-5, 5]) { g.moveTo(xx, -13); g.lineTo(xx, 14); }
+        for (let yy = -10; yy <= 11; yy += 5) { g.moveTo(-5, yy); g.lineTo(5, yy); }
+        g.stroke(); g.restore();
+      }
+    }
+    function paintFloats(now, s, dpr, visibleUnits) {
+      while (st.events.length) {
+        const item = st.events.shift();
+        if (!item.amount) continue;
+        if (item.order) {
+          const previous = floats.findIndex(f => f.order && f.pos === item.pos);
+          if (previous >= 0) floats.splice(previous, 1);
+        }
+        floats.push({ ...item, since: now, duration: item.order ? 1350 : 650 });
+      }
+      for (let i = floats.length - 1; i >= 0; i--) {
+        if (now - floats[i].since >= floats[i].duration) floats.splice(i, 1);
+      }
+      const visibleOrder = floats.findLast(item => item.order);
+      cv.dataset.orderFloat = visibleOrder?.amount || '';
+      g.save();
+      g.setTransform(dpr, 0, 0, dpr, 0, 0);
+      g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.fillStyle = paint.red; g.strokeStyle = paint.paper;
+      g.lineWidth = 3; g.lineJoin = 'round';
+      for (const item of floats) {
+        const p = (now - item.since) / item.duration;
+        const x = px(item.pos) * s + view.x, y = py(item.pos) * s + view.y;
+        const fontSize = item.order ? 15 : 13, lines = [''];
+        g.font = 'bold ' + fontSize + 'px "WenKai", serif';
+        for (const ch of String(item.amount)) {
+          const line = lines.length - 1;
+          if (g.measureText(lines[line] + ch).width > view.w - 20) lines.push(ch);
+          else lines[line] += ch;
+        }
+        const half = Math.max(...lines.map(line => g.measureText(line).width)) / 2 + 6;
+        const left = clamp(x, half, view.w - half);
+        let bottom = y - FR * .77 * s - 7 - 13 * p;
+        if (item.order) {
+          const radius = FR * .81 * s, textHeight = lines.length * (fontSize + 3);
+          const neighbors = visibleUnits.filter(u => Math.abs(px(u.pos) * s + view.x - left) < half + radius)
+            .map(u => py(u.pos) * s + view.y).sort((a, b) => b - a);
+          for (const cy of neighbors) {
+            if (bottom + 3 > cy - radius && bottom - textHeight < cy + radius) bottom = cy - radius - 7;
+          }
+        }
+        g.globalAlpha = Math.min(1, (1 - p) * 2.3);
+        lines.forEach((line, i) => {
+          const top = bottom - (lines.length - i - 1) * (fontSize + 3);
+          g.strokeText(line, left, top); g.fillText(line, left, top);
+        });
+      }
+      g.restore();
+    }
+    function draw(now) {
+      frame = 0;
+      if (!cv.isConnected || !view.w) return;
+      const dpr = view.dpr, s = scale(), key = dpr + ':' + st.terrain.join(',');
+      if (terrainKey !== key) {
+        const stamp = performance.now();
+        drawTerrain(layer, st.terrain, st.grid, dpr, $('#field-grids').checked);
+        cv.dataset.terrainMs = (performance.now() - stamp).toFixed(2);
+        miniLayer.width = mini.width; miniLayer.height = mini.height;
+        miniLayer.getContext('2d').drawImage(layer, 0, 0, miniLayer.width, miniLayer.height);
+        terrainKey = key;
+      }
+      g.setTransform(dpr, 0, 0, dpr, 0, 0);
+      g.fillStyle = paint.paper; g.fillRect(0, 0, view.w, view.h);
+      g.setTransform(s * dpr, 0, 0, s * dpr, view.x * dpr, view.y * dpr);
+      g.drawImage(layer, 0, 0, FW, FH);
+      paintWeather(dpr);
+      paintEvents();
+      if (!st.started) for (const side of [0, 1]) for (const i of st.zones[side]) {
+        const x = px(i), y = py(i);
+        g.strokeStyle = side === me ? paint.red : paint.faint; g.globalAlpha = 0.28;
+        g.beginPath(); g.moveTo(x - 7, y + 5); g.lineTo(x + 7, y - 5); g.stroke(); g.globalAlpha = 1;
+      }
+      if (!aimed && selected) for (const i of reach.keys()) INKART.wash(g, px(i), py(i), 13, 14, '63,102,54', 0.43);
+      if (!aimed) for (const i of targets) {
+        g.strokeStyle = paint.red; g.lineWidth = 1.4;
+        g.beginPath(); g.arc(px(i), py(i), 12, 0, 2 * Math.PI); g.stroke();
+      }
+      if (aimed) for (const i of aimed.cells) {
+        const points = HEX_POINTS[i], x = px(i), y = py(i);
+        g.beginPath();
+        for (const [hx, hy] of points) g.lineTo(x + (hx - x) * .92, y + (hy - y) * .92);
+        g.closePath();
+        g.fillStyle = 'rgba(166,65,57,.15)'; g.fill();
+        g.strokeStyle = 'rgba(166,65,57,.77)'; g.lineWidth = Math.max(1.25 / s, .85); g.stroke();
+      }
+      for (const force of st.forces[me].slice(1).concat(st.started ? st.forces[1 - me].slice(1) : [])) {
+        if (force.announced) continue;
+        const i = st.marker(force);
+        if (i == null) continue;
+        const x = px(i), y = py(i), dx = (FW / 2 - x) / FW, dy = (FH / 2 - y) / FH, len = Math.hypot(dx, dy);
+        const ex = dx * 21 / len, ey = dy * 21 / len;
+        INKART.brush(g, [[x, y], [x + ex, y + ey]], 1.3, 2.1, paint.ink);
+        INKART.brush(g, [[x + ex * .62 - ey * .28, y + ey * .62 + ex * .28], [x + ex, y + ey],
+          [x + ex * .62 + ey * .28, y + ey * .62 - ex * .28]], 0.8, 1.45, paint.ink);
+        g.fillStyle = paint.ink; g.strokeStyle = paint.paper; g.lineWidth = 2;
+        g.font = Math.max(12, 12 / s) + 'px "WenKai", serif';
+        g.textAlign = 'center'; g.strokeText('第' + force.arrival + '回', x + ex * 1.65, y + ey * 1.65 + 9);
+        g.fillText('第' + force.arrival + '回', x + ex * 1.65, y + ey * 1.65 + 9);
+      }
+      if (st.city && s >= 1.2) {
+        g.font = Math.max(8, 12 / s) + 'px "WenKai", serif';
+        g.textAlign = 'center'; g.fillStyle = paint.ink; g.strokeStyle = paint.paper; g.lineWidth = 2;
+        for (const i of [st.grid.hall, ...st.grid.gates]) {
+          if (i !== st.grid.hall && st.terrain[i] !== 'gate') continue;
+          const name = i === st.grid.hall ? '府衙' : '城门';
+          g.strokeText(name, px(i), py(i) + 11); g.fillText(name, px(i), py(i) + 11);
+        }
+      }
+      const visibleUnits = st.units.concat(st.decoys).filter(visible);
+      for (const u of visibleUnits) paintUnit(u, s < 1);
+      paintNumbers(visibleUnits, s, dpr);
+      paintFloats(now, s, dpr, visibleUnits);
+      mg.setTransform(1, 0, 0, 1, 0, 0);
+      mg.drawImage(miniLayer, 0, 0);
+      const mw = mini.width / FW, mh = mini.height / FH;
+      for (const u of visibleUnits) {
+        mg.fillStyle = GAME.fac(u.f).color; mg.beginPath();
+        mg.arc(px(u.pos) * mw, py(u.pos) * mh, 2.8, 0, 2 * Math.PI); mg.fill();
+      }
+      mg.strokeStyle = paint.ink; mg.lineWidth = 1.5;
+      mg.strokeRect(-view.x * mw / s, -view.y * mh / s, view.w * mw / s, view.h * mh / s);
+      if (floats.length) redraw();
+    }
+    function size() {
+      const rect = cv.parentElement.getBoundingClientRect();
+      const first = view.w === 0, cx = (view.w / 2 - view.x) / scale(), cy = (view.h / 2 - view.y) / scale();
+      view.w = rect.width; view.h = rect.height; view.dpr = Math.max(1, Math.min(3, window.devicePixelRatio || 1));
+      cv.width = Math.ceil(view.w * view.dpr); cv.height = Math.ceil(view.h * view.dpr);
+      const m = mini.getBoundingClientRect();
+      const mw = Math.max(1, Math.floor(m.width * view.dpr)), mh = Math.max(1, Math.floor(m.height * view.dpr));
+      if (mini.width !== mw || mini.height !== mh) {
+        mini.width = mw; mini.height = mh;
+        miniLayer.width = mw; miniLayer.height = mh;
+        if (layer.width) miniLayer.getContext('2d').drawImage(layer, 0, 0, mw, mh);
+      }
+      view.fit = Math.max(0.01, Math.min(view.w / FW, view.h / FH));
+      const portrait = innerWidth < innerHeight;
+      cv.dataset.layout = portrait ? 'portrait' : 'landscape';
+      if (first && (portrait || st.city)) {
+        const own = st.units.filter(u => visible(u) && u.side === me).map(u => u.pos);
+        if (!own.length) own.push(st.city ? st.grid.hall : FIELD.CENTER);
+        const focus = cells => {
+          const points = cells.map(i => [px(i), py(i)]);
+          const xs = points.map(p => p[0]), ys = points.map(p => p[1]);
+          const left = Math.min(...xs), right = Math.max(...xs), top = Math.min(...ys), bottom = Math.max(...ys);
+          const fit = Math.min(view.w / (right - left + 66), view.h / (bottom - top + 78));
+          const zoom = Math.min(minZoom(), fit / view.fit);
+          return { x: (left + right) / 2, y: (top + bottom) / 2, zoom };
+        };
+        let opening = focus(own);
+        if (st.city) {
+          if (me) opening = focus([...own, st.grid.hall]);
+          else {
+            const [x, y] = centre(own);
+            const wall = st.grid.defense.reduce((best, i) =>
+              (px(i) - x) ** 2 + (py(i) - y) ** 2 < (px(best) - x) ** 2 + (py(best) - y) ** 2 ? i : best);
+            const joint = focus([...own, wall]);
+            // 宽卷兼收城角；窄幅先留足我军各营，只在能看清时纳入城角。
+            if (joint.zoom * view.fit * FR * Math.sqrt(3) >= 30) opening = joint;
+          }
+        }
+        look(opening.x, opening.y, opening.zoom);
+      } else if (first) reset();
+      else look(cx, cy, view.zoom);
+    }
+    boardResize = new ResizeObserver(size);
+    boardResize.observe(cv.parentElement);
+    size();
+    const onMap = e => {
+      const r = cv.getBoundingClientRect();
+      return { x: e.clientX - r.left, y: e.clientY - r.top };
+    };
+    function cellAt(p) {
+      const wx = (p.x - view.x) / scale(), wy = (p.y - view.y) / scale();
+      let nearest = -1, best = FR * FR * 1.15;
+      for (const i of FIELD.CELLS) {
+        const d = (px(i) - wx) ** 2 + (py(i) - wy) ** 2;
+        if (d < best) { nearest = i; best = d; }
+      }
+      return nearest;
+    }
+    function touchMetrics() {
+      const [a, b] = pointers.values();
+      return b ? { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, span: Math.hypot(b.x - a.x, b.y - a.y) } :
+        { x: a.x, y: a.y, span: 0 };
     }
     cv.onpointerdown = e => {
-      if (!portrait || e.button !== 0) return;
-      if (!fingers.size) gestured = false;
-      fingers.set(e.pointerId, pos(e));
-      if (fingers.size > 1) { gestured = true; finishTap(false); }
+      if (e.button > 0 || gameOver) return;
       cv.setPointerCapture(e.pointerId);
+      pointers.set(e.pointerId, onMap(e));
+      const p = touchMetrics();
+      touch = { ...p, ox: p.x, oy: p.y, moved: pointers.size > 1 || touch?.moved };
+      if (pointers.size > 1) { clearTimeout(pendingTap); tap = null; }
     };
     cv.onpointermove = e => {
-      if (!fingers.has(e.pointerId)) return;
-      const p = pos(e), old = fingers.get(e.pointerId);
-      if (fingers.size === 1) {
-        if (!gestured && Math.hypot(p[0] - old[0], p[1] - old[1]) < 5) return;
-        gestured = true;
-        panX += p[0] - old[0]; panY += p[1] - old[1];
-        fingers.set(e.pointerId, p);
-      } else if (fingers.size === 2) {
-        const prev = [...fingers.values()], dist = separation(prev);
-        fingers.set(e.pointerId, p);
-        const next = [...fingers.values()];
-        const scale = clamp(zoom * separation(next) / Math.max(1, dist), 0.65, 3);
-        const ratio = scale / zoom, cx = (prev[0][0] + prev[1][0]) / 2, cy = (prev[0][1] + prev[1][1]) / 2;
-        panX += (cx - view.x) * (1 - ratio) + (next[0][0] + next[1][0]) / 2 - cx + H * view.fit * (scale - zoom) / 2;
-        panY += (cy - view.y) * (1 - ratio) + (next[0][1] + next[1][1]) / 2 - cy + W * view.fit * (scale - zoom) / 2;
-        zoom = scale;
+      if (!pointers.has(e.pointerId)) return;
+      pointers.set(e.pointerId, onMap(e));
+      const p = touchMetrics(), shift = Math.hypot(p.x - touch.ox, p.y - touch.oy);
+      if (touch.span && p.span) zoom(touch.x, touch.y, p.span / touch.span);
+      if (touch.moved || shift > 5) {
+        touch.moved = true;
+        view.x += p.x - touch.x; view.y += p.y - touch.y; constrain();
       }
-      if (gestured) finishTap(false);
-      updateView();
+      Object.assign(touch, p);
     };
-    cv.onpointerup = cv.onpointercancel = e => {
-      if (!fingers.has(e.pointerId)) return;
-      fingers.delete(e.pointerId);
-      if (gestured || e.type === 'pointercancel') {
-        finishTap(false); ignoreClick = performance.now() + 300;
-      } else if (portrait && !fingers.size) tapAt(e);
-    };
-    cv.onclick = e => {
-      if (portrait) return;
-      const rc = cv.getBoundingClientRect();
-      const [xPos, yPos] = pos(e);
-      actAt(pickHex(xPos * W / rc.width, yPos * H / rc.height));
-    };
-    function tapAt(e) {
-      if (st.busy || st.over) return;
-      const [xPos, yPos] = pos(e);
-      const now = performance.now();
-      if (now < ignoreClick) return;
-      if (lastTap && now - lastTap.t < tapDelay && Math.hypot(xPos - lastTap.x, yPos - lastTap.y) < 20) {
-        finishTap(false); resetView(); return;
+    function pointerEnd(e, cancel) {
+      if (!pointers.has(e.pointerId)) return;
+      const p = onMap(e), moved = touch.moved;
+      pointers.delete(e.pointerId);
+      if (pointers.size) { const m = touchMetrics(); touch = { ...m, ox: m.x, oy: m.y, moved: true }; return; }
+      touch = null;
+      if (moved || cancel) return;
+      if (tap && performance.now() - tap.time < 290 && Math.hypot(p.x - tap.x, p.y - tap.y) < 24) {
+        clearTimeout(pendingTap); tap = null; reset(); return;
       }
-      finishTap(true);
-      const h = pickHex((xPos - view.x) / view.scale, (yPos - view.y) / view.scale);
-      const tap = lastTap = { x: xPos, y: yPos, t: now };
-      const selected = st.sel, round = st.round;
-      // 选兵即时响应，移动和攻击等双击窗口结束再执行。
-      if (h && selected && !selected.done && at(h[0], h[1])?.side !== me) {
-        tap.order = () => { if (st.sel === selected && st.round === round) actAt(h); };
-        tap.timer = setTimeout(() => finishTap(true), tapDelay);
-      } else actAt(h);
+      clearTimeout(pendingTap);
+      tap = { ...p, time: performance.now() };
+      pendingTap = setTimeout(() => { tap = null; tapBoard(p); }, 285);
     }
-    function actAt(h) {
-      if (!h || st.busy || st.over || !cv.isConnected) return;
-      const o = at(h[0], h[1]);
-      const x = st.sel;
-      if (o && o.side === me) { selectUnit(o); return; }
-      if (!x || x.done) { if (o) info(o); return; }
-      if (o && o.side === ai) {
-        if (tgtSet.includes(o)) { hit(x, o, !!RNG[x.t]); x.done = true; selectUnit(null); if (!check()) autoEndIfDone(); return; }
-        // 近战：移动到敌旁并攻击
-        if (!RNG[x.t] && !x.moved) {
-          const spot = reachSet.filter(([c, r]) => hdist([c, r], [o.c, o.r]) === 1).sort((p, q) => (grid[q[1]][q[0]] === TER.HILL) - (grid[p[1]][p[0]] === TER.HILL))[0];
-          if (spot) { x.c = spot[0]; x.r = spot[1]; hit(x, o, false); x.done = true; selectUnit(null); if (!check()) autoEndIfDone(); return; }
-        }
-        info(o); return;
+    cv.onpointerup = e => pointerEnd(e, false);
+    cv.onpointercancel = e => pointerEnd(e, true);
+    cv.ondblclick = () => { clearTimeout(pendingTap); tap = null; reset(); };
+    cv.addEventListener('wheel', e => { e.preventDefault(); const p = onMap(e); zoom(p.x, p.y, Math.exp(-e.deltaY * .002)); }, { passive: false });
+    mini.onclick = e => {
+      const r = mini.getBoundingClientRect();
+      look((e.clientX - r.left) / r.width * FW, (e.clientY - r.top) / r.height * FH, Math.max(minZoom(), view.zoom));
+    };
+    $('.field-overview').onclick = reset;
+    $('#field-grids').onchange = e => {
+      UI.fieldGrid(e.target.checked);
+      terrainKey = ''; redraw();
+    };
+    function setAim(label, cells, action) {
+      if (!cells.length) return;
+      aimed = { cells, action };
+      $('#field-aim span').textContent = label;
+      $('#field-aim').hidden = false;
+      drawer.setAttribute('aria-expanded', 'false');
+      redraw();
+    }
+    function clearAim() { aimed = null; $('#field-aim').hidden = true; redraw(); }
+    $('#field-aim button').onclick = clearAim;
+    function issueOrder(i, action) {
+      if (i == null) return false;
+      drawer.setAttribute('aria-expanded', 'false');
+      look(px(i), py(i), Math.max(minZoom(), view.zoom));
+      const topMargin = Math.min(100, view.h / 2);
+      view.y = Math.max(view.y, topMargin - py(i) * scale());
+      return action();
+    }
+    function orderPanels() {
+      if (!st.started || st.over) return;
+      const own = st.orders[me];
+      $('#field-points').textContent = '余 ' + own.points + ' / ' + own.max;
+      if ($('#field-tactics').open) {
+        const pane = $('#field-tactics .field-action-list');
+        const actions = Object.entries(DATA.FIELD_STRATAGEMS).map(([id, spec]) => {
+          const cells = [...st.tacticTargets(me, id).keys()];
+          return { id, spec, cells };
+        });
+        pane.innerHTML = actions.map(({ id, spec, cells }) =>
+          `<button class="btn" type="button" data-field-tactic="${id}" ${cells.length ? '' : 'disabled'}><b>${esc(spec.name)}</b>
+          <span>${esc(spec.text)}</span>${cells.length ? '<small>约 ' + Math.round(st.tacticChance(me, id) * 100) + '% 可成</small>' : ''}</button>`).join('');
+        for (const { id, spec, cells } of actions) pane.querySelector(`[data-field-tactic="${id}"]`).onclick = () => {
+          if (!spec.aim) {
+            if (issueOrder(cells[0], () => st.cast(me, id))) { update(); finished(); }
+          } else setAim('择地施行' + spec.name, cells, i => issueOrder(i, () => st.cast(me, id, i)));
+        };
       }
-      if (reachSet.some(([c, r]) => c === h[0] && r === h[1])) {
-        x.c = h[0]; x.r = h[1]; x.moved = true;
-        const ts = targets(x, x.c, x.r);
-        if (!ts.length) x.done = true;
-        selectUnit(x.done ? null : x);
-        autoEndIfDone();
+      if ($('#field-skills').open) {
+        const pane = $('#field-skills .field-action-list'), skills = st.skills(me);
+        pane.innerHTML = skills.length ? skills.map(({ id, name, text, g, used, available }) =>
+          `<button class="btn" type="button" data-field-skill="${esc(id)}" ${available ? '' : 'disabled'}>
+          <b>${esc(name)} · ${esc(g.name)}</b><span>${esc(text)}</span>${used ? '<small>本战已用</small>' : ''}</button>`).join('') :
+          '<p class="note">阵中暂无可发战技的将领。</p>';
+        for (const skill of skills) pane.querySelector(`[data-field-skill="${skill.id}"]`).onclick = () => {
+          if (skill.gates.length) setAim('择门攻取', skill.gates, i => issueOrder(i, () => st.useSkill(me, skill.id, i)));
+          else if (issueOrder(skill.holder.pos, () => st.useSkill(me, skill.id))) { update(); finished(); }
+        };
       }
     }
-    function autoEndIfDone() { if (alive(me).every(x => x.done)) setTimeout(endRound, 250); }
-    // 敌方行动阶段（攻方总是先动：我为守方时，敌先手）
-    function aiPhase(next) {
-      st.busy = true; selectUnit(null);
-      const list = alive(ai).sort((p, q) => (RNG[q.t] ? 1 : 0) - (RNG[p.t] ? 1 : 0));
-      let i = 0;
-      const step = () => {
-        if (st.over) return;
-        if (i >= list.length) { next(); return; }
-        aiAct(list[i++]);
-        if (check()) return;
-        setTimeout(step, 260);
+    $('#field-tactics').ontoggle = $('#field-skills').ontoggle = orderPanels;
+    function showDuel() {
+      const dialog = $('#field-duel'), duel = st.duel;
+      dialog.hidden = !duel;
+      if (!duel) return;
+      const officers = duel.generals.map(g => {
+        const gear = slot => (g.items || []).map(id => DATA.ITEMS[id]).find(item => item?.slot === slot)?.name || '无';
+        return `<div>${PORTRAIT.img(g, 48)}<b>${esc(g.name)} · 武 ${g.wu}</b>
+          <small>兵器 ${esc(gear('weapon'))}</small><small>坐骑 ${esc(gear('mount'))}</small></div>`;
+      });
+      const rounds = duel.rounds.map((line, i) => `<li><b>第${'一二三四五'[i]}合</b> ${esc(line)}</li>`).join('');
+      $('#field-duel-bouts').innerHTML = `<div class="field-duel-pair">${officers.join('')}</div>
+        ${rounds ? '<ol>' + rounds + '</ol>' : !duel.conclusion ? '<p>两将出阵，勒马相望。</p>' : ''}
+        ${duel.conclusion ? '<p>' + esc(duel.conclusion) + '</p>' : ''}`;
+      $('[data-duel="next"]').hidden = $('[data-duel="leave"]').hidden = duel.done;
+      $('[data-duel="close"]').hidden = !duel.done;
+      $('[data-duel="' + (duel.done ? 'close' : 'next') + '"]').focus();
+    }
+    $('[data-duel="next"]').onclick = () => { st.duelRound(); update(); showDuel(); };
+    $('[data-duel="leave"]').onclick = () => { st.duelRound(true); update(); showDuel(); };
+    $('[data-duel="close"]').onclick = () => { st.dismissDuel(); showDuel(); update(); finished(); };
+    function selectedOrders() {
+      const pane = $('#field-selected-actions');
+      const list = st.duelTargets(selected), walls = st.ladderTargets(selected);
+      pane.replaceChildren();
+      const button = (name, id, action) => {
+        const b = document.createElement('button');
+        b.className = 'btn'; b.type = 'button'; b.textContent = name; b.dataset.fieldAction = id; b.onclick = action;
+        pane.append(b);
       };
-      step();
+      if (list.length) button('挑战', 'duel', () => setAim('择敌将挑战', list.map(u => u.pos), i => {
+        if (!st.challenge(selected, st.at(i))) return false;
+        showDuel(); return true;
+      }));
+      if (walls.length) button('架梯', 'ladder', () => setAim('择城垣架梯', walls, i => st.ladder(selected, i)));
     }
-    function newRound() {
-      st.round++;
-      if (st.round > st.maxR) { end('none'); return false; }
-      for (const x of units) { x.done = false; x.moved = false; }
+    function update(inspect = selected) {
+      reach = selected && st.started ? st.reach(selected, false, true) : new Map();
+      targets = new Set();
+      if (selected && st.started && !selected.done && !selected.wagon && !selected.routed) {
+        for (const u of st.targets(selected)) targets.add(u.pos);
+        for (const i of st.works()) if (st.gateable(selected, i)) targets.add(i);
+      }
+      $('#tround').textContent = !st.started ? '布阵' : '第 ' + st.round + ' 回 / ' + st.maxR;
+      $('#field-weather').textContent = DATA.FIELD_SKIES[st.weather] + ' · ' + DATA.FIELD_WINDS[st.wind] + '风';
+      $('#field-weather').dataset.weather = st.weather;
+      for (const side of [0, 1]) $('#m' + side).style.width = Math.min(st.morale[side], 100) + '%';
+      const info = $('#tinfo');
+      if (typeof inspect === 'number') {
+        const t = st.terrain[inspect], ft = DATA.FIELD_TERRAIN[t];
+        info.textContent = ft.name + (st.gates[inspect] > 0 ? ' · 门固 ' + Math.ceil(st.gates[inspect]) : '') +
+          (ft.crossing ? ' · 半渡可击' : ft.high ? ' · 居高临下' : t === 'pass' ? ' · 隘口易守' : '');
+      } else if (inspect) {
+        const t = st.terrain[inspect.pos], ft = DATA.FIELD_TERRAIN[t], flag = st.flag(inspect);
+        info.textContent = (inspect.wagon ? '辎重' : unitName(inspect.f, inspect.t)) + ' · 兵 ' + Math.round(inspect.hp * 5) +
+          (inspect.wagon || inspect.decoy ? '' : ' · 行 ' + st.movement(inspect) + ' · 士气 ' + Math.round(inspect.morale) + (inspect.routed ? ' · 溃退' : '')) + ' · ' + ft.name +
+          (ft.crossing ? ' · 半渡' : ft.high ? ' · 居高' : '') + (flag ? ' · 将旗 ' + flag.name : '');
+      } else info.textContent = st.started ? '点选我军，下令行止' : '选营后点空格移营，点友营对调';
+      $('#tlog').textContent = st.log.join('\n');
+      const flags = $('#field-flags');
+      flags.replaceChildren();
+      if (!st.started && selected && !selected.wagon) {
+        for (const [id, general] of [[0, selected.force.chief], [1, selected.force.deputy]]) {
+          if (!general) continue;
+          const button = document.createElement('button');
+          button.className = 'btn text'; button.type = 'button';
+          button.textContent = (id ? '副将' : '主将') + general.name + '坐镇';
+          button.onclick = () => { st.assignFlag(selected, !!id); update(); };
+          flags.appendChild(button);
+        }
+      }
+      if (st.started) { selectedOrders(); orderPanels(); }
+      redraw();
+    }
+    function tapBoard(p) {
+      if (st.over || st.duel) return;
+      if (!aimed && view.zoom + 0.003 < minZoom()) {
+        look((p.x - view.x) / scale(), (p.y - view.y) / scale(), minZoom());
+        return;
+      }
+      const i = cellAt(p);
+      if (i < 0) return;
+      if (aimed) {
+        if (!aimed.cells.includes(i)) return;
+        const { action } = aimed;
+        clearAim();
+        if (action(i)) { update(i); if (!st.duel) finished(); }
+        return;
+      }
+      const u = st.at(i) || st.decoys.find(v => v.pos === i && visible(v));
+      if (!st.started) {
+        if (selected && st.place(selected, i)) { selected = null; update(u && visible(u) ? u : i); return; }
+        selected = u?.side === me ? u : null;
+        if (selected && matchMedia('(orientation: portrait) and (max-width: 600px)').matches) drawer.setAttribute('aria-expanded', 'true');
+        update(selected || i); return;
+      }
+      if (selected && st.phase === me) {
+        if (targets.has(i)) {
+          const struck = u && u.side !== me ? st.strike(selected, u) : st.strikeGate(selected, i);
+          if (struck) {
+            AUDIO.play('clash');
+            if (!st.reach(selected).size && selected.done) selected = null;
+            update(i); endIfDone(); return;
+          }
+        }
+        if (reach.has(i) && st.move(selected, i)) { update(); return; }
+      }
+      selected = u?.side === me && !u.wagon && !u.decoy && !u.routed && (!u.done || st.reach(u).size) ? u : null;
+      update(u && visible(u) ? u : i);
+    }
+    function finished() {
+      if (!st.over || gameOver) return false;
+      gameOver = true;
+      const { winner, reason } = st.result;
+      const win = (me === 0 && winner === 'att') || (me === 1 && winner === 'def');
+      const text = reason === 'hall' ? '府衙已定，城池遂下。' : winner === 'none' ? '两军相持，各自收兵。' :
+        reason === 'supplies' ? '攻势已尽，守军固城。' :
+        win ? '敌军阵脚大乱，鸣金退走。' : '我军阵线不支，鸣金收兵。';
+      overlayEnd(text, win ? 'win' : winner === 'none' ? 'draw' : 'lose', () => {
+        close(); done({ manual: st.result, plan: (planText ? planText + '；' : '') + '临阵指挥 · ' + text });
+      });
       return true;
     }
-    function playerTurn() { st.busy = false; info(null); }
-    function endRound() {
-      if (st.busy || st.over) return;
-      if (me === 0) aiPhase(() => { if (newRound()) playerTurn(); });
-      else if (newRound()) aiPhase(playerTurn);
+    function enemyTurn() {
+      while (!st.over && st.phase !== me) {
+        st.aiPhase(st.phase);
+        st.advance();
+      }
+      update();
+      finished();
     }
-    function autoAll() {
-      if (st.over) return;
-      st.busy = true; selectUnit(null);
-      let guard = 0;
-      while (!st.over && guard++ < 400) {
-        for (const x of alive(me).filter(x => !x.done)) { aiAct(x); x.done = true; if (check()) break; }
-        if (st.over) break;
-        if (me === 0) { for (const x of alive(ai)) { aiAct(x); if (check()) break; } if (st.over) break; }
-        if (!newRound()) break;
-        if (me === 1) { for (const x of alive(ai)) { aiAct(x); if (check()) break; } if (st.over) break; }
+    function start() {
+      if (!st.started) {
+        st.start(); selected = null;
+        $('.field-form').hidden = true;
+        $('.field-fight').hidden = $('#field-actions').hidden = false;
+        drawer.textContent = '军令';
+        enemyTurn();
       }
     }
-    el.querySelector('#tend').onclick = () => { finishTap(true); for (const x of alive(me)) x.done = true; endRound(); };
-    el.querySelector('#tauto').onclick = () => { finishTap(true); autoAll(); };
-    el.querySelector('#tretreat').onclick = () => { finishTap(true); if (st.over || st.busy) return; st.retreat = true; end(me === 0 ? 'def' : 'att', me); };
-    if (me === 1) { if (city) el.querySelector('#tretreat').style.display = 'none'; else el.querySelector('#tretreat').textContent = '撤出战场'; }
-    info(null);
-    requestAnimationFrame(draw);
-    if (me === 1) aiPhase(playerTurn); // 敌军先攻
+    function endIfDone() {
+      if (finished()) return;
+      if (st.alive(me).every(u => u.routed || u.done && !st.reach(u).size)) endRound();
+    }
+    function endRound() {
+      if (!st.started || st.over || st.duel || st.phase !== me) return;
+      clearAim();
+      selected = null;
+      st.advance(); enemyTurn();
+    }
+    drawer.onclick = () => drawer.setAttribute('aria-expanded', drawer.getAttribute('aria-expanded') !== 'true');
+    for (const button of el.querySelectorAll('[data-form]')) button.onclick = () => {
+      shownForm = button.dataset.form;
+      st.deploy(me, shownForm);
+      for (const b of el.querySelectorAll('[data-form]')) b.setAttribute('aria-pressed', b.dataset.form === shownForm);
+      selected = null; update();
+    };
+    $('[data-form="command"]').setAttribute('aria-pressed', 'true');
+    $('#field-start').onclick = start;
+    $('#tend').onclick = endRound;
+    $('#tauto').onclick = () => { if (st.duel) return; clearAim(); selected = null; st.auto(); update(); finished(); };
+    if ($('#tretreat')) $('#tretreat').onclick = () => { if (st.duel) return; clearAim(); st.retreat(me); update(); finished(); };
+    update();
   }
 
   // ---------- 敌军来犯：守方军议 ----------
@@ -752,7 +1188,7 @@ var TACTIC = (function () {
         <div class="sec">守策 <span class="r note">${!g ? '守军无主将，计策难成' : eg ? `我将智 ${g.zhi} 对敌将智 ${eg.zhi}` : '敌无主将，计策易成'}</span></div>
         ${planGrid(P.list, pick)}</div>
         <div class="choices tac-actions">
-          ${!B.water ? `<button class="choice" data-go="manual">${plan ? '施' + plan.name + '，' : ''}亲自${c ? '守城' : '迎战'}<small>于六角战场上调度各营，敌军先攻</small></button>` : ''}
+          ${FIELD.canCommand(B) ? `<button class="choice" data-go="manual">${plan ? '施' + plan.name + '，' : ''}亲自${c ? '守城' : '迎战'}<small>于六角战场上调度各营，敌军先攻</small></button>` : ''}
           <button class="choice" data-go="auto">${plan ? '施' + plan.name + '，' : ''}交由守将<small>自动结算，即刻分晓</small></button>
           ${left > 0 ? `<button class="choice" data-go="all">本回合其余 ${left + 1} 战皆交守将<small>不再逐一过问</small></button>` : ''}
         </div>`;
@@ -773,7 +1209,7 @@ var TACTIC = (function () {
         }
         close();
         if (k === 'auto') done({ mods, plan: planText });
-        else field(a, tile, Object.assign({}, mods, { dMult: (mods.dMult || 1) * B.fortMult }), planText, done, 1);
+        else muster(a, tile, mods, planText, done, 1);
       };
     };
     render();

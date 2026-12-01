@@ -52,8 +52,10 @@ var GAME = (function () {
   function mpFactor() { return { 7: 0.5, 10: 0.7, 30: 1, 90: 1 }[S.scale] || 1; }
   let ANIM = [];
   let battleCache;
+  let liveSupply, routeSupply;
   function rec(e) {
     ANIM.push(e);
+    if (e.k === 'mv' || e.k === 'die' || e.k === 'new' || e.k === 'cap' || e.k === 'bt') liveSupply = null;
     if (battleCache) {
       if (e.k === 'bt') {
         battleCache.armies.delete(e.aid);
@@ -98,7 +100,7 @@ var GAME = (function () {
     S.flags.lastCityLoss = S.flags.autoRankSeason = S.flags.autoVassalT = null;
     S.flags.marriageAsked = S.flags.marriageReprisal = null;
     S.flags.regenManWarned = false;
-    if (typeof EVENTS !== 'undefined') { EVENTS.initAchievements(S); EVENTS.initSchedule(S); }
+    if (typeof EVENTS !== 'undefined') { EVENTS.initAchievements(S); EVENTS.initSchedule(S); EVENTS.initErSheng(S); }
     for (const d of DATA.FACTIONS) {
       S.factions[d.id] = {
         id: d.id, name: d.name, seal: d.seal, color: d.color, culture: d.culture, aggr: d.aggr,
@@ -124,6 +126,7 @@ var GAME = (function () {
     }
     for (const cc of S.cities) setupCity(cc);
     assignTerritory(true);
+    placeCaptivityLandmark();
     // 将领
     for (const row of DATA.GEN) addHistorical(row);
     // 关系
@@ -185,7 +188,7 @@ var GAME = (function () {
     const c = {
       id: S.cities.length, name, f, origF: f, tile, pop, store: 0, loyalty: 70, unrest: 0,
       buildings: {}, queue: [], garrison: [], wall: 0, governor: null, delegated: false, cap, origCap: cap, trade: [], recentCapture: null, lastSiege: null,
-      port: GEO.coastal(tile), seas: [...GEO.seaBodiesOf(tile)], culture: fac(f).culture, battleTurn: null,
+      port: GEO.coastal(tile), seas: [...GEO.seaBodiesOf(tile)], culture: fac(f).culture, battleTurn: null, seekReady: null,
     };
     S.cities.push(c);
     return c;
@@ -227,14 +230,17 @@ var GAME = (function () {
   }
 
   function addGeneral(o) {
-    const g = Object.assign({ id: S.generals.length, loc: null, loyalty: 80, exp: 0, wins: 0, rank: 0, powerGuard: 0, powerIgnored: 0 }, o);
+    const g = Object.assign({ id: S.generals.length, loc: null, busy: null, seek: null,
+      loyalty: 80, exp: 0, wins: 0, rank: 0, powerGuard: 0, powerIgnored: 0 }, o);
     if (!g.cul) g.cul = o.f === 'rebel' ? 'han' : fac(o.f).culture;
     S.generals.push(g);
     return g;
   }
   function addHistorical([name, f, birth, tong, wu, zhi, zheng, skill, avail = birth + 20]) {
-    const g = addGeneral({ name, f, birth, tong, wu, zhi, zheng, skill, hist: true, female: DATA.FEMALE.has(name), avail, status: 'future' });
-    if (avail <= S.year) enterService(g);
+    const target = f === S.player && (DATA.SEEK[name]?.rebel || GEO.hash(name) % 2) ? DATA.SEEK[name] : null;
+    const g = addGeneral({ name, f, birth, tong, wu, zhi, zheng, skill, hist: true, female: DATA.FEMALE.has(name),
+      avail, status: 'future', seek: target ? { city: target.city } : null });
+    if (avail <= S.year && (!target || target.historical)) enterService(g);
     return g;
   }
   function enterService(g) {
@@ -244,6 +250,134 @@ var GAME = (function () {
       g.f = pick(hosts).id;
     }
     g.status = 'idle';
+  }
+  const availableIdle = g => g?.status === 'idle' && !g.busy;
+
+  function seekKind(c) {
+    if (!c) return null;
+    if (c.f === S.player) return 'seek';
+    if (c.f && atWar(S.player, c.f) &&
+        GEO.ring(c.tile, 3).some(t => !GEO.isWater(t) && tileOwner(t) === S.player)) return 'infiltrate';
+    return null;
+  }
+  function seekReason(c, g, kind = seekKind(c)) {
+    if (!kind || seekKind(c) !== kind) return '须往本朝州城，或距本境三格内的敌城';
+    if (c.seekReady != null && !coalitionDue(c.seekReady)) {
+      return '曾遣人访察，尚须 ' + Math.max(1, Math.round((c.seekReady - S.T) * 90)) + ' 日';
+    }
+    if (g && (g.f !== S.player || !availableIdle(g))) return '须遣闲散将领';
+    return '';
+  }
+  function orderSeek(gid, cid, kind) {
+    const g = gen(gid), c = city(cid);
+    if (!g || seekReason(c, g, kind)) return false;
+    g.busy = { kind, city: cid, until: S.T + 1 };
+    c.seekReady = S.T + 5;
+    const command = kind === 'seek' ? '寻访' : '潜访';
+    log(`${g.name}奉命往${c.name}${command}，一季后复命。`, 'info', c.tile);
+    emit('change');
+    return true;
+  }
+  function seekChance(scout, c, target) {
+    return clamp(.35 + (scout.zhi + scout.zheng - 100) / 300 + (c.loyalty - 50) / 200 +
+      (target?.seekAttempts >= 1 ? .20 : 0), .15, .85);
+  }
+  const infiltrationRisk = g => clamp(.20 - (g.zhi - 50) / 200, .05, .35);
+  const seekingOffer = g => S.pending.some(p => (p.ev === 'seekFound' || p.ev === 'historicalRecommend') && p.gen === g.id);
+  function seekTargets(c, kind) {
+    return S.generals.filter(g => g.seek?.city === c.name && g.status === 'future' && g.f === S.player &&
+      S.year >= (DATA.SEEK[g.name].first ?? g.avail) && !seekingOffer(g) &&
+      (kind !== 'infiltrate' || DATA.SEEK[g.name].rebel)).sort((a, b) => a.id - b.id);
+  }
+  function seekReport(scout, c, text) {
+    log(`${scout.name}报${c.name}见闻，${text}`, 'info', c.tile);
+    S.pending.push({ ev: 'info', title: '寻访回报', text: scout.status === 'captive' ? text : `${scout.name}自${c.name}回报。${text}` });
+  }
+  function seekFindOther(scout, c) {
+    const chance = Math.random(), F = fac(scout.f);
+    if (chance < .20) {
+      F.gold += 30; F.food += 40;
+      return seekReport(scout, c, '乡民献钱三十贯、粮四十。');
+    }
+    if (chance < .35) {
+      F.man += 12;
+      return seekReport(scout, c, '流民来归，得可籍为兵者十二。');
+    }
+    if (chance < .43) {
+      const items = Object.keys(DATA.ITEMS).filter(id => !S.itemsTaken[id]);
+      const local = (DATA.FIELD_TROPHIES[c.culture] || []).filter(id => items.includes(id));
+      const id = pick(local.length ? local : items);
+      if (id) {
+        S.vault.push(id); S.itemsTaken[id] = 1;
+        return seekReport(scout, c, '访得遗宝' + itemNames([id]) + '，已收入府库。');
+      }
+    } else if (chance < .53) {
+      const g = randomGeneral(scout.f, 'civil', 62, c.culture);
+      const stats = ['zheng', 'zhi', 'tong', 'wu'];
+      const sum = stats.reduce((n, k) => n + g[k], 0);
+      const bound = clamp(sum, 230, 270);
+      const desired = Math.abs(bound - sum);
+      let need = desired;
+      while (need > 0) {
+        for (const k of stats) {
+          if (need === 0) break;
+          const v = g[k] + Math.sign(bound - sum);
+          if (v >= 15 && v <= 95) { g[k] = v; need--; }
+        }
+      }
+      return seekReport(scout, c, `乡中贤士${g.name}愿效朝廷，已入仕候命。`);
+    }
+    seekReport(scout, c, '遍访坊里，未有所得。');
+  }
+  function settleSeek(p, accept) {
+    const g = gen(p.gen), c = city(p.city);
+    if (!g || g.f !== S.player || g.status !== 'future' || g.seek?.city !== c?.name) return false;
+    if (!accept) { g.seekGuaranteed = true; return true; }
+    enterService(g);
+    g.seekJoined = true;
+    delete g.seekGuaranteed;
+    const loyalist = DATA.SEEK[g.name].rebel;
+    if (loyalist) {
+      S.flags.loyalistReturned = true;
+      const home = city(nearestJail(g.f, c.tile));
+      if (home) {
+        const count = ri(1, 2);
+        for (let i = 0; i < count; i++) home.garrison.push(mkUnit('song_bazi'));
+        recordUnits(home);
+        log(`${g.name}率义军${cnNum(count)}营归宋，屯于${home.name}。`, 'big', home.tile);
+      }
+      if (g.name === '辛弃疾') S.pending = S.pending.filter(e => e.ev !== 'xinReturn');
+    } else log(`${g.name}受礼来朝，已入仕候命。`, 'big', c.tile);
+    return true;
+  }
+  function seekTurn() {
+    for (const scout of S.generals) {
+      const order = scout.busy;
+      if (!order || !coalitionDue(order.until)) continue;
+      scout.busy = null;
+      const c = city(order.city);
+      if (!c || scout.f !== S.player || !availableIdle(scout)) continue;
+      const here = seekKind(c);
+      if ((order.kind !== here && here !== 'seek') || !here) {
+        seekReport(scout, c, '城中情势有变，未获通报。');
+        continue;
+      }
+      if (here === 'infiltrate' && Math.random() < infiltrationRisk(scout)) {
+        takeCaptive(scout, c.f, c.tile);
+        seekReport(scout, c, `${scout.name}行迹为${fac(c.f).name}所察，已羁于${c.name}。`);
+        continue;
+      }
+      const [g] = seekTargets(c, here);
+      if (g) {
+        const found = g.seekGuaranteed || Math.random() < seekChance(scout, c, g);
+        g.seekAttempts = (g.seekAttempts || 0) + 1;
+        if (found) {
+          S.pending.push({ ev: 'seekFound', gen: g.id, city: c.id, scout: scout.id });
+          continue;
+        }
+      }
+      seekFindOther(scout, c);
+    }
   }
   function civil(g) { return !!g && g.zhi + g.zheng >= g.tong + g.wu; }
   function versatile(g) { return !!g && Object.keys(STAT_NAME).every(k => g[k] >= 70); }
@@ -524,6 +658,7 @@ var GAME = (function () {
   function declareWar(a, b, quiet) {
     if (b === S.player && mongolCampaign(a) && S.year < DATA.MONGOL_RISE.songWarYear) return;
     if (a === b || atWar(a, b) || (b === S.player && marriageProtects(a))) return;
+    liveSupply = null;
     const r = getRel(a, b);
     const cause = casusBelli(a, b), broken = r.truce > 0;
     if (broken) {
@@ -575,7 +710,11 @@ var GAME = (function () {
     if (separate) return 24;
     return leagueOpponent(a, b) ? difficultyRules().coalition.waveCool : truce;
   }
+  function tributeText(amt, turns) {
+    return `每季 ${amt} 贯，凡 ${Math.ceil(turns)} 季`;
+  }
   function makePeace(a, b, trib, terms) {
+    liveSupply = null;
     const r = getRel(a, b), withPlayer = a === S.player || b === S.player;
     const wasAtWar = r.war, leagueFoe = leagueOpponent(a, b);
     r.truce = peaceTruce(a, b, terms);
@@ -585,12 +724,13 @@ var GAME = (function () {
     fac(a).warWeary = Math.max(0, fac(a).warWeary - 20); fac(b).warWeary = Math.max(0, fac(b).warWeary - 20);
     if (withPlayer) {
       const o = a === S.player ? b : a;
-      log(`与【${fac(o).name}】议和` + (trib ? `，${fac(trib.from).name}岁输 ${trib.amt} 贯，凡 ${trib.turns} 季。` : '。'), 'dip');
+      log(`与【${fac(o).name}】议和` + (trib ? `，${fac(trib.from).name}输贡${tributeText(trib.amt, trib.turns)}。` : '。'), 'dip');
     } else if (fac(S.player).met[a] && fac(S.player).met[b]) log(`【${fac(a).name}】与【${fac(b).name}】议和。`, 'world');
     const { returning, releasing } = peaceCaptives(a, b);
     for (const g of [...returning, ...releasing]) returnCaptive(g);
     const home = a === S.player ? returning : b === S.player ? releasing : [];
     const away = a === S.player ? releasing : b === S.player ? returning : [];
+    if (wasAtWar && typeof EVENTS !== 'undefined') EVENTS.erShengPeace(a, b);
     if (home.length) log(`和议既成，${home.map(g => g.name).join('、')}归朝。`, 'dip');
     if (away.length) log(`依和约遣还${away.map(g => g.name).join('、')}。`, 'dip');
     if (wasAtWar && withPlayer) {
@@ -818,7 +958,116 @@ var GAME = (function () {
   }
   function tileOwner(t) { const c = S.tileCity[t]; return c >= 0 ? S.cities[c].f : null; }
   function cityAt(t) { const c = S.tileCity[t]; if (c >= 0 && S.cities[c].tile === t) return S.cities[c]; return null; }
-  function armyAt(t) { return S.armies.find(a => a.tile === t); }
+  function armyAt(t) {
+    for (const a of S.armies) if (a.tile === t) return a;
+  }
+  function supplyMap(f, cache, ignoreEnemy = false) {
+    const key = ignoreEnemy ? f + ':open' : f;
+    if (cache.has(key)) return cache.get(key);
+    const range = DATA.NOMAD[fac(f)?.culture] ? 7 : 4;
+    const land = new Uint8Array(GEO.terrain.length), sea = new Uint8Array(GEO.terrain.length);
+    const blocked = new Map(), allowed = new Set(Object.keys(S.factions).filter(o => o === f || allied(f, o)));
+    const owned = S.cities.filter(c => c.f === f);
+    if (!ignoreEnemy) {
+      const foes = new Set(Object.keys(S.factions).filter(o => atWar(f, o)));
+      for (const a of S.armies) if (foes.has(a.f)) {
+        blocked.set(a.tile, a.f);
+        for (const i of GEO.NBR[a.tile]) if (!blocked.has(i)) blocked.set(i, a.f);
+      }
+    }
+    function spread(steps, distance, homes, passable) {
+      const queue = [];
+      for (const c of homes) if (!blocked.has(c.tile)) {
+        distance[c.tile] = steps + 1;
+        queue.push(c.tile);
+      }
+      for (let head = 0; head < queue.length; head++) {
+        const tile = queue[head], next = distance[tile] - 1;
+        if (!next) continue;
+        for (const i of GEO.NBR[tile]) if (!distance[i] && !blocked.has(i) && passable(i)) {
+          distance[i] = next;
+          queue.push(i);
+        }
+      }
+    }
+    spread(range, land, owned, i => {
+      const owner = tileOwner(i);
+      return !GEO.isWater(i) && (!owner || allowed.has(owner));
+    });
+    spread(6, sea, owned.filter(c => c.port), i => GEO.terrain[i] === T.SEA);
+    const map = { land, sea, blocked, range };
+    cache.set(key, map);
+    return map;
+  }
+  function supplyReaches({ land, sea }, tile) {
+    if (land[tile] || sea[tile]) return true;
+    // 军团所在格是粮道末端。可由相邻的安全格转运至此，途中仍须逐格畅通。
+    if (GEO.isWater(tile)) return false;
+    return GEO.NBR[tile].some(i => land[i] > 1 || GEO.terrain[i] === T.SEA && sea[i] > 1);
+  }
+  function currentSupply() {
+    if (!liveSupply || liveSupply.world !== S || liveSupply.armies !== S.armies || liveSupply.territory !== S.tileCity || liveSupply.turn !== S.turn) {
+      liveSupply = { world: S, armies: S.armies, territory: S.tileCity, turn: S.turn, maps: new Map() };
+    }
+    return liveSupply.maps;
+  }
+  function supplyStatus(a, describe = false) {
+    if (!a || a.frontier != null || cityAt(a.tile)?.f === a.f) return { ok: true };
+    const cache = currentSupply(), map = supplyMap(a.f, cache), ok = supplyReaches(map, a.tile);
+    if (ok || !describe) return { ok };
+    const open = supplyMap(a.f, cache, true);
+    if (supplyReaches(open, a.tile)) {
+      // 沿一条本可通粮的最短路回溯，查明把住粮道的是哪支敌军。
+      const land = !GEO.isWater(a.tile) && (open.land[a.tile] || GEO.NBR[a.tile].some(i => open.land[i] > 1));
+      const distance = land ? open.land : open.sea;
+      let tile = a.tile;
+      for (let step = 0; step <= Math.max(map.range, 6); step++) {
+        const foe = (tile !== a.tile || cityAt(tile)?.f === a.f) && map.blocked.get(tile);
+        if (foe) return { ok: false, reason: `粮道为${fac(foe).name}军所断` };
+        const next = GEO.NBR[tile].find(i => distance[i] > Math.max(1, distance[tile]));
+        if (next == null) break;
+        tile = next;
+      }
+      return { ok: false, reason: '敌军扼守沿途，粮道不通' };
+    }
+    return { ok: false, reason: `粮道不通，${map.range} 格陆程或 6 格海程内无本国粮仓` };
+  }
+  function supplyForMarch(f) {
+    const map = supplyMap(f, routeSupply || currentSupply());
+    return tile => cityAt(tile)?.f === f || supplyReaches(map, tile);
+  }
+  function supplyChoke(a, enemy, supplied) {
+    const map = supplyMap(enemy.f, routeSupply || currentSupply());
+    if (map.land[enemy.tile] > map.range - 1 || !supplyReaches(map, enemy.tile)) return null;
+    const approaches = GEO.NBR[enemy.tile].filter(i => map.land[i] > 1 && map.land[i] > map.land[enemy.tile]);
+    if (!approaches.length) return null;
+    let best = null, bestScore = 0;
+    for (const i of GEO.ring(enemy.tile, 2)) {
+      if (i === enemy.tile || GEO.isWater(i) || cityAt(i) || armyAt(i) || !canEnter(a.f, i, a) || !supplied(i)) continue;
+      const cut = approaches.filter(j => j === i || GEO.NBR[i].includes(j)).length;
+      const score = cut * 3 - GEO.dist(a.tile, i);
+      if (cut && score > bestScore) { best = i; bestScore = score; }
+    }
+    return best;
+  }
+  const supplyLossFactor = f => f === S.player ? difficultyRules().supplyLoss : 1;
+  const supplyPenalty = a => a?.supplySince != null && cityAt(a.tile)?.f !== a.f && coalitionDue(a.supplySince + E())
+    ? 1 - .08 * supplyLossFactor(a.f) : 1;
+  function classifySupplies() {
+    if (S._supplyTurn === S.turn) return;
+    S._supplyTurn = S.turn;
+    const stamp = typeof performance === 'undefined' ? 0 : performance.now();
+    liveSupply = null;
+    routeSupply = currentSupply();
+    for (const a of S.armies) {
+      if (supplyStatus(a).ok) a.supplySince = null;
+      else if (a.supplySince == null) {
+        a.supplySince = S.T;
+        if (a.f === S.player) log(`${armyName(a)}粮道不通，本回尚有余粮。`, 'mil', a.tile);
+      }
+    }
+    S._supplyMs = typeof performance === 'undefined' ? 0 : performance.now() - stamp;
+  }
   let ctCache = new Map(), ctState, ctVer = -1;
   function cityTiles(c) {
     if (ctState !== S || ctVer !== S._terrVer) { ctCache = new Map(); ctState = S; ctVer = S._terrVer; }
@@ -1487,9 +1736,10 @@ var GAME = (function () {
       c.name === '兴庆' && c.f === 'xia');
   }
   function createArmyRaw(f, tile, units, genId, name, record = true) {
-    if (gen(genId)?.wound > 0) genId = null;
+    const chief = gen(genId);
+    if (chief?.busy || chief?.wound > 0) genId = null;
     const a = { id: S.nextArmy++, f, tile, units, gen: genId, deputy: null, morale: 75, path: [], mp: 0, name: name || '', sentry: false, fortT: null,
-      expeditionWarned: false, battleTurn: null };
+      expeditionWarned: false, battleTurn: null, supplySince: null };
     S.armies.push(a);
     if (genId != null) { const g = gen(genId); g.status = 'army'; g.loc = a.id; }
     a.mp = armyMP(a);
@@ -1585,7 +1835,8 @@ var GAME = (function () {
   const pathTileCount = GEO.W * GEO.H;
   const pathMarks = new Uint8Array(pathTileCount), pathPass = new Uint8Array(pathTileCount);
   const pathOccupants = new Uint8Array(pathTileCount), pathScores = new Float64Array(pathTileCount);
-  function findPath(a, goal, maxIter) {
+  const pathParents = new Int16Array(pathTileCount), pathTransit = new Array(pathTileCount);
+  function findPath(a, goal, maxIter, supplied) {
     if (a.tile === goal) return [];
     if (trainingArmy(a)) return null;
     maxIter = maxIter || 6000;
@@ -1611,24 +1862,48 @@ var GAME = (function () {
     }
     // 从空格展开。优先选择足以走完的穿营段，只有窄路时也可先定路线，待前军挪开再走。
     const maxMarch = Math.max(a.mp, armyMP(a));
-    const came = new Map();
-    // 二叉堆
+    // 二叉堆按原有同分顺序取格，直接走相邻空格时只记前一格。
     const hk = [], hv = [];
-    const push = (k, v) => { hk.push(k); hv.push(v); let i = hk.length - 1; while (i > 0) { const p = (i - 1) >> 1; if (hv[p] <= hv[i]) break; [hk[p], hk[i]] = [hk[i], hk[p]]; [hv[p], hv[i]] = [hv[i], hv[p]]; i = p; } };
-    const pop = () => { const k = hk[0]; const lk = hk.pop(), lv = hv.pop(); if (hk.length) { hk[0] = lk; hv[0] = lv; let i = 0; for (;;) { const l = 2 * i + 1, r = l + 1; let m = i; if (l < hk.length && hv[l] < hv[m]) m = l; if (r < hk.length && hv[r] < hv[m]) m = r; if (m === i) break; [hk[m], hk[i]] = [hk[i], hk[m]]; [hv[m], hv[i]] = [hv[i], hv[m]]; i = m; } } return k; };
-    pathMarks[a.tile] = 1; pathScores[a.tile] = 0; push(a.tile, GEO.dist(a.tile, goal));
+    function push(key, score) {
+      let i = hk.length;
+      while (i > 0) {
+        const parent = (i - 1) >> 1;
+        if (hv[parent] <= score) break;
+        hk[i] = hk[parent]; hv[i] = hv[parent];
+        i = parent;
+      }
+      hk[i] = key; hv[i] = score;
+    }
+    function pop() {
+      const first = hk[0], key = hk.pop(), score = hv.pop();
+      if (hk.length) {
+        let i = 0;
+        for (;;) {
+          const left = 2 * i + 1, right = left + 1;
+          let child = left;
+          if (right < hk.length && hv[right] < hv[left]) child = right;
+          if (child >= hk.length || hv[child] >= score) break;
+          hk[i] = hk[child]; hv[i] = hv[child];
+          i = child;
+        }
+        hk[i] = key; hv[i] = score;
+      }
+      return first;
+    }
+    pathMarks[a.tile] = 1; pathScores[a.tile] = 0; pathParents[a.tile] = -1;
+    push(a.tile, GEO.dist(a.tile, goal));
     let it = 0, cur, gc, bestPass;
     const offer = (n, stepCost, via) => {
       const ng = gc + stepCost;
       if (pathMarks[n] === 0 || ng < pathScores[n]) {
         pathMarks[n] = 1;
         pathScores[n] = ng;
-        came.set(n, { from: cur, tiles: [...via, n] });
+        pathParents[n] = cur; pathTransit[n] = via;
         push(n, ng + GEO.dist(n, goal));
       }
     };
     const branch = (from, used, via) => {
-      const costs = stepCosts[GEO.isWater(from) ? 1 : 0], passing = via.length > 0;
+      const costs = stepCosts[GEO.isWater(from) ? 1 : 0], count = via?.length || 0, passing = count > 0;
       for (const n of GEO.NBR[from]) {
         const tt = terrain[n], occupant = pathOccupants[n];
         if (pathMarks[n] === 2 || !passable(n, tt)) continue;
@@ -1641,11 +1916,11 @@ var GAME = (function () {
           bestPass ||= new Map();
           if (nextCost >= (bestPass.get(n) ?? Infinity)) continue;
           bestPass.set(n, nextCost);
-          branch(n, nextCost, [...via, n]);
+          branch(n, nextCost, via ? [...via, n] : [n]);
         } else {
           const wait = passing && nextCost > maxMarch + 1e-9 ? GEO.NBR.length : 0;
           // 等长时优先空地，以免队列变动后耽搁行军。
-          offer(n, nextCost + wait + via.length * 0.001, via);
+          offer(n, nextCost + wait + count * 0.001 + (supplied && n !== goal && !supplied(n) ? 1.5 : 0), via);
         }
       }
     };
@@ -1653,19 +1928,18 @@ var GAME = (function () {
       cur = pop();
       if (pathMarks[cur] === 2) continue;
       if (cur === goal) {
-        const parts = [];
-        let t = cur;
-        while (came.has(t)) {
-          const step = came.get(t);
-          parts.push(step.tiles);
-          t = step.from;
+        const route = [];
+        for (let t = cur; pathParents[t] >= 0; t = pathParents[t]) {
+          route.push(t);
+          const via = pathTransit[t];
+          if (via) for (let i = via.length - 1; i >= 0; i--) route.push(via[i]);
         }
-        return parts.reverse().flat();
+        return route.reverse();
       }
       pathMarks[cur] = 2;
       gc = pathScores[cur];
       bestPass = null;
-      branch(cur, 0, []);
+      branch(cur, 0, null);
     }
     return null;
   }
@@ -1701,6 +1975,7 @@ var GAME = (function () {
         a.mp = Math.max(0, a.mp - step.cost);
         for (const to of path) {
           rec({ k: 'mv', id: a.id, f: a.f, from, to });
+          if (a.f === 'song' && to === captivityTile) EVENTS.erShengReach(to);
           const st = siteAt(to); if (st) visitSite(a, st);
           if (a.f === S.player) revealAround(to, armySight(a));
           from = to;
@@ -1720,12 +1995,16 @@ var GAME = (function () {
       a.mp -= need; a.prog = 0; a.progTo = null; a.progFrac = 0;
       rec({ k: 'mv', id: a.id, f: a.f, from: a.tile, to: next });
       a.tile = next;
+      if (a.f === 'song' && next === captivityTile) EVENTS.erShengReach(next);
       const st = siteAt(next); if (st) visitSite(a, st);
       a.path.shift();
       if (a.f === S.player) revealAround(a.tile, armySight(a));
       if (GEO.isWater(a.tile) && !canSail(a)) { a.path = []; break; }
     }
-    if (a.f === S.player && a.tile !== origin && S.armies.includes(a)) warnExpedition(a, expeditionRate(a));
+    if (a.f === S.player && a.tile !== origin && S.armies.includes(a)) {
+      if (a.f === 'song') EVENTS.erShengReach();
+      warnExpedition(a, expeditionRate(a));
+    }
     return out;
   }
   function moveArmyTo(aid, goal) {
@@ -1804,6 +2083,8 @@ var GAME = (function () {
       }
       if ((ctx.river || ctx.water) && hasSkill(g, '水战')) add(role, '主将水战', TC.skills.waterBattle);
     }
+    const field = battleFieldSummary(B, M);
+    if (field && field.mult !== 1) add('def', field.label, field.mult);
     return rows;
   }
   function tileTerrainRows(tile) {
@@ -1905,7 +2186,12 @@ var GAME = (function () {
     }
     const A = { f: a.f, units: a.units, gen: a.gen, deputy: a.deputy, morale: a.morale };
     const fortMult = fortified(defArmy) ? FORT_BONUS : 1;
-    return { defArmy, c, water: ctx.water, tt: ctx.tt, ctx, defF, D, A, fortMult };
+    return { defArmy, army: a, c, water: ctx.water, tt: ctx.tt, ctx, defF, D, A, fortMult, tile, originTile };
+  }
+  const fieldCampaign = { get S() { return S; }, cityAt };
+  function battleFieldSummary(B, M) {
+    if (typeof FIELD === 'undefined' || B.water || M.noTerrain) return null;
+    return FIELD.summary(fieldCampaign, B.tile, B.originTile, B.c?.f === B.defF);
   }
   function battlePowers(B, M, wall = B.c?.wall, cached) {
     M = M || {};
@@ -1914,15 +2200,17 @@ var GAME = (function () {
     const dMorale = clamp(D.morale + (M.dMorale || 0), 5, moraleCap(D.f));
     const pa = sidePower(A, D, 'att', ctx, cached?.dStrength, cached?.aTech, aMorale, cached?.aCommand);
     const pd = sidePower(D, A, 'def', ctx, cached?.aStrength, cached?.dTech, dMorale, cached?.dCommand);
-    let Pd = pd.p * terrainDefense(ctx, M.noTerrain);
+    let Pd = pd.p * supplyPenalty(B.defArmy) * terrainDefense(ctx, M.noTerrain);
     if (c && c.f === defF && !M.noWall) Pd = Pd * 1.2 + wall * 0.6 + 4;
     else if (c && c.f === defF) Pd += 4;
-    let Pa = pa.p;
-    Pa *= M.aMult || 1; Pd *= (M.dMult || 1) * B.fortMult;
+    let Pa = pa.p * supplyPenalty(B.army);
+    Pa *= M.aMult || 1; Pd *= (M.dMult || 1) * B.fortMult * (battleFieldSummary(B, M)?.mult || 1);
     return { pa, pd, Pa, Pd };
   }
   // 自动战双方战力各乘一个独立的均匀扰动
   const NOISE = [0.85, 1.15];
+  // 一场自动战的伤亡只由当场战况决定，不随回合天数放大。
+  const AUTO_BATTLE_LOSS = .7;
   function winChance(r) {
     const k = r / Math.max(1e-6, 1 - r), [lo, hi] = NOISE, n = 48;
     let p = 0;
@@ -1990,7 +2278,7 @@ var GAME = (function () {
     const dChief = cachedCommander(commanders, d?.gen ?? (defended ? c.governor : null)), dDeputy = cachedCommander(commanders, d?.deputy);
     const inputs = [ar, dr, cr, a.f, f, a.morale, d?.morale, c?.f, c?.wall, S.difficulty, S.player,
       mongolCampaign(a.f), mongolCampaign(f), fortified(d), GEO.terrain[tile], GEO.terrain[origin], GEO.river[tile], GEO.river[origin],
-      aTech, dTech, aChief, aDeputy, dChief, dDeputy];
+      aTech, dTech, aChief, aDeputy, dChief, dDeputy, supplyPenalty(a), supplyPenalty(d)];
     let byTile = odds.get(a);
     if (!byTile) { byTile = new Map(); odds.set(a, byTile); }
     const key = tile * GEO.W * GEO.H + origin;
@@ -2015,8 +2303,7 @@ var GAME = (function () {
     let { Pa, Pd } = battlePowers(B, M, wall);
     Pa *= sa; Pd *= sd;
     const r = Pa / (Pa + Pd + 0.001);
-    const ls = { 7: 0.7, 10: 0.8 }[S.scale] || 1;
-    return { r, Pa, Pd, lossA: (0.08 + 0.55 * (1 - r) * (1 - r)) * ls + (M.preA || 0), lossD: (0.08 + 0.55 * r * r) * ls + (M.preD || 0), aStr: sumStr(B.A.units), dStr: sumStr(B.D.units), B };
+    return { r, Pa, Pd, lossA: (0.08 + 0.55 * (1 - r) * (1 - r)) * AUTO_BATTLE_LOSS + (M.preA || 0), lossD: (0.08 + 0.55 * r * r) * AUTO_BATTLE_LOSS + (M.preD || 0), aStr: sumStr(B.A.units), dStr: sumStr(B.D.units), B };
   }
   function strengthByType(units, minimum = 1) {
     const counts = {};
@@ -2077,18 +2364,33 @@ var GAME = (function () {
     let r, wallLoss = 0;
     if (M.aMorale) a.morale = clamp(a.morale + M.aMorale, 5, moraleCap(a.f));
     if (M.dMorale && defArmy) defArmy.morale = clamp(defArmy.morale + M.dMorale, 5, moraleCap(defF));
-    if (M.preA) apply(A.units, M.preA);
-    if (M.preD) apply(D.units, M.preD);
-    if (M.wallHit && c && c.f === defF) c.wall = Math.max(0, c.wall - Math.round(maxWall(c) * M.wallHit * siegeDamage(a.f)));
-    if (opts.manual) {
-      r = opts.manual.r;
-      if (c && c.f === defF && opts.manual.wall != null) { wallLoss = Math.max(0, Math.round(c.wall - opts.manual.wall)); c.wall = Math.max(0, opts.manual.wall); }
+    const manual = opts.manual;
+    const forces = manual?.forces;
+    const allies = forces?.map(side => side.slice(1)) || [[], []];
+    if (!forces) {
+      if (M.preA) apply(A.units, M.preA);
+      if (M.preD) apply(D.units, M.preD);
+      if (M.wallHit && c && c.f === defF) c.wall = Math.max(0, c.wall - Math.round(maxWall(c) * M.wallHit * siegeDamage(a.f)));
+    }
+    if (manual) {
+      r = manual.r;
+      if (forces) for (const side of forces) for (const force of side) {
+        for (const row of force.units) row.unit.s = row.strength;
+        if (force.army) {
+          force.army.morale = clamp(force.morale, 5, moraleCap(force.f));
+          force.army.mp = 0;
+          force.army.battleTurn = S.turn;
+        }
+      }
+      if (c && c.f === defF && manual.wall != null) {
+        wallLoss = Math.max(0, Math.round(c.wall - manual.wall)); c.wall = Math.max(0, manual.wall);
+      }
     } else {
       const { pa, Pa: Pa0, Pd: Pd0 } = battlePowers(B, M);
       const Pa = Pa0 * rnd(NOISE[0], NOISE[1]), Pd = Pd0 * rnd(NOISE[0], NOISE[1]);
       r = Pa / (Pa + Pd + 0.001);
-      const ls = { 7: 0.7, 10: 0.8 }[S.scale] || 1;
-      const lossD = (0.08 + 0.55 * r * r) * ls, lossA = (0.08 + 0.55 * (1 - r) * (1 - r)) * ls;
+      const lossD = (0.08 + 0.55 * r * r) * AUTO_BATTLE_LOSS;
+      const lossA = (0.08 + 0.55 * (1 - r) * (1 - r)) * AUTO_BATTLE_LOSS;
       apply(A.units, lossA);
       apply(D.units, lossD);
       if (c && c.f === defF) {
@@ -2102,8 +2404,8 @@ var GAME = (function () {
     if (defArmy) prune(defArmy.units);
     if (c) prune(c.garrison);
     const camp = defArmy?.frontier != null;
-    const draw = camp && opts.manual?.winner === 'none' && a.units.length > 0 && defArmy.units.length > 0;
-    const attWin = camp ? a.units.length > 0 && (!defArmy.units.length || (!draw && r > 0.5)) : r > 0.5;
+    const draw = manual?.winner === 'none' && (!!forces || camp && a.units.length > 0 && defArmy.units.length > 0);
+    const attWin = forces ? manual.winner === 'att' : camp ? a.units.length > 0 && (!defArmy.units.length || !draw && r > 0.5) : r > 0.5;
     const bt = rec({ k: 'bt', aid: a.id, af: a.f, from: a.tile, tile, did: defArmy ? defArmy.id : null, df: defF, city: c ? c.id : null });
     const defTile0 = defArmy ? defArmy.tile : -1;
     const rep = {
@@ -2121,7 +2423,7 @@ var GAME = (function () {
     gainExp(a.gen, Math.round((attWin ? 12 + (before.d - sumStr(D.units.filter(u => u.s >= 10))) / 150 : 6) * xk));
     if (D.gen != null) gainExp(D.gen, Math.round((attWin ? 6 : 12 + (before.a - sumStr(a.units)) / 150) * xk));
     else { a.morale = Math.max(5, a.morale - 15); }
-    if (!draw) {
+    if (!draw && !forces) {
       const loser = attWin ? defArmy : a, captor = attWin ? a.f : defF;
       const deputy = gen(loser?.deputy);
       if (deputy && captor !== 'rebel' && Math.random() < 0.175) {
@@ -2130,6 +2432,56 @@ var GAME = (function () {
         if (deputy.f === S.player || captor === S.player) log(`${deputy.name}兵败被俘。`, 'war', tile);
       }
     }
+    if (forces) for (const outcome of manual.outcome) {
+      const g = gen(outcome.id);
+      if (!g || !['idle', 'army', 'gov', 'court'].includes(g.status)) continue;
+      if (outcome.captor) {
+        takeCaptive(g, outcome.captor, tile, rep);
+        (rep.capturedGenerals ||= []).push(g.name);
+      } else if (outcome.killed) {
+        killGeneral(g, '阵亡');
+        (rep.killedGenerals ||= []).push(g.name);
+      } else if (outcome.wound) {
+        woundGeneral(g, outcome.wound);
+        (rep.wounded ||= []).push(g.id);
+      }
+    }
+    if (manual?.dispatches?.length) rep.fieldOrders = manual.dispatches.slice();
+    if (manual?.booty) {
+      rep.fieldLoot = manual.booty.flatMap(({ gold, food, horse, iron, items }, side) => {
+        if (!(gold || food || horse || iron || items.length)) return [];
+        const f = side ? F_d : F_a;
+        f.gold += gold; f.food += food; f.horse += horse; f.iron += iron;
+        const won = [];
+        for (const id of items) {
+          if (S.itemsTaken[id] || !DATA.ITEMS[id]) continue;
+          if (f.id === S.player) { S.vault.push(id); S.itemsTaken[id] = 1; won.push(id); }
+          else {
+            const officer = S.generals.find(g => g.f === f.id && itemOfficer(g) && !itemEquipReason(g, id));
+            if (officer && equipItem(officer, id)) won.push(id);
+          }
+        }
+        return [{ side, gold, food, horse, iron, items: won }];
+      });
+    }
+    rep.allies = { a: [], d: [] };
+    allies.forEach((side, i) => {
+      const winning = !draw && attWin === (i === 0);
+      for (const force of side) {
+        const other = force.army;
+        prune(other.units);
+        if (!other.units.length) destroyArmy(other, i === 0 ? defF : a.f, { tile, result: '', loot: rep.loot ||= {} });
+        else {
+          for (const row of force.units) if (row.attended && other.units.includes(row.unit)) {
+            row.unit.xp = measureXP((row.unit.xp || 0) + 1 + Number(winning && row.counterWin));
+          }
+          if (force.units.some(row => row.attended)) gainExp(force.gen, winning ? 12 : 6);
+          recordUnits(other);
+        }
+        rep.allies[i === 0 ? 'a' : 'd'].push({ id: other.id, f: force.f, name: force.name,
+          gen: force.gen, before: force.before, after: sumStr(other.units) });
+      }
+    });
     // 处理守方野战军
     if (defArmy) {
       if (attWin) defArmy.morale = Math.max(5, defArmy.morale - 20);
@@ -2143,26 +2495,30 @@ var GAME = (function () {
       else if (defArmy.units.length === 0) { rep.result = '守军全军覆没'; destroyArmy(defArmy, a.f, rep); }
       else if (attWin && !c) {
         const back = retreatTile(defArmy, a.tile);
-        if (back >= 0 && r < 0.8) { defArmy.tile = back; defArmy.path = []; clearSentry(defArmy); rep.result = '敌军败退'; }
+        if (back >= 0 && (forces || r < 0.8)) { defArmy.tile = back; defArmy.path = []; clearSentry(defArmy); rep.result = '敌军败退'; }
         else { rep.result = '敌军溃散'; destroyArmy(defArmy, a.f, rep); }
       }
     }
     if (a.units.length === 0) { rep.result = (rep.result ? rep.result + '；' : '') + '我军攻势受挫，全军覆没'; destroyArmy(a, defF, rep); }
     // 攻城
-    if (c && c.f === defF && a.units.length) {
+    if (c && c.f === defF && (a.units.length || manual?.capturesCity)) {
       const stillDef = (armyAt(tile) && armyAt(tile).f === defF) || c.garrison.length > 0;
-      if (!stillDef && (c.wall <= maxWall(c) * 0.4 || r > 0.65)) {
+      if (forces ? manual.capturesCity : !stillDef && (c.wall <= maxWall(c) * 0.4 || r > 0.65)) {
         rep.result = '城破';
         rep.captured = c.name;
-        captureCity(c, a.f, a, rep);
-        a.tile = tile;
+        captureCity(c, a.f, a.units.length ? a : null, rep);
+        if (a.units.length) a.tile = tile;
+        if (forces) {
+          rep.after.d = 0;
+          if (rep.unitStrength) rep.unitStrength.after.d = {};
+        }
       } else if (!stillDef) rep.result = '守军尽没，城墙尚坚';
       else rep.result = rep.result || (attWin ? '攻城小胜' : '攻城不利');
     }
-    if (!rep.result) rep.result = attWin ? '获胜' : '失利';
+    if (!rep.result) rep.result = draw ? '两军相持，各自收兵' : attWin ? '获胜' : '失利';
     rep.win = attWin;
     if (draw) rep.draw = true;
-    if (!draw && opts.manual?.winner !== 'none') {
+    if (!draw && !forces && manual?.winner !== 'none') {
       const [lost, deputy] = attWin ? [rep.defGen, rep.defDeputy] : [rep.attGen, rep.attDeputy];
       for (const id of new Set([lost, deputy])) {
         const g = gen(id);
@@ -2174,7 +2530,10 @@ var GAME = (function () {
         }
       }
     }
-    battleProgress(rep, entrants, opts.manual?.attended || entrants, new Set(opts.manual?.counterWins),
+    const mainRows = forces?.map(side => side[0].units);
+    const attended = mainRows?.map(rows => rows.filter(row => row.attended).map(row => row.unit));
+    const counterWins = mainRows?.flatMap(rows => rows.filter(row => row.counterWin).map(row => row.unit));
+    battleProgress(rep, entrants, attended || manual?.attended || entrants, new Set(counterWins || manual?.counterWins),
       [S.armies.includes(a) ? a.units : [], [
         ...(defArmy && S.armies.includes(defArmy) ? defArmy.units : []),
         ...(c?.f === defF ? c.garrison : []),
@@ -2322,7 +2681,7 @@ var GAME = (function () {
     }
   }
   function itemNames(ids = []) { return ids.map(id => `【${DATA.ITEMS[id].name}】`).join('、'); }
-  function itemOfficer(g) { return !!g && ['idle', 'army', 'gov', 'court'].includes(g.status); }
+  function itemOfficer(g) { return !!g && !g.busy && ['idle', 'army', 'gov', 'court'].includes(g.status); }
   function isItemOldOwner(g, id) {
     return (g.id != null && S.itemFirst[id] === g.id) || (g.hist && DATA.ITEMS[id].owner === g.name);
   }
@@ -2403,6 +2762,13 @@ var GAME = (function () {
   }
 
   // ---------- 奇遇点 ----------
+  let captivityTile;
+  function placeCaptivityLandmark() {
+    const anchor = GEO.idx(...GEO.nearestHex(DATA.CAPTIVITY[2], DATA.CAPTIVITY[3]));
+    const tale = S.flags.erSheng;
+    captivityTile = tale?.mapTile ?? GEO.ring(anchor, 2).find(t => !GEO.isWater(t) && !cityAt(t));
+    if (tale) tale.mapTile = captivityTile;
+  }
   function siteAt(t) { if (!S.sites) return null; for (const st of S.sites) if (st.tile === t && !st.used) return st; return null; }
   function siteName(type, t) {
     const own = tileOwner(t), cul = own ? fac(own).culture : '';
@@ -2421,6 +2787,7 @@ var GAME = (function () {
     S.sites = [];
     const occupied = t => cityAt(t) || S.sites.some(x => GEO.dist(x.tile, t) < 2);
     for (const [name, type, lon, lat] of DATA.LANDMARKS) {
+      if (!DATA.SITES[type]) continue;
       const [c, r] = GEO.nearestHex(lon, lat);
       const t = GEO.ring(GEO.idx(c, r), 2).find(x => !GEO.isWater(x) && !occupied(x));
       if (t != null) S.sites.push({ id: S.sites.length, tile: t, type, name, used: false, cd: {}, gens: [], famous: true });
@@ -2433,7 +2800,7 @@ var GAME = (function () {
     let n = 0;
     for (const t of land) {
       if (n >= 150) break;
-      if (cityAt(t) || S.sites.some(x => GEO.dist(x.tile, t) < 4) || S.cities.some(c => GEO.dist(c.tile, t) < 2)) continue;
+      if (t === captivityTile || cityAt(t) || S.sites.some(x => GEO.dist(x.tile, t) < 4) || S.cities.some(c => GEO.dist(c.tile, t) < 2)) continue;
       let x = Math.random() * tot, type = 'caravan';
       for (const [k, w] of W) { x -= w; if (x <= 0) { type = k; break; } }
       if (type === 'stud' && GEO.terrain[t] !== GEO.T.STEPPE) type = 'granary';
@@ -2608,7 +2975,7 @@ var GAME = (function () {
       }
       case 'ruins': {
         st.used = true; big = true;
-        const left = g ? Object.keys(DATA.ITEMS).filter(k => !S.itemsTaken[k] && !itemEquipReason(g, k)) : [];
+        const left = g ? Object.keys(DATA.ITEMS).filter(k => !DATA.ITEMS[k].fieldOnly && !S.itemsTaken[k] && !itemEquipReason(g, k)) : [];
         const id = left.length && Math.random() < 0.75 ? pick(left) : null;
         if (id && equipItem(g, id)) { msg = `于${st.name}掘得宝物【${DATA.ITEMS[id].name}】（${DATA.ITEMS[id].desc}），归${g.name}所有。`; short = '得' + DATA.ITEMS[id].name; }
         else { const v = ri(150, 300); F.gold += v; msg = `于${st.name}掘得金银 ${v} 贯。`; short = '钱+' + v; }
@@ -2668,7 +3035,7 @@ var GAME = (function () {
     if (g.status === 'court' && S.court) { for (const k in S.court.offices) if (S.court.offices[k] === g.id) delete S.court.offices[k]; }
     if (g.f === S.player && g.hist && ['idle','army','gov','court'].includes(g.status)) S.flags.lastOfficerDeath = { gen: g.id, t: S.T };
     if (g.status === 'captive') clearCaptivity(g);
-    g.status = 'dead'; g.loc = null;
+    g.status = 'dead'; g.loc = null; g.busy = null;
     if (g.f === S.player) log(`${g.name}${why}。`, why === '阵亡' ? 'war' : 'info');
   }
   function captureCity(c, f, byArmy, rep) {
@@ -2752,6 +3119,7 @@ var GAME = (function () {
     if (hostileCapital && S.flags.league?.leader === old) dissolveLeague(c);
     if (citiesOf(old).length === 0 && old !== 'rebel') factionDies(old, f, false, rep);
     else if (hostileCapital) conquestOpinion();
+    if (f === 'song') EVENTS.erShengReach();
     if (old === S.player || f === S.player) checkVictory();
     if (old !== f && mongolCampaign(f) && byArmy) {
       const rule = DATA.MONGOL_RISE;
@@ -2803,6 +3171,7 @@ var GAME = (function () {
       else finishGame('defeat');
     }
     else if (!annexed && (fac(S.player).met[f] || by === S.player)) log(`【${F.name}】亡国。`, by === S.player ? 'big' : 'world', null, by !== S.player);
+    if (f === 'jin') EVENTS.erShengReach();
   }
 
   function mutiny(g, armies) {
@@ -2859,7 +3228,7 @@ var GAME = (function () {
   }
   function setDeputy(aid, gid) {
     const a = army(aid), g = gen(gid);
-    if (!a || (gid != null && (a.frontier != null || a.gen == null || g?.status !== 'idle' || g.wound > 0 || g.f !== a.f || a.gen === gid))) return false;
+    if (!a || (gid != null && (a.frontier != null || a.gen == null || !availableIdle(g) || g.wound > 0 || g.f !== a.f || a.gen === gid))) return false;
     const old = gen(a.deputy);
     if (old) { old.status = 'idle'; old.loc = null; }
     a.deputy = gid ?? null;
@@ -2868,7 +3237,7 @@ var GAME = (function () {
   }
   function assignGovernor(gid, cid) {
     const g = gen(gid), c = city(cid);
-    if (!g || !c || g.f !== c.f) return false;
+    if (!g || !c || g.busy || g.f !== c.f) return false;
     if (c.governor === gid) return true;
     unassign(gid);
     if (c.governor != null) unassign(c.governor);
@@ -2884,7 +3253,7 @@ var GAME = (function () {
   }
   function setArmyGeneral(aid, gid) {
     const a = army(aid), g = gen(gid);
-    if (!a || (gid != null && (!g || g.wound > 0 || g.f !== a.f || !['idle', 'army', 'gov', 'court'].includes(g.status)))) return false;
+    if (!a || (gid != null && (!g || g.busy || g.wound > 0 || g.f !== a.f || !['idle', 'army', 'gov', 'court'].includes(g.status)))) return false;
     if (a.gen === gid) return true;
     if (gid == null) { if (a.gen != null) unassign(a.gen); return true; }
     const previous = gen(a.gen);
@@ -2898,7 +3267,7 @@ var GAME = (function () {
     const c = city(cid);
     if (armyAt(c.tile)) return null;
     const g = gen(gid);
-    if (gid != null && (!g || g.f !== c.f || g.wound > 0 || !['idle', 'army', 'gov', 'court'].includes(g.status))) return null;
+    if (gid != null && (!g || g.busy || g.f !== c.f || g.wound > 0 || !['idle', 'army', 'gov', 'court'].includes(g.status))) return null;
     const cap = capFor(gid);
     let elite = 0;
     const idx = [...new Set(unitIdx)].filter(i => c.garrison[i] && c.garrison[i].training == null &&
@@ -2970,7 +3339,9 @@ var GAME = (function () {
     const units = checkedUnits(owner, automated);
     if (!units) return { ok: false, msg: '此军不可补员' };
     if (owner.units && cityAt(owner.tile)?.f !== owner.f) return { ok: false, msg: '须入本国城池方可补员' };
-    if (owner.battleTurn === S.turn || enemyAdjacent(owner.tile, owner.f)) return { ok: false, msg: '临敌不及补员' };
+    if (owner.battleTurn === S.turn || enemyAdjacent(owner.tile, owner.f)) {
+      return { ok: false, msg: owner.units && !supplyStatus(owner).ok ? '临敌不及补员，军中又已断粮' : '临敌不及补员' };
+    }
     const selected = indices == null ? units.map((u, i) => i) : unitIndices(units, indices);
     const wounded = selected.filter(i => units[i].s < 100);
     if (!wounded.length) return { ok: false, msg: '兵员已足' };
@@ -3133,7 +3504,7 @@ var GAME = (function () {
   }
   function takeCaptive(g, f, tile, rep) {
     if (g.status === 'army' || g.status === 'gov') unassign(g.id);
-    g.status = 'captive'; g.capBy = f; g.loc = null;
+    g.status = 'captive'; g.capBy = f; g.loc = null; g.busy = null;
     g.jail = nearestJail(f, tile); g.capT = S.T;
     delete g.capRansomT;
     // 我朝战利品须随当场战报呈上，余者待回合末统一清点。
@@ -3280,7 +3651,7 @@ var GAME = (function () {
     for (const g of S.generals) {
       if (g.status !== 'captive') continue;
       if (S.newSeason) repairCaptivity(g);
-      if (!heldAbroad(g)) continue;
+      if (!heldAbroad(g) || g.capT === S.T) continue;
       const cunning = hasSkill(g, '运筹') ? 0.01 : 0;
       const chance = 0.02 + Math.max(0, g.wu - 70) / 1000 + Math.max(0, g.zhi - 70) / 1000 + cunning;
       if (Math.random() < chance * E()) {
@@ -3325,7 +3696,7 @@ var GAME = (function () {
     // 对方索要岁币
     if (!payTrib && w > (separate ? -20 : -25)) {
       const amt = Math.round(10 + totalPower(to) / 60);
-      return { ok: false, counter: amt, msg: `【${fac(to).name}】要求岁币 ${amt} 贯/季方可议和。` };
+      return { ok: false, counter: amt, msg: `【${fac(to).name}】要求岁币${tributeText(amt, 20)}，方可议和。` };
     }
     return { ok: false, msg: `【${fac(to).name}】拒绝议和。` };
   }
@@ -3365,7 +3736,7 @@ var GAME = (function () {
     if (ratio > 2.2 && !r.war) {
       const amt = Math.max(5, Math.round(citiesOf(to).reduce((s, c) => s + c.pop, 0) * 0.6));
       r.trib = { from: to, to: f, amt, turns: 24 }; r.op -= 25;
-      return { ok: true, msg: `【${fac(to).name}】畏我兵威，愿岁贡 ${amt} 贯，凡六年。` };
+      return { ok: true, msg: `【${fac(to).name}】畏我兵威，愿输贡${tributeText(amt, r.trib.turns)}。` };
     }
     r.op -= 10;
     return { ok: false, msg: `【${fac(to).name}】怒斥我使，拒不纳贡。` };
@@ -3376,6 +3747,7 @@ var GAME = (function () {
     for (const x in S.factions) if (fac(x).alive && atWar(f, x) && atWar(to, x) && x !== 'rebel') common = true;
     if (r.war) return { ok: false, msg: '交战之国，何谈结盟。' };
     if (r.op >= 70 || (r.op >= 40 && common)) {
+      liveSupply = null;
       r.ally = true;
       delete r.coalitionAlly;
       if (f === S.player && leagueMember(to)) leaveLeague(to);
@@ -3888,6 +4260,10 @@ var GAME = (function () {
       const F = fac(a.f);
       const territory = tileOwner(a.tile), own = territory === a.f;
       const inCity = cityAt(a.tile)?.f === a.f;
+      if (inCity) a.supplySince = null;
+      const cut = a.supplySince != null;
+      const hungry = cut && coalitionDue(a.supplySince + e);
+      const hunger = hungry ? supplyLossFactor(a.f) * e : 0;
       const rates = DATA.UNIT_RECOVERY;
       const recovery = inCity ? rates.city : own ? rates.home : allied(a.f, territory) ? rates.ally : 0;
       let penalty = 0;
@@ -3900,11 +4276,11 @@ var GAME = (function () {
       if (F.food < 0) penalty += 10;
       if (F.gold < 0) { penalty += 3; a.morale -= (a.f === S.player ? debt.morale : 5) * e; }
       // 周制原先加倍正回复，负回复照旧。换算到每季后保留这条损耗界线。
-      const heal = Math.max(0, recovery - 2 * penalty) - Math.max(0, penalty - recovery / 2);
+      const heal = (cut ? 0 : Math.max(0, recovery - 2 * penalty)) - Math.max(0, penalty - recovery / 2);
       const hk = e;
       const rate = expeditionRate(a);
       if (a.f === S.player) warnExpedition(a, rate);
-      const retained = rate ? expeditionRetention(rate, expeditionTime(GEO.terrain[a.tile])) : 1;
+      const retained = (rate ? expeditionRetention(rate, expeditionTime(GEO.terrain[a.tile])) : 1) * (1 - .03 * hunger);
       let changed = !!rate;
       if (heal > 0) {
         if (retained !== 1) for (const u of a.units) u.s *= retained;
@@ -3928,7 +4304,7 @@ var GAME = (function () {
       const mr = 5 + (techFx(a.f).morale || 0) + (a.f === S.player && S.court && typeof COURT !== 'undefined' ? COURT.bonus('shumi') * 20 : 0);
       const moraleRecovery = (a.morale < 75 ? mr : 1) * e * (weakCommand(gen(a.gen)) < 1 ? 0.5 : 1);
       const fortRecovery = inCity && fortified(a, S.T + e) ? 1.5 : 1;
-      a.morale = clamp(a.morale + moraleRecovery * fortRecovery, 5, moraleCap(a.f));
+      a.morale = clamp(a.morale + (cut ? -8 * hunger : moraleRecovery * fortRecovery), 5, moraleCap(a.f));
       a.mp = armyMP(a);
       if (a.progTo != null && (!a.path || a.path[0] !== a.progTo || GEO.dist(a.tile, a.progTo) !== 1)) { a.prog = 0; a.progTo = null; a.progFrac = 0; }
     }
@@ -3968,6 +4344,16 @@ var GAME = (function () {
         }
       }
       if (g.status === 'future' && S.year >= g.avail) {
+        if (seekingOffer(g)) continue;
+        if (g.f === S.player && g.seek && (!DATA.SEEK[g.name].historical || g.seekGuaranteed)) {
+          const c = S.cities.find(c => c.name === g.seek.city);
+          if (!g.seekGuaranteed && S.newYear && S.year >= g.avail + 8 && c?.f && c.f !== S.player && Math.random() < .30) {
+            g.f = c.f;
+            enterService(g);
+            log(`${g.name}久不见用，转投${fac(g.f).name}。`, 'info', c.tile);
+          }
+          continue;
+        }
         if (g.f === S.player && fac(g.f).alive && g.zheng > g.wu + 5) continue;
         enterService(g);
         if (g.f === S.player && g.status === 'idle') {
@@ -3986,19 +4372,24 @@ var GAME = (function () {
     }
     // AI 自动补将
     const idle = {}, seats = {};
-    for (const g of S.generals) if (g.status === 'idle') idle[g.f] = (idle[g.f] || 0) + 1;
+    for (const g of S.generals) if (availableIdle(g)) idle[g.f] = (idle[g.f] || 0) + 1;
     for (const c of S.cities) if (c.f) seats[c.f] = (seats[c.f] || 0) + 1;
     for (const f in S.factions) if (f !== S.player && f !== 'rebel' && fac(f).alive && (idle[f] || 0) < Math.ceil((seats[f] || 0) / 6) && Math.random() < 0.3 * E()) {
       randomGeneral(f, Math.random() < 0.8 ? 'mil' : 'civil', 45 + Math.min(20, seats[f]));
     }
   }
 
-  function endTurn() {
+  function endTurn(automated = false) {
     if (S.defeat) return;
     S._defQ = [];
-    // AI 行动
-    for (const f in S.factions) if (f !== S.player && fac(f).alive) AI.turn(f);
+    classifySupplies();
+    // 长回合的军令仍按季内时点落地。受托军队可在对方两次出击之间应战。
+    const marches = S.scale >= 30 ? [] : null;
+    if (automated && fac(S.player).alive) AI.turn(S.player, marches);
+    for (const f in S.factions) if (f !== S.player && fac(f).alive) AI.turn(f, marches);
+    if (marches) for (const { march } of marches.sort((a, b) => a.time - b.time)) march();
     AI.delegatedTurn();
+    routeSupply = null;
     computeInbound();
     // 结算期间可能因亡国停贡，保留关系引用，逐国读取当下的贡约。
     const tributeRelations = Object.values(S.rel).filter(r => r.trib);
@@ -4015,6 +4406,8 @@ var GAME = (function () {
     S.season = Math.floor(Math.floor(S.doy / 30) / 3);
     S.newSeason = S.season !== oldSeason || S.year !== oldYear;
     S.newYear = S.year !== oldYear;
+    seekTurn();
+    if (S.newYear) EVENTS.historicalRecommendations();
     generalsTurn();
     captivityTurn();
     if (S.newYear) AI.prisonersTurn();
@@ -4096,7 +4489,8 @@ var GAME = (function () {
     S.itemMoved ??= {};
     S.itemFirst ??= {};
     for (const id of S.vault) S.itemsTaken[id] = 1;
-    if (typeof EVENTS !== 'undefined') { EVENTS.initAchievements(S); EVENTS.initSchedule(S); }
+    if (typeof EVENTS !== 'undefined') { EVENTS.initAchievements(S); EVENTS.initSchedule(S); EVENTS.initErSheng(S); }
+    placeCaptivityLandmark();
     S.difficulty = DATA.DIFFICULTY[S.difficulty] ? +S.difficulty : 1;
     S.flags.coalition ??= {};
     for (const entry of Object.values(S.flags.coalition)) entry.gifts ??= [];
@@ -4124,6 +4518,7 @@ var GAME = (function () {
       c.recentCapture ??= null;
       c.lastSiege ??= null;
       c.battleTurn ??= null;
+      c.seekReady ??= null;
       c.works ??= {};
       c.delegated = c.governor != null && !!c.delegated;
       for (const q of c.queue) {
@@ -4161,6 +4556,7 @@ var GAME = (function () {
     for (const a of S.armies) {
       a.fortT ??= null; a.expeditionWarned ??= false; a.battleTurn ??= null;
       a.deputy ??= null;
+      a.supplySince ??= null;
       for (const u of a.units) {
         u.refT ??= null; u.xp ??= 0;
         if (u.training != null && !inTraining.has(u)) delete u.training;
@@ -4173,6 +4569,8 @@ var GAME = (function () {
       g.bribedT ??= null;
       g.female ??= DATA.FEMALE.has(g.name) && !!g.hist;
       g.custom ??= false;
+      g.busy ??= null;
+      g.seek ??= g.hist && DATA.SEEK[g.name] ? { city: DATA.SEEK[g.name].city } : null;
       g.powerGuard ??= 0;
       g.powerIgnored ??= 0;
       if (!g.cul) g.cul = fac(g.f)?.culture || 'han';
@@ -4215,11 +4613,13 @@ var GAME = (function () {
     buildOptions, unitOptions, unitCost, canAffordUnit, queueUnit, queueElite, eliteInfo, queueBuilding, dequeue, hurry, hurryCost,
     upgradeInfo, queueUpgrade, trainingArmy, unitRank, primaryType,
     createArmyRaw, formArmy, transferToArmy, transferToCity, disband, dismissUnits, dismissalReason, dismissalInfo, enemyAdjacent, armyUpkeep, factionUpkeep, mergeInfo, mergeArmies, setSentry, fortified, armyCap, capFor, armyName, armyMP, canSail, findPath, routeStep, advance, moveArmyTo, attack, mkUnit,
-    reinforcementInfo, reinforceUnits, consolidationInfo, consolidateUnits,
+    reinforcementInfo, reinforceUnits, consolidationInfo, consolidateUnits, supplyStatus, supplyForMarch, supplyChoke, supplyPenalty, supplyLossFactor, classifySupplies,
+    get captivityTile() { return captivityTile; },
     assignGovernor, unassign, setArmyGeneral, setDeputy, recruitCaptive, releaseCaptive, executeCaptive, randomGeneral, addGeneral, killGeneral,
+    availableIdle, seekKind, seekReason, orderSeek, seekChance, infiltrationRisk, settleSeek, seekingOffer, enterService,
     customSkills, customName, customInfo, hireCost, openHire, acceptHire,
     ransomCost, ransomInfo, ransomCaptive, exchangeOptions, exchangeCaptive, peaceCaptives, defectCaptive,
-    getRel, atWar, allied, warScore, casusBelli, declareWar, peaceTruce, makePeace, meet, sendEnvoy, envoyCost, proposePeace, demandTribute, proposeAlliance, aiWantsPeace,
+    getRel, atWar, allied, warScore, casusBelli, declareWar, peaceTruce, makePeace, tributeText, meet, sendEnvoy, envoyCost, proposePeace, demandTribute, proposeAlliance, aiWantsPeace,
     leagueMember, coalitionGiftTerms, answerCoalition, intrigueTerms, intrigue,
     vassalTerms, investVassal, canAnnexVassal, annexVassal, mutiny,
     marriageTerms, marry, marriageProtects, marriageTribute, marriageRequestTerms, answerMarriageRequest, canAcceptMarriageHeir, acceptMarriageHeir,

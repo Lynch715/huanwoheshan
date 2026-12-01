@@ -1,6 +1,6 @@
 // 界面与交互
 var UI = (function () {
-  const VERSION = '0.23.0';
+  const VERSION = '0.24.0';
   const CREATOR = '大老师', WECHAT = 'lynchrrr';
   const $ = id => document.getElementById(id);
   const U = DATA.UNITS, B = DATA.BUILDINGS, TECH = DATA.TECHS;
@@ -29,7 +29,7 @@ var UI = (function () {
   // 触屏：不显示键盘快捷键提示
   const TOUCH = matchMedia('(pointer: coarse)');
   const kb = key => TOUCH.matches ? '' : ' ' + key;
-  const SET = Object.assign({ defend: 'all', follow: true, autosave: 'turn', ui: 1, showRes: true, showSites: true, showNames: true }, (() => { try { return JSON.parse(localStorage.getItem('hwhs_settings') || '{}'); } catch (e) { return {}; } })());
+  const SET = Object.assign({ defend: 'all', follow: true, autosave: 'turn', ui: 1, showRes: true, showSites: true, showNames: true, fieldGrid: true }, (() => { try { return JSON.parse(localStorage.getItem('hwhs_settings') || '{}'); } catch (e) { return {}; } })());
   function applyUISize() {
     const zoom = phone.matches ? '' : SET.ui;
     for (const id of ['side', 'endturn', 'modal', 'tip', 'toasts']) $(id).style.zoom = zoom;
@@ -458,7 +458,7 @@ var UI = (function () {
       ${deficit ? '<div class="treasury-alert"><button class="btn sm" type="button" data-act="armies">兵多饷重，可于军中遣散</button></div>' : ''}
       <div class="treasury-grid">
         ${resource('钱', F.gold, '贯', row('岁入 / 季', amount(inc.gold)) + row('军费、俸禄与营缮 / 季', amount(gold)) +
-          (governance ? row('治理支出 / 季', amount(governance)) : '') + row('岁币 / 季', trib ? sgn(trib) : 0) +
+          (governance ? row('治理支出 / 季', amount(governance)) : '') + row('每季岁币', `${trib ? sgn(trib) : 0} 贯`) +
           `<button class="btn sm" data-act="reward-host" ${reward.ok ? '' : `disabled title="${esc(reward.msg)}"`}>犒赏三军${reward.cost ? ' ' + reward.cost + ' 贯' : ''}</button>`)}
         ${resource('粮', F.food, '石', row('诸州输粮 / 季', amount(inc.food)) + row('军粮 / 季', amount(food)))}
         ${resource('兵源', F.man, '', row('增兵源 / 季', amount(inc.man)) + row('募兵每营', '耗 5（约五百人）'))}
@@ -488,7 +488,7 @@ var UI = (function () {
       $('mobile-research').style.setProperty('--research-pct', pct + '%');
       $('mobile-research').innerHTML = r ? `<strong>${esc(r.name)}</strong><span>${eta ? '余 ' + eta + TU() : '待计'}</span>` : '研究未定';
     } else $('res').innerHTML = `
-      <button type="button" data-act="treasury" class="rbox resource-cell" title="岁入 ${fmtAmount(inc.gold)}，军费、俸禄、营缮与治理 ${fmtAmount(inc.upkeep)}，岁币 ${fmtAmount(inc.trib)}。点按查看府库"><span class="k">钱</span> <b>${fmt(F.gold)}</b> <span class="d ${gnet >= 0 ? 'pos' : 'neg'}">${sgn(gnet)}/季</span></button>
+      <button type="button" data-act="treasury" class="rbox resource-cell" title="岁入 ${fmtAmount(inc.gold)}，军费、俸禄、营缮与治理 ${fmtAmount(inc.upkeep)}，岁币每季 ${fmtAmount(inc.trib)} 贯。点按查看府库"><span class="k">钱</span> <b>${fmt(F.gold)}</b> <span class="d ${gnet >= 0 ? 'pos' : 'neg'}">${sgn(gnet)}/季</span></button>
       <button type="button" data-act="treasury" class="rbox resource-cell" title="诸州输粮 ${fmtAmount(inc.food)}，军粮 ${fmtAmount(inc.foodUp)}。点按查看府库"><span class="k">粮</span> <b>${fmt(F.food)}</b> <span class="d ${fnet >= 0 ? 'pos' : 'neg'}">${sgn(fnet)}/季</span></button>
       <div class="rbox" title="每营需兵源 5（约五百人）；每季 +${fmtAmount(inc.man)}"><span class="k">兵源</span> <b>${fmt(F.man)}</b></div>
       <div class="rbox" title="骑兵每营耗马 3；每季 +${fmtAmount(inc.horse)}"><span class="k">马</span> <b>${fmt(F.horse)}</b></div>
@@ -681,7 +681,7 @@ var UI = (function () {
         toggleSound(); e.preventDefault(); return;
       }
       if (!S() || !$('title').classList.contains('hidden')) return;
-      if (e.target.tagName === 'INPUT') return;
+      if (e.target.tagName === 'INPUT' || $('tac-bg')?.classList.contains('hidden') === false) return;
       const modalOpen = !$('modal-bg').classList.contains('hidden');
       if (RENDER.isAnimating()) { if (e.key === ' ' || e.key === 'Escape' || e.key === 'Enter') { RENDER.skipAnim(); e.preventDefault(); } return; }
       if (e.key === 'Escape') { if (modalOpen) closeModal(); else if (pendingTarget >= 0) cancelPreview(); else { moveMode = false; select(null); } return; }
@@ -764,6 +764,7 @@ var UI = (function () {
     if (frontier) h += `<br><b>${esc(frontier.name)}</b>　${frontier.kind === 'foundation' ? frontier.days != null ? '营筑中' : '筑城地基' : DATA.FRONTIER.guards[frontier.kind].name}`;
     const site = GAME.siteAt(t);
     if (site) { const ST = DATA.SITES[site.type]; const cd = ST.repeat === 'season' && site.cd[P()] > S().T; h += `<br><b class="skill">${site.name}</b>　${ST.desc}${cd ? '　<span class=neg>（本季已访）</span>' : ''}`; }
+    if (t === GAME.captivityTile) h += `<br><b>${DATA.CAPTIVITY[0]}</b>　二圣北狩羁押之所`;
     // 预览路径
     if (pendingTarget >= 0) { tip.innerHTML = h + '<br><span class=pos>再点目标格即出发</span>'; tip.classList.remove('hidden'); RENDER.markDirty(); return; }
     if (!previewPath) { tip.innerHTML = h; tip.classList.remove('hidden'); RENDER.markDirty(); return; }
@@ -1060,6 +1061,7 @@ var UI = (function () {
     const tr = GEO.TERRAIN[GEO.terrain[t]], y = GAME.tileYield(t), own = livingTileOwner(t);
     return `<div class="ph"><div><h2>${tr.name}</h2><div class="sub">${GEO.river[t] ? '临河 · ' : ''}${GEO.resource[t] ? '物产：' + GEO.resource[t] : '无特产'}</div></div><button class="x" data-act="desel">×</button></div>
       ${frontierHTML(t)}
+      ${t === GAME.captivityTile ? `<div class="sec">${DATA.CAPTIVITY[0]}</div><p>二圣北狩羁押之所。</p>` : ''}
       <div class="stat"><div><b>${y.food}</b><span>粮</span></div><div><b>${y.prod}</b><span>工</span></div><div><b>${y.gold}</b><span>钱</span></div><div><b>${fmtAmount(tr.move)}</b><span>行军耗</span></div></div>
       <div class="sec">地形修正</div>${TACTIC.terrainRowsHTML(GAME.tileTerrainRows(t))}
       ${own ? `<p>${facSeal(own)} 属【${facName(own)}】${own !== P() ? '　' + relText(own) : ''}</p>` : '<p class="note">无主之地</p>'}`;
@@ -1201,6 +1203,7 @@ var UI = (function () {
       <div class="stat"><div><b class="${y.food - y.foodNeed >= 0 ? 'pos' : 'neg'}">${sgn(y.food - y.foodNeed)}</b><span>余粮/季</span></div><div><b>${y.prod}</b><span>工/季</span></div><div><b>${y.gold}</b><span>钱/季${y.trade ? '(贸' + y.trade + ')' : ''}</span></div><div><b>${y.sci}</b><span>文/季</span></div></div>
       <div class="row"><span>民心 ${Math.round(c.loyalty)}</span><div class="grow">${meter(c.loyalty, 100, c.loyalty < 30 ? 'red' : '')}</div><span class="cost">趋向 ${tg}</span></div>
       <div class="row"><span>城防 ${Math.round(c.wall)}/${GAME.maxWall(c)}</span><div class="grow">${meter(c.wall, GAME.maxWall(c), 'gold')}</div></div>
+      ${seekCityButton(c)}
       <div class="tabs">${tabs.map(([k, n]) => `<button data-act="ctab" data-arg="${k}" class="${cityTab === k ? 'on' : ''}">${n}</button>`).join('')}</div>`;
     if (cityTab === 'gov') {
       h += cityDevelopment(c);
@@ -1286,7 +1289,46 @@ var UI = (function () {
       <div class="stat"><div><b>${c.pop}</b><span>户口</span></div><div><b>${vis ? Math.round(c.wall) : '?'}</b><span>城防</span></div><div><b>${vis ? c.garrison.length : '?'}</b><span>守军(营)</span></div><div><b>${c.f === 'rebel' ? '—' : Math.round(GAME.getRel(P(), c.f).op)}</b><span>好感</span></div></div>
       <p>关系：${c.f === 'rebel' ? '<span class=neg>乱军</span>' : relText(c.f)}</p>
       ${vis ? '' : '<p class="note">此城不在视野之内，所见为旧日情报。</p>'}
-      <div class="btns"><button class="btn" data-act="dip">外交</button></div>`;
+      <div class="btns"><button class="btn" data-act="dip">外交</button></div>${seekCityButton(c)}`;
+  }
+  function seekCityButton(c) {
+    const kind = GAME.seekKind(c);
+    if (!kind) return '';
+    const reason = GAME.seekReason(c) || (S().generals.some(g => g.f === P() && GAME.availableIdle(g)) ? '' : '暂无闲散将领');
+    const title = kind === 'seek' ? '寻访' : '潜访';
+    return `<div class="btns"><button type="button" class="btn" data-act="seek-city" ${disabledBecause(reason)}>${title}</button>
+      ${reason ? '<small class="note">' + esc(reason) + '</small>' : ''}</div>`;
+  }
+  function showSeek(c, scout, back) {
+    const agents = scout ? [scout] : S().generals.filter(g => g.f === P() && GAME.availableIdle(g))
+      .sort((a, b) => b.zhi - a.zhi || b.zheng - a.zheng || a.id - b.id);
+    const towns = c ? [c] : S().cities.filter(town => S().explored[town.tile] && GAME.seekKind(town));
+    const label = (kind) => kind === 'seek' ? '寻访' : '潜访';
+    const heading = c ? label(GAME.seekKind(c)) + ' · ' + c.name : scout.name + ' · 寻访';
+    const rows = towns.flatMap(town => agents.map(g => {
+      const kind = GAME.seekKind(town), title = c ? g.name : town.name, reason = GAME.seekReason(town, g, kind);
+      const risk = kind === 'infiltrate' ? GAME.infiltrationRisk(g) : 0;
+      const hint = risk ? `潜访 · ${risk >= .25 ? '恐遭拘捕' : '须防盘查'}` :
+        c ? `智 ${g.zhi} · 政 ${g.zheng}` : `寻访 · 民心 ${Math.round(town.loyalty)}`;
+      const chance = GAME.seekChance(g, town);
+      const outlook = chance >= .65 ? '把握较大' : chance >= .4 ? '尚可' : '难料';
+      return `<div class="row"><span class="grow"><b>${esc(title)}</b> <span class="chip seek-outlook">${outlook}</span><br><small>${esc(reason || hint)}</small></span>
+        <button type="button" class="btn" data-seek-order="${g.id}" data-seek-city="${town.id}" ${disabledBecause(reason)}>遣往</button></div>`;
+    })).join('');
+    openModal(`<h1>${esc(heading)}</h1><p class="note">遣闲散将领察访。一季后回报，其间不可领军任官。
+      同城须待回报后再过四季，方可复访。${!c || GAME.seekKind(c) === 'infiltrate' ? '入敌城潜访，有被擒之险。' : ''}</p>
+      <div class="scroll seek-orders">${rows || '<p class="note">暂无可遣之人或可往之城。</p>'}</div>
+      <div class="btns"><button type="button" class="btn" data-seek-back>返回</button></div>`, { width: '520px', onClose: back || (() => {}) });
+    $('modal').onclick = e => {
+      if (e.target.closest('[data-seek-back]')) { closeModal(); return; }
+      const b = e.target.closest('[data-seek-order]');
+      if (!b || b.disabled) return;
+      const g = GAME.gen(+b.dataset.seekOrder), town = GAME.city(+b.dataset.seekCity);
+      const kind = GAME.seekKind(town);
+      if (!GAME.orderSeek(g.id, town.id, kind)) { toast(GAME.seekReason(town, g, kind)); return; }
+      toast(g.name + '已往' + town.name + label(kind));
+      closeModal(); refreshSide();
+    };
   }
   function genBlock(g, f) {
     if (!g) return `<div class="row"><span class="gseal" style="background:#777">军</span><span class="grow">偏师（无主将）<br><span class="note">统兵上限 4 营，战力 -10%</span></span></div>`;
@@ -1311,6 +1353,10 @@ var UI = (function () {
     const locked = dismissal ? `disabled title="${esc(dismissal)}"` : '';
     const cap = GAME.armyCap(a), over = a.units.length > cap;
     let h = `<div class="ph"><div><h2>${esc(GAME.armyName(a))}</h2><div class="sub">${over ? `<span class="neg">超编 ${a.units.length}/${cap}，不可再并</span>` : `${a.units.length}/${cap} 营`} · ${fmt(GAME.sumStr(a.units))} 人${inOwn ? ' · 驻' + c.name : ''}</div></div><button class="x" data-act="desel">×</button></div>`;
+    const supply = GAME.supplyStatus(a, true);
+    const supplyLoss = GAME.supplyLossFactor(a.f);
+    if (!supply.ok) h += `<p class="army-supply"><span class="chip red">断粮</span> ${esc(supply.reason)}。
+      ${GAME.supplyPenalty(a) === 1 ? '本回尚有余粮。' : `每季士气减 ${fmtAmount(8 * supplyLoss)}，损兵 ${fmtAmount(3 * supplyLoss)}%。`}断粮时不可补员，士气难复。</p>`;
     h += frontierHTML(a.tile) + genBlock(GAME.gen(a.gen), a.f);
     const deputy = GAME.gen(a.deputy);
     if (deputy) h += `<div class="sec">${GAME.civil(deputy) ? '参军' : '副将'}</div>` + genBlock(deputy, a.f);
@@ -1390,6 +1436,7 @@ var UI = (function () {
       case 'maptoggle': setMini(el.getAttribute('aria-expanded') !== 'true'); break;
       case 'drawertoggle': setDrawer(el.getAttribute('aria-expanded') !== 'true'); break;
       case 'terrain': showTileTerrain(+arg); break;
+      case 'seek-city': if (c && GAME.seekKind(c)) showSeek(c); break;
       case 'frontier-order':
         if (sel && GAME.orderFoundation(sel.tile, arg)) {
           toast(arg === 'claim' ? '地基已据' : '已发钱粮营筑');
@@ -1749,7 +1796,7 @@ var UI = (function () {
   function pickGeneral(title, filter, sortKey, cb, allowNone) {
     const noneLabel = typeof allowNone === 'string' ? allowNone : '不设主将';
     const noneCap = typeof allowNone === 'string' ? '' : '4';
-    const list = S().generals.filter(g => g.f === P() && g.status === 'idle' && filter(g)).sort((x, y) => sortKey(y) - sortKey(x));
+    const list = S().generals.filter(g => g.f === P() && GAME.availableIdle(g) && filter(g)).sort((x, y) => sortKey(y) - sortKey(x));
     const ready = '<p class="note">朝中暂无闲散之臣。可待科举取士、名士来投，或在将领名册中召回。</p>';
     const choose = id => `<button class="btn sm red" type="button" data-pg="${id}">选</button>`;
     if (phone.matches) {
@@ -1876,6 +1923,10 @@ var UI = (function () {
     return Object.entries(GAME.STAT_NAME).map(([key, label]) => `<span class="chip ${genSort === key ? 'red gen-sort-stat' : ''}">${label} <b>${g[key]}</b></span>`).join('');
   }
   function statusText(g) {
+    if (g.busy) {
+      const days = Math.max(0, Math.round((g.busy.until - S().T) * 90));
+      return (g.busy.kind === 'seek' ? '寻访中' : '潜访中') + ' · ' + esc(GAME.city(g.busy.city)?.name || '在途') + ' · 约 ' + days + ' 日';
+    }
     if (g.status === 'army') { const a = GAME.army(g.loc); return a ? (a.deputy === g.id ? '副 ' : '统 ') + esc(GAME.armyName(a)) : '统军'; }
     if (g.status === 'gov') return '知 ' + esc(GAME.city(g.loc)?.name || '州府');
     if (g.status === 'idle') return '<span class="pos">候命</span>';
@@ -1926,10 +1977,12 @@ var UI = (function () {
       return button('ransom', '赎回') + button('exchange', '换俘') + (!detail && generalLocation(g) ? button('find', '寻') : '');
     }
     if (readOnly || g.f !== P() || !GEN_STATUSES.some(([status]) => status === g.status)) return '';
+    if (g.busy) return '';
     const rank = detail ? COURT.rankTerms(g) : null;
     return button('reward', '赏', 'aria-label="赏赐 50 贯" title="赏赐 50 贯，忠诚 +12"') +
       (rank ? button('rank', '封爵', `title="${rank.requirements}" ${disabledBecause(rank.reason)}`) : '') +
-      (g.status === 'idle' ? button('gov', '任知州') + (detail ? button('assign', '任将', g.wound > 0 ? 'disabled title="负伤期间不可领兵"' : '') : '') : button('recall', '召回')) +
+      (GAME.availableIdle(g) ? button('gov', '任知州') + button('seek', '寻访') +
+        (detail ? button('assign', '任将', g.wound > 0 ? 'disabled title="负伤期间不可领兵"' : '') : '') : button('recall', '召回')) +
       (generalLocation(g) ? button('find', '寻') : '');
   }
   function pickExchange(g, redraw) {
@@ -1950,6 +2003,7 @@ var UI = (function () {
   }
   function handleGeneralAction(k, id, redraw) {
     const g = GAME.gen(id);
+    if (k === 'seek') { if (GAME.availableIdle(g)) showSeek(null, g, redraw); return; }
     if (k === 'rank') {
       const terms = COURT.rankTerms(g);
       if (!terms || terms.reason) return;
@@ -2199,7 +2253,7 @@ var UI = (function () {
       const button = e.target.closest('[data-assign-army]');
       if (!button) return;
       const a = GAME.army(+button.dataset.assignArmy);
-      if (!a || a.f !== P() || g.status !== 'idle') { toast('军团或将领已不可任命'); return; }
+      if (!a || a.f !== P() || !GAME.availableIdle(g)) { toast('军团或将领已不可任命'); return; }
       const appoint = () => {
         if (GAME.setArmyGeneral(a.id, g.id)) { refreshSide(); refreshTop(); RENDER.markDirty(); back(); }
         else toast('所择之将暂不能领此军');
@@ -2249,10 +2303,10 @@ var UI = (function () {
       ratio > 0.5 ? '略逊' : '<span class="pos">弱小</span>';
   }
   function tributeText(r) {
-    const vassal = r.vassal?.lord === P() ? `<span class="pos">藩贡 ${Math.round(DATA.VASSAL.tribute * 100)}%</span>` : '';
+    const vassal = r.vassal?.lord === P() ? `<span class="pos">每季藩贡 ${Math.round(DATA.VASSAL.tribute * 100)}%</span>` : '';
     if (!r.trib) return vassal || '无';
     const pay = r.trib.from === P();
-    return `<span class="${pay ? 'neg' : 'pos'}">${pay ? '纳' : '收'} ${r.trib.amt} 贯/季</span> · 余 ${Math.ceil(r.trib.turns)} 季` + (vassal ? ' · ' + vassal : '');
+    return `<span class="${pay ? 'neg' : 'pos'}">${pay ? '余期应纳' : '余期应收'} · ${GAME.tributeText(r.trib.amt, r.trib.turns)}</span>` + (vassal ? ' · ' + vassal : '');
   }
   function opinionText(r) {
     const op = Math.round(r.op), width = Math.min(100, Math.abs(op)) / 2;
@@ -2269,6 +2323,7 @@ var UI = (function () {
     const invest = terms?.ok ? btn('vassal', '册封', false, 'title="册为藩属，罢兵输贡，从我征伐"') : '';
     const marry = GAME.marriageTerms(f)?.ok ? btn('marry', '联姻', false, 'title="宗室女下嫁，十二季内对方不犯边"') : '';
     if (r.war) return btn('peace', '议和', true, `title="和约 ${GAME.peaceTruce(P(), f)} 季"`) + envoy + btn('bribe', '收买敌将') + intrigue +
+      (EVENTS.erShengRansomTerms(f) ? btn('qin-ransom', '以岁币赎还渊圣') : '') +
       (member ? btn('separate', '单独媾和', false, 'title="愿纳岁币，换取此国单独罢兵退盟，和约二十四季"') : '') + invest;
     const truce = r.truce > 0 ? 'title="和约未满，背约则近邦与敌之盟国尤为不满"' : '';
     return envoy + btn('war', '宣战 · ' + GAME.casusBelli(P(), f).name, false, truce) +
@@ -2305,6 +2360,21 @@ var UI = (function () {
   }
   function diplomacyAction(action, f, redraw) {
     const finish = result => { toast(result.msg); refreshTop(); redraw(); };
+    if (action === 'qin-ransom') {
+      const terms = EVENTS.erShengRansomTerms(f);
+      if (!terms) { finish({ msg: '赎还之议已不可行。' }); return; }
+      const text = [EVENTS.erShengRansomText(terms), EVENTS.peaceTerms(f)].filter(Boolean).join('\n\n');
+      confirmBox(text, () => courtVote('peace', f, () => {
+        const result = EVENTS.ransomErSheng(f);
+        if (!result.ok) { finish(result); return; }
+        closeModalQuiet();
+        toast(result.msg);
+        refreshTop();
+        refreshSide();
+        processPending();
+      }, esc(EVENTS.erShengRansomText(terms)), redraw), redraw);
+      return;
+    }
     if (action === 'bribe') { showBribe(f, redraw, finish); return; }
     if (action === 'envoy') { finish(GAME.sendEnvoy(P(), f)); return; }
     if (action === 'ally') { finish(GAME.proposeAlliance(P(), f)); return; }
@@ -2567,7 +2637,8 @@ var UI = (function () {
     const h = `<h1>设置</h1><div class="settings-body ${phone.matches ? 'ledger' : ''}">
       ${group('战斗与回合', row('回合动画', [0, 1, 2].map(v => `<button type="button" class="btn sm ${animSpeed === v ? 'red' : ''}" aria-pressed="${animSpeed === v}" data-anim="${v}">${['关闭', '常速', '快速'][v]}</button>`).join('')) +
         row('敌军来犯', opt('defend', 'all', '逐战过问') + opt('defend', 'city', '仅守城时过问') + opt('defend', 'off', '皆交守将')) +
-        row('敌方回合镜头', opt('follow', true, '跟随') + opt('follow', false, '不跟随')))}
+        row('敌方回合镜头', opt('follow', true, '跟随') + opt('follow', false, '不跟随')) +
+        row('战场格线', opt('fieldGrid', true, '显示') + opt('fieldGrid', false, '隐藏')))}
       ${group('存档与委政', row('自动存档', opt('autosave', 'turn', '每回合') + opt('autosave', 'season', '每季') + opt('autosave', 'off', '关闭')) +
         row('委政府库留底', [0, 200, 500, 1000, 2000].map(n => `<button type="button" class="btn sm ${S().delegationReserve === n ? 'red' : ''}" aria-pressed="${S().delegationReserve === n}" data-reserve="${n}">${n} 贯</button>`).join('')))}
       ${group('画面与指引', row('界面字号', opt('ui', 0.9, '小') + opt('ui', 1, '中') + opt('ui', 1.15, '大') + opt('ui', 1.3, '特大')) +
@@ -3256,6 +3327,10 @@ var UI = (function () {
     const settlement = S().settlement;
     if (settlement && !settlement.continued) {
       const ev = settlement.type === 'unify' ? 'endingUnify' : 'endingDefeat';
+      if (settlement.type === 'unify') {
+        const arrival = S().pending.findIndex(p => (p.ev === 'erShengReturn' || p.ev === 'erShengCoffin') && EVENTS.presentable(p));
+        if (arrival >= 0) { showEvent(S().pending.splice(arrival, 1)[0]); return; }
+      }
       const index = S().pending.findIndex(p => p.ev === ev);
       if (index >= 0) showEvent(S().pending.splice(index, 1)[0], settlement.type);
       else showSettlement(settlement.type);
@@ -3311,7 +3386,12 @@ var UI = (function () {
       return;
     }
     const pg = v.gen != null ? GAME.gen(v.gen) : null;
-    let h = `<h1>${esc(v.title)}</h1>${pg ? `<div style="text-align:center">${PORTRAIT.img(pg, 84)}</div>` : ''}<div class="story">${eventStory(v.text)}</div><div class="choices">`;
+    const portraits = v.portraits?.map(key => {
+      const person = COURT.ER_SHENG[key];
+      return `<span>${PORTRAIT.img(person, 84, 'alt=""')}<small>${esc(person.title)}</small></span>`;
+    }).join('');
+    let h = `<h1>${esc(v.title)}</h1>${portraits ? `<div class="ending-portraits">${portraits}</div>` :
+      pg ? `<div style="text-align:center">${PORTRAIT.img(pg, 84)}</div>` : ''}<div class="story">${eventStory(v.text)}</div><div class="choices">`;
     v.choices.forEach((c, i) => { h += `<button class="choice" data-ch="${i}" ${disabledBecause(c.disabled ? c.d || '此议尚不可行' : '')}>${esc(c.t)}${c.d && !c.disabled ? `<small>${esc(c.d)}</small>` : ''}</button>`; });
     h += `</div>`;
     openModal(h, { lock: true, width: '700px' });
@@ -3327,7 +3407,7 @@ var UI = (function () {
     };
   }
   function myResult(r) {
-    if (r.att === P()) return r.result;
+    if (r.att === P() || r.draw) return r.result;
     if (!r.win && !/城破/.test(r.result)) return r.city ? '守住城池' : '击退来犯';
     const map = { '敌军败退': '我军败退', '敌军溃散': '我军溃散', '守军全军覆没': '我军覆没', '攻城小胜': '城防受损', '城破': '城池陷落', '守军尽没，城墙尚坚': '守军尽没，城墙尚在', '获胜': '我军失利' };
     return map[r.result] || r.result;
@@ -3335,16 +3415,27 @@ var UI = (function () {
   function battleWounds(r) {
     return (r.wounded || []).map(id => GAME.gen(id)?.name).filter(Boolean).join('、');
   }
+  function battleReinforcements(r) {
+    return ['a', 'd'].flatMap((key, i) => (r.allies?.[key] || []).map(force =>
+      (i ? '守方' : '攻方') + `援军 · ${force.name}　兵 ${fmt(force.before)} → ${fmt(force.after)}`));
+  }
   function battleRow(r) {
     const mine = r.att === P();
     const win = mine ? r.win : !r.win;
     const loot = battleLoot(r), wounded = battleWounds(r);
     const deputyLine = id => GAME.gen(id) ? `<br><span class="note">副将 ${esc(GAME.gen(id).name)}</span>` : '';
-    return `<tr><td>${facSeal(r.att)} ${esc(r.attName)}${deputyLine(r.attDeputy)}</td><td>${fmt(r.before.a)} → ${fmt(r.after.a)}</td><td>攻</td><td>${facSeal(r.def)} ${esc(r.defName)}${r.city ? '（' + esc(r.city) + '）' : ''}${deputyLine(r.defDeputy)}</td><td class="${r.draw ? '' : win ? 'pos' : 'neg'}"><b>${esc(myResult(r))}</b>${r.captured ? '<br>' + esc(r.captured) : ''}${r.deputyCaptured ? '<br>' + esc(r.deputyCaptured) + '被俘' : ''}${wounded ? '<br>负伤：' + esc(wounded) : ''}${loot ? '<br>' + esc(loot) : ''}</td></tr>`;
+    return `<tr><td>${facSeal(r.att)} ${esc(r.attName)}${deputyLine(r.attDeputy)}</td><td>${fmt(r.before.a)} → ${fmt(r.after.a)}</td><td>攻</td><td>${facSeal(r.def)} ${esc(r.defName)}${r.city ? '（' + esc(r.city) + '）' : ''}${deputyLine(r.defDeputy)}</td><td class="${r.draw ? '' : win ? 'pos' : 'neg'}"><b>${esc(myResult(r))}</b>${r.captured ? '<br>' + esc(r.captured) : ''}${r.deputyCaptured ? '<br>' + esc(r.deputyCaptured) + '被俘' : ''}${wounded ? '<br>负伤：' + esc(wounded) : ''}${loot ? '<br>' + esc(loot) : ''}${battleReinforcements(r).map(note => '<br>' + esc(note)).join('')}</td></tr>`;
   }
   function battleLoot(r) {
     const items = Object.values(r.loot || {}).flat();
-    return items.length ? `缴得${GAME.itemNames(items)}，已入府库。` : '';
+    const rows = items.length ? [`缴得${GAME.itemNames(items)}，已入府库。`] : [];
+    for (const out of r.fieldLoot || []) {
+      const tally = [['gold', '钱'], ['food', '粮'], ['horse', '马'], ['iron', '铁']]
+        .filter(([key]) => out[key]).map(([key, name]) => name + ' ' + out[key]);
+      if (out.items?.length) tally.push(GAME.itemNames(out.items));
+      if (tally.length) rows.push((out.side ? '守方' : '攻方') + '缴获 ' + tally.join('、') + '。');
+    }
+    return rows.join(' ');
   }
   function flushBattles(chain) {
     if (!battleQueue.length) { if (chain) processPending(); return; }
@@ -3376,7 +3467,11 @@ var UI = (function () {
         ${card('a', ga, r.att, r.attName)}<div class="vs">战</div>${card('d', gd, r.def, r.defName)}</div>
         <p class="report-loss"><span>攻方折损 ${loss('a')}</span><span>守方折损 ${loss('d')}</span></p>
         ${r.unitStrength ? `<div class="report-forces">${units('a', r.att, '攻方各营')}${units('d', r.def, '守方各营')}</div>` : ''}
-        <div class="bres ${r.draw ? '' : win ? 'win' : 'lose'}">${r.draw ? '和' : win ? '捷' : '挫'}　${esc(myResult(r))}</div>${r.plan ? `<p class="note" style="text-align:center">${esc(r.plan)}</p>` : ''}${r.captured ? `<p style="text-align:center">${esc(r.captured)}</p>` : ''}${r.deputyCaptured ? `<p style="text-align:center">${esc(r.deputyCaptured)}被俘</p>` : ''}${wounded ? `<p class="note report-wounds">负伤：${esc(wounded)}</p>` : ''}${r.loot ? `<p style="text-align:center">${esc(battleLoot(r))}</p>` : ''}
+        ${battleReinforcements(r).map(note => `<p class="note">${esc(note)}</p>`).join('')}${r.capturedGenerals?.length ? `<p class="note">生擒 ${esc(r.capturedGenerals.join('、'))}</p>` : ''}
+        <div class="bres ${r.draw ? '' : win ? 'win' : 'lose'}">${r.draw ? '和' : win ? '捷' : '挫'}　${esc(myResult(r))}</div>${r.plan ? `<p class="note" style="text-align:center">${esc(r.plan)}</p>` : ''}${r.captured ? `<p style="text-align:center">${esc(r.captured)}</p>` : ''}${r.deputyCaptured ? `<p style="text-align:center">${esc(r.deputyCaptured)}被俘</p>` : ''}${wounded ? `<p class="note report-wounds">负伤：${esc(wounded)}</p>` : ''}
+        ${r.killedGenerals?.length ? `<p class="note">阵亡 ${esc(r.killedGenerals.join('、'))}</p>` : ''}
+        ${battleLoot(r) ? `<p class="note">${esc(battleLoot(r))}</p>` : ''}
+        ${r.fieldOrders?.length ? `<details class="note"><summary>阵中纪事</summary>${r.fieldOrders.map(line => '<p>' + esc(line) + '</p>').join('')}</details>` : ''}
         <div class="choices"><button class="choice" data-act="mclose" style="text-align:center">知道了</button></div>`, { width: '640px', onClose: () => { RENDER.buildPolitical(); refreshSide(); setTimeout(processPending, 10); } });
       RENDER.flash(r.tile);
       return;
@@ -3386,7 +3481,7 @@ var UI = (function () {
       const result = esc(myResult(r)), win = r.att === P() ? r.win : !r.win;
       const deputy = id => GAME.gen(id) ? ' · 副将 ' + esc(GAME.gen(id).name) : '';
       const wounded = battleWounds(r);
-      const notes = [r.captured, r.deputyCaptured && r.deputyCaptured + '被俘', wounded && '负伤：' + wounded, battleLoot(r)].filter(Boolean);
+      const notes = [...battleReinforcements(r), r.captured, r.deputyCaptured && r.deputyCaptured + '被俘', wounded && '负伤：' + wounded, battleLoot(r)].filter(Boolean);
       return `<details class="ledger-entry ledger-fold"><summary>
         <span class="ledger-head"><strong class="${r.draw ? '' : win ? 'pos' : 'neg'}">${result}</strong><span class="ledger-state">${esc(r.city || '野战')}</span></span>
         <span class="report-match"><span>${esc(r.attName)}</span><span>攻</span><span>${esc(r.defName)}</span></span>
@@ -3474,6 +3569,10 @@ var UI = (function () {
     setTimeout(() => { el.style.transition = 'opacity .5s'; el.style.opacity = '0'; setTimeout(() => el.remove(), 500); }, type === 'big' ? 2200 : 3800);
   }
 
-  return { boot, select, toast, processPending, engage, showSettlement, layoutText };
+  function fieldGrid(value) {
+    if (typeof value === 'boolean') { SET.fieldGrid = value; applySettings(); }
+    return SET.fieldGrid;
+  }
+  return { boot, select, toast, fieldGrid, processPending, engage, showSettlement, layoutText };
 })();
 window.addEventListener('DOMContentLoaded', () => UI.boot(), { once: true });
