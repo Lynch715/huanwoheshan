@@ -590,6 +590,119 @@ var GAME = (function () {
     return getRel(a, b).war;
   }
   function allied(a, b) { return a !== b && a !== 'rebel' && b !== 'rebel' && getRel(a, b).ally; }
+  const PACTS = {
+    market: { name: '互市约', seasons: 8, income: 8 },
+    truce: { name: '不侵约', seasons: 8 },
+    defense: { name: '共守约', seasons: 8 },
+  };
+  function pact(a, b, kind) {
+    const r = S.rel[relKey(a, b)], accord = r?.pacts?.[kind];
+    return !r?.war && accord && !coalitionDue(accord.until) && (!accord.foe || fac(accord.foe)?.alive) ? accord : null;
+  }
+  function peacePledges(a, b) {
+    const r = getRel(a, b), truce = pact(a, b, 'truce');
+    const terms = [];
+    if (Math.round(r.truce * 90) > 0) terms.push({ name: '和约', seasons: Math.ceil(Math.round(r.truce * 90) / 90) });
+    if (truce) terms.push({ name: PACTS.truce.name, seasons: Math.ceil((Math.round(truce.until * 90) - Math.round(S.T * 90)) / 90) });
+    return terms;
+  }
+  function commonRivals(a, b) {
+    const hostile = (side, foe) => {
+      const r = getRel(side, foe);
+      return r.war || (!r.ally && r.op <= -10);
+    };
+    return Object.keys(S.factions).filter(f => f !== a && f !== b && f !== 'rebel' && fac(f).alive &&
+      hostile(a, f) && hostile(b, f) && (atWar(a, f) || atWar(b, f)));
+  }
+  function pactTerms(a, b, kind, foe) {
+    const reject = msg => ({ ok: false, msg });
+    if (!Object.hasOwn(PACTS, kind) || a === b || a === 'rebel' || b === 'rebel' || !fac(a)?.alive || !fac(b)?.alive) return reject('此约无从议定。');
+    const r = getRel(a, b), F = fac(a), B = fac(b);
+    if (r.war) return reject('两国方在交兵，须先议和。');
+    if (pact(a, b, kind)) return reject('前约尚在期限之内。');
+    if (r.brokenBy?.[a] && r.op < 55) return reject(`【${B.name}】念及我方曾背约，须待好感满 55。`);
+    const rule = PACTS[kind], ratio = (totalPower(a) + 1) / (totalPower(b) + 1);
+    if (kind === 'market') {
+      const own = citiesOf(a), foreign = citiesOf(b);
+      const near = own.some(c => foreign.some(d => GEO.dist(c.tile, d.tile) <= 8 ||
+        (c.port && d.port && GEO.dist(c.tile, d.tile) <= 48 && c.seas.some(s => d.seas.includes(s)))));
+      if (!near) return reject('两国无邻近州郡，亦无同海相通的港口。');
+      if (r.op < 20) return reject(`【${B.name}】要待两国好感满 20，方许互市。`);
+      return { ok: true, msg: `两国开放互市，凡 ${rule.seasons} 季，每国每季得钱 ${rule.income} 贯。` };
+    }
+    if (kind === 'truce') {
+      if (r.truce > 0) return reject('已有休兵之约，待其期尽再议。');
+      if (r.op < 10 && (ratio < 1.25 || r.op < -20) && B.warWeary < 30) return reject(`【${B.name}】无意罢争，须待关系回暖，或其为兵事所困。`);
+      return { ok: true, msg: `两国约定 ${rule.seasons} 季内不相攻伐。约期之内，彼此不入合纵。背约兴兵，近邦与其盟友将减好感。` };
+    }
+    if (r.ally) return reject('既有盟约，已可相援。');
+    if (foe === S.player && (marriageProtects(a) || marriageProtects(b))) {
+      const kin = marriageProtects(a) ? F : B;
+      return reject(`【${kin.name}】已有宋室姻亲护约，不可立约共防宋。`);
+    }
+    if (!commonRivals(a, b).includes(foe)) return reject('须择两国同忌、且至少已与一方交兵之国。');
+    if (r.op < 25 || (ratio < 0.45 && r.op < 45)) return reject(`【${B.name}】尚不愿相援，须增盟好或壮大我军。`);
+    return { ok: true, msg: `凡 ${rule.seasons} 季，若【${fac(foe).name}】向${F.name}或${B.name}兴兵，另一方应约参战。` };
+  }
+  function signPact(a, b, kind, foe) {
+    const terms = pactTerms(a, b, kind, foe);
+    if (!terms.ok) return terms;
+    const r = getRel(a, b), rule = PACTS[kind];
+    (r.pacts ||= {})[kind] = { until: S.T + rule.seasons, ...(kind === 'defense' ? { foe } : {}) };
+    r.op = clamp(r.op + 6, -100, 100);
+    if (kind === 'truce') honorLeagueTruce(a, b);
+    meet(a, b, true);
+    const msg = `【${fac(a).name}】与【${fac(b).name}】立${rule.name}${kind === 'defense' ? '以防' + fac(foe).name : ''}，为期 ${rule.seasons} 季。`;
+    if (a === S.player || b === S.player || (fac(S.player).met[a] && fac(S.player).met[b])) log(msg, 'dip');
+    return { ok: true, msg };
+  }
+  function pactIncome(f) {
+    let income = 0;
+    for (const b of Object.keys(fac(f).met)) {
+      const accord = fac(b)?.alive && pact(f, b, 'market');
+      if (accord) income += PACTS.market.income * termShare(accord.until);
+    }
+    return income;
+  }
+  function defenseCallReady(call) {
+    const { ally, enemy, until, answered } = call, p = S.player;
+    return !answered && fac(ally)?.alive && fac(enemy)?.alive && !atWar(p, ally) &&
+      atWar(ally, enemy) && !atWar(p, enemy) &&
+      (pact(p, ally, 'defense')?.foe === enemy || (Number.isFinite(until) && coalitionDue(until) && !coalitionDue(until + 1)));
+  }
+  function defenseObligation(a, enemy) {
+    const pledges = peacePledges(a, enemy);
+    const marriage = enemy === S.player && marriageProtects(a);
+    const reason = [...pledges.map(p => p.name), ...(marriage ? ['姻亲护约'] : [])].join('、');
+    const breach = pledges.length ? '若另行宣战，须背弃与' + fac(enemy).name + '的' +
+      pledges.map(p => `${p.name}（尚余 ${p.seasons} 季）`).join('、') +
+      '，近邦与敌之盟国将减好感' + (a === S.player ? '，合纵之势加重。' : '。') : '';
+    return { reason, breach };
+  }
+  function logBlockedDefense(a, ally, reason) {
+    if (a === S.player || ally === S.player || (fac(S.player).met[a] && fac(S.player).met[ally])) {
+      log(`【${fac(a).name}】以${reason}在先，未能赴援【${fac(ally).name}】。`, 'dip');
+    }
+  }
+  function answerDefense(call, agree) {
+    if (!defenseCallReady(call)) return;
+    const { ally, enemy } = call;
+    const p = S.player;
+    call.answered = true;
+    const { reason } = defenseObligation(p, enemy);
+    if (reason) { logBlockedDefense(p, ally, reason); return; }
+    const r = getRel(p, ally);
+    if (agree) declareWar(p, enemy, false, true);
+    if (agree && atWar(p, enemy)) r.op = clamp(r.op + 20, -100, 100);
+    else {
+      if (r.pacts?.defense?.foe === enemy) delete r.pacts.defense;
+      r.op = clamp(r.op - 35, -100, 100);
+      (r.brokenBy ||= {})[p] = true;
+      S.flags.broken.push({ f: ally, t: S.T });
+      S._playerThreat = null;
+      log(`我朝未援【${fac(ally).name}】，共守约遂废。`, 'dip');
+    }
+  }
   function vassalLord(f) {
     return f !== S.player && f !== 'rebel' && S.rel[relKey(S.player, f)]?.vassal?.lord === S.player ? S.player : null;
   }
@@ -622,7 +735,8 @@ var GAME = (function () {
     if (citiesOf(b).some(c => c.origF === a || a === 'song' && DATA.SONG_RECLAIM.has(c.name))) return { kind: 'reclaim', name: '收复故土' };
     const relation = getRel(a, b);
     if (S.T - (relation.struckBy?.[b] ?? -Infinity) <= 4 || relation.brokenBy?.[b]) return { kind: 'provoked', name: '对方先犯' };
-    if (Object.values(S.factions).some(F => F.alive && F.id !== a && F.id !== b && allied(a, F.id) && atWar(b, F.id))) {
+    if (Object.values(S.factions).some(F => F.alive && F.id !== a && F.id !== b && F.id !== 'rebel' &&
+        (allied(a, F.id) || pact(a, F.id, 'defense')?.foe === b) && atWar(b, F.id))) {
       return { kind: 'ally', name: '援救盟国' };
     }
     return { kind: 'none', name: '无名之师' };
@@ -655,12 +769,12 @@ var GAME = (function () {
       opinion.op = clamp(opinion.op + delta, -100, 100);
     }
   }
-  function declareWar(a, b, quiet) {
+  function declareWar(a, b, quiet, answering = false) {
     if (b === S.player && mongolCampaign(a) && S.year < DATA.MONGOL_RISE.songWarYear) return;
     if (a === b || atWar(a, b) || (b === S.player && marriageProtects(a))) return;
     liveSupply = null;
     const r = getRel(a, b);
-    const cause = casusBelli(a, b), broken = r.truce > 0;
+    const cause = casusBelli(a, b), broken = r.truce > 0 || !!pact(a, b, 'truce');
     if (broken) {
       (r.brokenBy ||= {})[a] = true;
       if (a === S.player) {
@@ -672,6 +786,7 @@ var GAME = (function () {
     warOpinions(a, b, cause, broken);
     if (r.vassal) endVassalage(r);
     r.war = true; r.ally = false; r.truce = 0; r.op = Math.min(r.op, -30); r.score = 0; r.trib = null; r.since = S.T;
+    delete r.pacts;
     delete r.coalitionAlly;
     delete r.league;
     fac(a).lastWar = S.T;
@@ -685,18 +800,30 @@ var GAME = (function () {
     }
     // 藩属从王师出征；同奉一主的诸国不因敌方旧盟倒戈。
     if (a === S.player) for (const f in S.factions) {
-      if (f !== b && fac(f).alive && vassalLord(f) === a) declareWar(f, b);
+      if (f !== b && fac(f).alive && vassalLord(f) === a) declareWar(f, b, false, true);
     }
     const lord = vassalLord(a);
     // 盟友参战
     for (const f in S.factions) {
       if (f === a || f === b || !fac(f).alive || f === 'rebel') continue;
       if ((lord && (f === lord || vassalLord(f) === lord)) || vassalLord(f) === a) continue;
-      if (allied(f, b) && !allied(f, a) && !atWar(f, a)) {
-        if (a === S.player && getRel(f, b).coalitionAlly) continue;
-        if (f === S.player) { EVENTS.offer({ ev: 'allycall', a: f, enemy: a, ally: b }, 'allianceCall'); }
-        else declareWar(f, a, false);
+      const hasAlliance = allied(f, b);
+      const defense = answering ? null : pact(f, b, 'defense');
+      const hasDefense = defense?.foe === a;
+      if ((!hasAlliance && !hasDefense) || allied(f, a) || atWar(f, a)) continue;
+      if (hasDefense) {
+        const { reason } = defenseObligation(f, a);
+        // 有在先约款时按共守的退援规则办理，即便双方另有盟约。
+        if (reason || !hasAlliance) {
+          if (f === S.player) S.pending.push({ ev: 'defenseCall', ally: b, enemy: a, until: defense.until });
+          else if (reason) logBlockedDefense(f, b, reason);
+          else declareWar(f, a, false, true);
+          continue;
+        }
       }
+      if (!hasAlliance || (a === S.player && getRel(f, b).coalitionAlly)) continue;
+      if (f === S.player) EVENTS.offer({ ev: 'allycall', a: f, enemy: a, ally: b, answering }, 'allianceCall');
+      else declareWar(f, a, false, true);
     }
   }
   function leagueOpponent(a, b) {
@@ -719,6 +846,7 @@ var GAME = (function () {
     const wasAtWar = r.war, leagueFoe = leagueOpponent(a, b);
     r.truce = peaceTruce(a, b, terms);
     r.war = false; r.score = 0; r.op = Math.max(r.op, -10);
+    honorLeagueTruce(a, b);
     if (r.marriage) delete r.marriage.peaceBonus;
     r.trib = trib || null; // {from, to, amt, turns}
     fac(a).warWeary = Math.max(0, fac(a).warWeary - 20); fac(b).warWeary = Math.max(0, fac(b).warWeary - 20);
@@ -755,6 +883,7 @@ var GAME = (function () {
   function totalPower(f) { const cs = citiesOf(f); return militaryPower(f) + cs.reduce((s, c) => s + c.pop * 3, 0); }
   // 存档中的季数保留两位小数，原本的整日可按 90 日一季还原。
   function coalitionDue(t) { return Math.round(S.T * 90) >= Math.round(t * 90); }
+  function termShare(until) { return clamp((Math.round(until * 90) - Math.round(S.T * 90)) / S.scale, 0, 1); }
   function playerThreat() {
     if (S._playerThreat?.turn === S.turn) return S._playerThreat;
     const p = S.player, power = totalPower(p), owned = citiesOf(p);
@@ -778,13 +907,17 @@ var GAME = (function () {
     const p = S.player, F = fac(f);
     if (!F?.alive || F.warWeary >= 70 || vassalLord(f)) return false;
     const r = getRel(f, p);
-    if (r.war || r.ally || r.truce > 0 || r.op >= opinion || marriageProtects(f)) return false;
+    if (r.war || r.ally || r.op >= opinion || peacePledges(f, p).length || marriageProtects(f)) return false;
     if (marriageRecent(f, DATA.MARRIAGE.influence) &&
         playerThreat().score < difficultyRules().coalition.threat + DATA.MARRIAGE.threat) return false;
     return Object.values(S.factions).filter(other => other.alive && !other.rebel &&
       other.id !== f && other.id !== p && atWar(f, other.id)).length < 2;
   }
   function leagueMember(f) { return S.flags.league?.members.includes(f) ?? false; }
+  function honorLeagueTruce(a, b) {
+    const other = a === S.player ? b : b === S.player ? a : null;
+    if (other && S.flags.league?.stage === 'ally' && leagueMember(other)) leaveLeague(other);
+  }
   function clearLeagueTies(members, leaving) {
     const rules = difficultyRules().coalition;
     for (const [i, a] of members.entries()) for (const b of members.slice(i + 1)) {
@@ -914,14 +1047,14 @@ var GAME = (function () {
       (league.cool == null || coalitionDue(league.cool));
   }
   function coalitionWar() {
-    for (const f of S.flags.league.members) {
+    for (const f of S.flags.league.members.slice()) {
       if (!coalitionCandidate(f)) leaveLeague(f);
       if (!S.flags.league) return;
     }
     const league = S.flags.league;
     league.stage = 'war'; league.t = S.T; league.cool = null;
     S.flags.leagueWave = { members: league.members.slice(), cool: null };
-    for (const f of league.members) declareWar(f, S.player, true);
+    for (const f of league.members) declareWar(f, S.player, true, true);
     log(`合纵共讨：${league.members.map(f => fac(f).name).join('、')}同日出师，犯我疆境。`, 'war');
   }
   function conquestOpinion() {
@@ -961,8 +1094,8 @@ var GAME = (function () {
   function armyAt(t) {
     for (const a of S.armies) if (a.tile === t) return a;
   }
-  function supplyMap(f, cache, ignoreEnemy = false) {
-    const key = ignoreEnemy ? f + ':open' : f;
+  function supplyMap(f, cache, ignoreEnemy = false, ignoreRidge = false) {
+    const key = f + (ignoreEnemy ? ':open' : '') + (ignoreRidge ? ':ridge' : '');
     if (cache.has(key)) return cache.get(key);
     const range = DATA.NOMAD[fac(f)?.culture] ? 7 : 4;
     const land = new Uint8Array(GEO.terrain.length), sea = new Uint8Array(GEO.terrain.length);
@@ -992,7 +1125,7 @@ var GAME = (function () {
     }
     spread(range, land, owned, i => {
       const owner = tileOwner(i);
-      return !GEO.isWater(i) && (!owner || allowed.has(owner));
+      return !GEO.isWater(i) && (ignoreRidge || !GEO.passRidge(i)) && (!owner || allowed.has(owner));
     });
     spread(6, sea, owned.filter(c => c.port), i => GEO.terrain[i] === T.SEA);
     const map = { land, sea, blocked, range };
@@ -1015,7 +1148,15 @@ var GAME = (function () {
     if (!a || a.frontier != null || cityAt(a.tile)?.f === a.f) return { ok: true };
     const cache = currentSupply(), map = supplyMap(a.f, cache), ok = supplyReaches(map, a.tile);
     if (ok || !describe) return { ok };
-    const open = supplyMap(a.f, cache, true);
+    let open = supplyMap(a.f, cache, true);
+    const onLand = !GEO.isWater(a.tile);
+    if (onLand && !supplyReaches(open, a.tile)) {
+      const withoutRidges = supplyMap(a.f, cache, true, true);
+      if (supplyReaches(withoutRidges, a.tile)) {
+        if (supplyReaches(supplyMap(a.f, cache, false, true), a.tile)) return { ok: false, reason: '山路险绝，粮道不通。' };
+        open = withoutRidges;
+      }
+    }
     if (supplyReaches(open, a.tile)) {
       // 沿一条本可通粮的最短路回溯，查明把住粮道的是哪支敌军。
       const land = !GEO.isWater(a.tile) && (open.land[a.tile] || GEO.NBR[a.tile].some(i => open.land[i] > 1));
@@ -1023,14 +1164,16 @@ var GAME = (function () {
       let tile = a.tile;
       for (let step = 0; step <= Math.max(map.range, 6); step++) {
         const foe = (tile !== a.tile || cityAt(tile)?.f === a.f) && map.blocked.get(tile);
-        if (foe) return { ok: false, reason: `粮道为${fac(foe).name}军所断` };
+        if (foe) return { ok: false, reason: `粮道为${fac(foe).name}军所断。` };
         const next = GEO.NBR[tile].find(i => distance[i] > Math.max(1, distance[tile]));
         if (next == null) break;
         tile = next;
       }
-      return { ok: false, reason: '敌军扼守沿途，粮道不通' };
+      return { ok: false, reason: '敌军扼守沿途，粮道不通。' };
     }
-    return { ok: false, reason: `粮道不通，${map.range} 格陆程或 6 格海程内无本国粮仓` };
+    const nearby = citiesOf(a.f).some(c => GEO.dist(c.tile, a.tile) <= (onLand ? map.range : 6) && (onLand || c.port));
+    return { ok: false, reason: nearby ? '附近虽有州郡，沿途无路可运粮。' :
+      onLand ? `${cnNum(map.range)}格陆程内无本国州郡。` : '六格海程内无本国港口。' };
   }
   function supplyForMarch(f) {
     const map = supplyMap(f, routeSupply || currentSupply());
@@ -1329,7 +1472,8 @@ var GAME = (function () {
   function garrisonCap(c) { return 4 + Math.floor(c.pop / 4) + cityTier(c).garrison + (cityRoleFx(c).garrison || 0); }
   function supplyMultiplier(f) { return 1 - Math.min(0.6, techFx(f).supply || 0); }
   function armyUpkeep(a, units = a.units, foodMul = supplyMultiplier(a.f), total = { gold: 0, food: 0 }) {
-    const fm = foodMul * (hasSkill(gen(a.gen), '运筹') ? 0.5 : 1);
+    const front = typeof COURT !== 'undefined' && COURT.frontArmy(a);
+    const fm = foodMul * (hasSkill(gen(a.gen), '运筹') ? 0.5 : 1) * (front ? 1 + 0.1 * termShare(front.until) : 1);
     for (const u of units) {
       const base = DATA.unitBase(u.t);
       total.gold += ['hcav', 'elite', 'fire'].includes(base) ? 2.5 : (['cav', 'hbow', 'navy'].includes(base) ? 2 : 1.5);
@@ -1664,8 +1808,11 @@ var GAME = (function () {
   function relief(cid, quiet = false) {
     const c = city(cid), F = fac(c.f), k = reliefCost(c);
     if (!reliefReady(c) || F.gold < k) return false;
-    F.gold -= k; c.loyalty = Math.min(100, c.loyalty + 15); c.unrest = Math.max(0, c.unrest - 15); c.reliefT = S.T;
+    const needed = c.loyalty < 80 || c.unrest >= 10;
+    F.gold -= k; c.unrest = Math.max(0, c.unrest - 15); c.reliefT = S.T;
+    changeCityLoyalty(c, 15);
     if (c.f === S.player && !quiet) log(`开仓赈济${c.name}，耗钱 ${k} 贯，民心大悦。`, 'eco', c.tile);
+    if (needed) governExp(c, 6, '开仓赈济');
     return true;
   }
   function rewardCost(a) { return 20 + a.units.length * 12; }
@@ -1700,7 +1847,7 @@ var GAME = (function () {
   function migrate(cid) {
     const c = city(cid), F = fac(c.f), k = migrateCost(c);
     if (!migrateOk(c) || F.gold < k) return false;
-    F.gold -= k; c.pop++; c.store = 0; c.loyalty = Math.max(0, c.loyalty - 3); c.migT = S.T;
+    F.gold -= k; c.pop++; c.store = 0; changeCityLoyalty(c, -3); c.migT = S.T;
     if (c.f === S.player) log(`募民实${c.name}，耗钱 ${k} 贯，户口增至 ${c.pop} 万。`, 'eco', c.tile);
     return true;
   }
@@ -1805,7 +1952,7 @@ var GAME = (function () {
   }
   function moveCost(a, from, to) {
     if (GEO.isWater(to)) return 6 / seaMP(a);
-    let c = TERR[GEO.terrain[to]].move;
+    let c = GEO.passAt(to)?.move ?? TERR[GEO.terrain[to]].move;
     if (GEO.isWater(from)) c = Math.max(c, 2); // 登陆
     return c;
   }
@@ -1911,7 +2058,7 @@ var GAME = (function () {
         if (foes[n] === undefined) foes[n] = marchFoe(f, n, n === goal ? target : null);
         const foe = foes[n];
         if (foe && (n !== goal || passing || !atWar(f, foe))) continue;
-        const nextCost = used + (costs[tt] ??= moveCost(a, from, n));
+        const nextCost = used + (tt === T.MTN && GEO.passAt(n) ? moveCost(a, from, n) : (costs[tt] ??= moveCost(a, from, n)));
         if (occupant & 1) {
           bestPass ||= new Map();
           if (nextCost >= (bestPass.get(n) ?? Infinity)) continue;
@@ -2420,8 +2567,8 @@ var GAME = (function () {
     if (!draw) addWarScore(a.f, defF, attWin ? 2 : -2);
     if (attWin) { a.morale = Math.min(moraleCap(a.f), a.morale + 8); bumpExp(a.gen, true); }
     const xk = 1.2;
-    gainExp(a.gen, Math.round((attWin ? 12 + (before.d - sumStr(D.units.filter(u => u.s >= 10))) / 150 : 6) * xk));
-    if (D.gen != null) gainExp(D.gen, Math.round((attWin ? 6 : 12 + (before.a - sumStr(a.units)) / 150) * xk));
+    gainExp(a.gen, Math.round((attWin ? 12 + (before.d - sumStr(D.units.filter(u => u.s >= 10))) / 150 : 6) * xk), true, 'command');
+    if (D.gen != null) gainExp(D.gen, Math.round((attWin ? 6 : 12 + (before.a - sumStr(a.units)) / 150) * xk), true, 'command');
     else { a.morale = Math.max(5, a.morale - 15); }
     if (!draw && !forces) {
       const loser = attWin ? defArmy : a, captor = attWin ? a.f : defF;
@@ -2475,7 +2622,7 @@ var GAME = (function () {
           for (const row of force.units) if (row.attended && other.units.includes(row.unit)) {
             row.unit.xp = measureXP((row.unit.xp || 0) + 1 + Number(winning && row.counterWin));
           }
-          if (force.units.some(row => row.attended)) gainExp(force.gen, winning ? 12 : 6);
+          if (force.units.some(row => row.attended)) gainExp(force.gen, winning ? 12 : 6, true, 'command');
           recordUnits(other);
         }
         rep.allies[i === 0 ? 'a' : 'd'].push({ id: other.id, f: force.f, name: force.name,
@@ -2592,35 +2739,100 @@ var GAME = (function () {
   function nextLv(g) { return LV[Math.min(10, (g.lv || 1) + 1)]; }
   const STAT_NAME = { tong: '统', wu: '武', zhi: '智', zheng: '政' };
   const ITEM_STATS = Object.keys(STAT_NAME);
-  function levelOptions(g) {
-    const stats = ITEM_STATS.map(s => ({ s, score: g[s] + Math.random() * 25 }));
-    stats.sort((a, b) => b.score - a.score);
-    const opts = [{ k: 'stat', s: stats[0].s, v: 3 }, { k: 'stat', s: stats[1].s, v: 3 }];
-    const own = skillList(g);
-    const mil = !civil(g);
-    const pool = DATA.SKILL_POOL.filter(x => !own.includes(x) && (mil ? !['治世', '理财', '劝农', '教化'].includes(x) || Math.random() < 0.2 : ['治世', '理财', '劝农', '教化', '运筹', '坚守'].includes(x) || Math.random() < 0.3));
-    if (own.length < 3 && pool.length) opts.push({ k: 'skill', s: pick(pool) });
-    else opts.push({ k: 'stat', s: stats[2].s, v: 4 });
-    return opts;
+  const TRAINING = {
+    command: { stats: ['tong', 'wu'], skills: ['骁勇', '铁骑', '神射', '坚守', '攻城', '守险', '疾行', '水战'] },
+    govern: { stats: ['zheng', 'zhi'], skills: ['治世', '理财', '劝农', '教化'] },
+    staff: { stats: ['zhi', 'tong'], skills: ['运筹', '守险', '坚守'] },
+  };
+  const GOVERN_SERVICE = 9;
+  function trainingRole(g) {
+    if (g.status === 'gov') return 'govern';
+    if (g.status === 'court' || (g.status === 'army' && army(g.loc)?.deputy === g.id)) return 'staff';
+    if (g.status === 'army') return 'command';
+    return civil(g) ? 'govern' : 'command';
   }
-  function optText(o) { return o.k === 'stat' ? `${STAT_NAME[o.s]} +${o.v}` : `习得特技【${o.s}】`; }
+  const levelRolls = () => Array.from({ length: 5 }, () => ri(0, 9999));
+  function levelStats(g, role, rolls) {
+    const track = TRAINING[role] || TRAINING[trainingRole(g)];
+    const stats = ITEM_STATS.map((s, i) => ({ s, score: g[s] + rolls[i] / 400 }));
+    stats.sort((a, b) => b.score - a.score);
+    return [...track.stats, ...stats.map(x => x.s).filter(s => !track.stats.includes(s))].filter(s => g[s] < 120);
+  }
+  const statOption = (g, s, v) => ({ k: 'stat', s, v: Math.min(v, 120 - g[s]) });
+  function levelOptions(g, role = trainingRole(g), rolls = levelRolls()) {
+    const track = TRAINING[role] || TRAINING[trainingRole(g)];
+    const available = levelStats(g, role, rolls);
+    const opts = available.slice(0, 2).map(s => statOption(g, s, 3));
+    const own = skillList(g);
+    const pool = DATA.SKILL_POOL.filter(x => track.skills.includes(x) && !own.includes(x));
+    if (own.length < 3 && pool.length) opts.push({ k: 'skill', s: pool[Math.floor(rolls[4] * pool.length / 10000)] });
+    else if (available[2]) opts.push(statOption(g, available[2], 4));
+    return opts.length ? opts : [{ k: 'max' }];
+  }
+  function optText(o) {
+    if (o.k === 'stat') return `${STAT_NAME[o.s]} +${o.v}`;
+    return o.k === 'skill' ? `习得特技【${o.s}】` : '才艺已臻其极';
+  }
+  function validTraining(g, o) {
+    if (o?.k === 'stat') return ITEM_STATS.includes(o.s) && g[o.s] < 120 && o.v > 0;
+    return o?.k === 'skill' && DATA.SKILL_POOL.includes(o.s) && !hasSkill(g, o.s) && skillList(g).length < 3;
+  }
+  function prepareLevel(p) {
+    const g = gen(p.gen);
+    if (!g) return;
+    if (!p.rolls && p.opts?.length && p.opts.every(o => validTraining(g, o))) return;
+    p.rolls ||= levelRolls();
+    p.opts = levelOptions(g, p.track, p.rolls);
+  }
+  function resolveLevel(p, o) {
+    const g = gen(p.gen);
+    if (!g || g.f !== S.player || ['dead', 'gone', 'captive'].includes(g.status) || o.k === 'max') return;
+    if (validTraining(g, o)) { applyLevel(g, o); return; }
+    const stat = levelStats(g, p.track, p.rolls || [0, 0, 0, 0])[0];
+    const alternate = stat && statOption(g, stat, o.k === 'skill' ? 4 : o.v);
+    if (alternate) applyLevel(g, alternate);
+    log(`${g.name}原拟精修「${optText(o)}」，今${alternate ? '改为' + optText(alternate) : '诸能皆已至极'}。`, 'info');
+  }
   function applyLevel(g, o) {
     if (o.k === 'stat') g[o.s] = Math.min(120, g[o.s] + o.v);
-    else if (!g.skill) g.skill = o.s; else { g.skills = g.skills || []; if (!g.skills.includes(o.s)) g.skills.push(o.s); }
+    else if (o.k === 'skill' && !hasSkill(g, o.s)) {
+      if (!g.skill) g.skill = o.s;
+      else (g.skills ||= []).push(o.s);
+    }
   }
-  function gainExp(gid, amt, share = true) {
+  function gainExp(gid, amt, share = true, role) {
     const g = gen(gid); if (!g || g.status === 'dead') return;
     if (share && g.status === 'army') {
       const a = army(g.loc);
-      if (a?.gen === g.id && a.deputy != null && a.deputy !== g.id) gainExp(a.deputy, amt / 2, false);
+      if (a?.gen === g.id && a.deputy != null && a.deputy !== g.id) gainExp(a.deputy, amt / 2, false, 'staff');
     }
     g.lv = g.lv || 1; g.exp = (g.exp || 0) + amt;
-    while (g.lv < 10 && g.exp >= nextLv(g)) {
+    while (g.lv < 10 && g.exp + 1e-8 >= nextLv(g)) {
       g.lv++;
-      if (g.f === S.player) { S.pending.push({ ev: 'levelup', gen: g.id, lv: g.lv, opts: levelOptions(g) }); log(`${g.name}积功晋升至 ${g.lv} 级。`, 'mil'); }
-      else applyLevel(g, pick(levelOptions(g)));
+      const track = role || trainingRole(g), rolls = levelRolls(), opts = levelOptions(g, track, rolls);
+      if (g.f === S.player) { S.pending.push({ ev: 'levelup', gen: g.id, lv: g.lv, opts, track, rolls }); log(`${g.name}积功晋升至 ${g.lv} 级。`, track === 'govern' ? 'eco' : 'mil'); }
+      else applyLevel(g, pick(opts));
     }
   }
+  function governExp(c, amount, merit) {
+    const g = gen(c.governor);
+    if (!g || g.f !== c.f || g.status !== 'gov' || g.loc !== c.id) return;
+    g.govExp = (g.govExp || 0) + amount;
+    gainExp(g.id, amount, false, 'govern');
+    if (merit && c.f === S.player) log(`${c.name}${merit}，${g.name}阅历 +${amount}。`, 'eco', c.tile);
+  }
+  function settleOccupation(c, before) {
+    const capture = c.recentCapture;
+    if (!capture || capture.settled || before >= 55 || c.loyalty < 55 || S.T - capture.t >= difficultyRules().occupation.seasons) return;
+    capture.settled = true;
+    governExp(c, 10, '新附民安');
+  }
+  function setCityLoyalty(c, value) {
+    const before = c.loyalty;
+    c.loyalty = value;
+    settleOccupation(c, before);
+  }
+  function changeCityLoyalty(c, delta) { setCityLoyalty(c, clamp(c.loyalty + delta, 0, 100)); }
   function itemEquipReason(g, id) {
     const item = DATA.ITEMS[id];
     if (!g || !item) return '无此人或宝物。';
@@ -2785,7 +2997,7 @@ var GAME = (function () {
   }
   function generateSites() {
     S.sites = [];
-    const occupied = t => cityAt(t) || S.sites.some(x => GEO.dist(x.tile, t) < 2);
+    const occupied = t => cityAt(t) || GEO.passAt(t) || S.sites.some(x => GEO.dist(x.tile, t) < 2);
     for (const [name, type, lon, lat] of DATA.LANDMARKS) {
       if (!DATA.SITES[type]) continue;
       const [c, r] = GEO.nearestHex(lon, lat);
@@ -2800,7 +3012,7 @@ var GAME = (function () {
     let n = 0;
     for (const t of land) {
       if (n >= 150) break;
-      if (t === captivityTile || cityAt(t) || S.sites.some(x => GEO.dist(x.tile, t) < 4) || S.cities.some(c => GEO.dist(c.tile, t) < 2)) continue;
+      if (t === captivityTile || cityAt(t) || GEO.passAt(t) || S.sites.some(x => GEO.dist(x.tile, t) < 4) || S.cities.some(c => GEO.dist(c.tile, t) < 2)) continue;
       let x = Math.random() * tot, type = 'caravan';
       for (const [k, w] of W) { x -= w; if (x <= 0) { type = k; break; } }
       if (type === 'stud' && GEO.terrain[t] !== GEO.T.STEPPE) type = 'granary';
@@ -3161,6 +3373,7 @@ var GAME = (function () {
       const r = S.rel[k];
       if (r.vassal) endVassalage(r);
       r.war = false; r.ally = false; r.trib = null; r.marriage = null;
+      delete r.pacts;
     }
     if (S.flags.league?.leader === f) dissolveLeague();
     else if (leagueMember(f)) leaveLeague(f);
@@ -3242,6 +3455,7 @@ var GAME = (function () {
     unassign(gid);
     if (c.governor != null) unassign(c.governor);
     c.governor = gid; g.status = 'gov'; g.loc = cid;
+    g.govExp ??= 0;
     return true;
   }
   function unassign(gid) {
@@ -3678,6 +3892,8 @@ var GAME = (function () {
     let w = -ws * 2 + (ratio - 1) * 40 + fac(ai).warWeary / 3 + r.op / 4;
     if (S.T - fac(ai).lastWar < 6) w -= 25;
     if (other === S.player && r.war && r.marriage?.peaceBonus) w += r.marriage.peaceBonus;
+    const plan = other === S.player && typeof COURT !== 'undefined' && COURT.activePlan();
+    if (plan?.motion === 'peace' && plan.target === ai) w += 12;
     const league = S.flags.league;
     if (other === S.player && league?.stage === 'war' && ai !== league.leader && leagueMember(ai)) {
       w += atWar(league.leader, other) ? -20 : 25;
@@ -3837,7 +4053,7 @@ var GAME = (function () {
           for (const m of league.members) bindLeague(f, m);
           league.members.push(f);
           S.flags.leagueWave.members.push(f);
-          declareWar(f, p, true);
+          declareWar(f, p, true, true);
           log(`【${F.name}】自立后从诸国合纵，举兵犯境。`, 'war');
         }
       } else if (!r.vassal.petitioned && canAnnexVassal(f)) {
@@ -3856,6 +4072,11 @@ var GAME = (function () {
     const marriage = S.rel[relKey(S.player, f)]?.marriage;
     return !!marriage && !coalitionDue(marriage.t + (marriage.protection ?? DATA.MARRIAGE.protection));
   }
+  function marriageConflict(f) {
+    const partners = Object.values(S.factions).filter(o => o.id !== f && o.alive && pact(f, o.id, 'defense')?.foe === S.player);
+    if (!partners.length) return '';
+    return `【${fac(f).name}】与${partners.map(o => `【${o.name}】`).join('、')}立有针对我朝的共守约。若成婚，姻亲护约在先，共守约仍在，护约期内不得依共守向我朝出兵。`;
+  }
   function marriageTerms(f) {
     const p = S.player, rules = DATA.MARRIAGE;
     if (f === p || f === 'rebel' || !fac(f)?.alive || !fac(p).met[f]) return null;
@@ -3864,7 +4085,7 @@ var GAME = (function () {
     if (r.war || r.op < rules.opinion) reason = '须两国休兵，好感满三十。';
     else if (!S.court?.clan?.brides) reason = '宗室暂无可下嫁之女。';
     else if (fac(p).gold < rules.cost) reason = '国帑不足。';
-    return { ok: reason == null, cost: rules.cost, msg: reason };
+    return { ok: reason == null, cost: rules.cost, msg: reason, conflict: reason ? '' : marriageConflict(f) };
   }
   function bindMarriage(f, opinion, terms = {}) {
     const r = getRel(S.player, f);
@@ -3873,9 +4094,10 @@ var GAME = (function () {
     r.marriage = { t: S.T, ...terms };
     if (!r.war && leagueMember(f) && S.flags.league.stage === 'ally') leaveLeague(f);
   }
-  function marry(f) {
+  function marry(f, confirmed = false) {
     const terms = marriageTerms(f);
     if (!terms?.ok) return terms || { ok: false, msg: '此邦不可议婚。' };
+    if (terms.conflict && !confirmed) return { ok: false, msg: terms.conflict };
     fac(S.player).gold -= terms.cost;
     bindMarriage(f, 25);
     const msg = `宗室女下嫁【${fac(f).name}】，两国结姻亲之好。`;
@@ -3887,7 +4109,8 @@ var GAME = (function () {
     const our = fac(S.player), rules = difficultyRules();
     const cost = Math.ceil(Math.max(150, (our.income.gold || 0) * 0.5) * rules.coalition.giftMult);
     return { cost, enabled: our.gold >= cost && !!S.court?.clan?.brides,
-      war: atWar(S.player, f), protection: rules.requestProtection };
+      war: atWar(S.player, f), protection: rules.requestProtection,
+      conflict: atWar(S.player, f) ? '' : marriageConflict(f) };
   }
   function answerMarriageRequest(f, answer, amount) {
     const p = S.player, clan = S.court?.clan;
@@ -4057,10 +4280,12 @@ var GAME = (function () {
     if (!F.alive) return;
     const cs = citiesOf(f);
     if (!cs.length && f !== 'rebel') { factionDies(f, null); return; }
-    let goldIn = 0, foodIn = 0, sciIn = 0, popTot = 0, prodTot = 0;
+    const markets = pactIncome(f);
+    let goldIn = markets, foodIn = 0, sciIn = 0, popTot = 0, prodTot = 0;
     const e = E();
     const player = f === S.player, rules = difficultyRules();
     for (const c of cs) {
+      governExp(c, GOVERN_SERVICE * e);
       const y = cityYield(c);
       goldIn += y.gold; sciIn += y.sci; popTot += c.pop; prodTot += y.prod;
       // 生长
@@ -4101,9 +4326,10 @@ var GAME = (function () {
         q.prog += y.prod * e * speed;
         if (q.prog >= q.cost) {
           c.queue.shift();
-          if (q.kind === 'b') { c.buildings[q.id] = 1; if (q.id === 'walls') c.wall = maxWall(c); if (f === S.player) log(`${c.name}建成${B[q.id].name}。`, 'eco'); }
+          if (q.kind === 'b') { c.buildings[q.id] = 1; if (q.id === 'walls') c.wall = maxWall(c); if (f === S.player) log(`${c.name}建成${B[q.id].name}。`, 'eco'); governExp(c, 4, '兴作告成'); }
           else if (q.kind === 'work') {
             (c.works ||= {})[q.id] = { f, date: dateStr() };
+            governExp(c, 12, '大工告成');
             if (player) {
               S.flags.achievementProgress.works++;
               const text = `${c.name}${DATA.GREAT_WORKS[q.id].name}竣工。`;
@@ -4114,6 +4340,7 @@ var GAME = (function () {
           else if (q.kind === 'tier' && q.id === c.tier + 1 && !c.cap) {
             const before = cityTier(c).name;
             c.tier = q.id;
+            governExp(c, 8, '升等告成');
             if (player) {
               log(cityPromotionText(c.name, before, c.tier) + '。', 'eco', c.tile);
               if (!q.delegated) S.pending.push({ ev: 'cityPromotion', city: c.id, before, tier: c.tier });
@@ -4139,8 +4366,8 @@ var GAME = (function () {
       // 民心
       c.unrest = Math.max(0, c.unrest - 2 * e);
       const tg = loyaltyTarget(c);
-      c.loyalty += clamp(tg - c.loyalty, -4 * e, 4 * e);
-      if (player && F.food < 0) c.loyalty = Math.max(0, c.loyalty - rules.debt.hunger * e);
+      const loyalty = c.loyalty + clamp(tg - c.loyalty, -4 * e, 4 * e);
+      setCityLoyalty(c, player && F.food < 0 ? Math.max(0, loyalty - rules.debt.hunger * e) : loyalty);
       // 城防恢复
       const mw = maxWall(c);
       const besieged = GEO.NBR[c.tile].some(n => { const a = armyAt(n); return a && atWar(a.f, f); });
@@ -4168,7 +4395,7 @@ var GAME = (function () {
     }
     if (received) rec({ k: 'sound', cue: 'coin' });
     const st = strategicIncome(f);
-    F.income = { gold: Math.round(goldIn), upkeep: Math.round(upGold + governance), governance: Math.round(governance), trib, food: foodIn, foodUp: Math.round(upFood), sci: Math.round(sciIn * 10) / 10, horse: st.horse, iron: st.iron, man: Math.round(popTot * 0.12 * 10) / 10, prod: prodTot };
+    F.income = { gold: Math.round(goldIn), markets, upkeep: Math.round(upGold + governance), governance: Math.round(governance), trib, food: foodIn, foodUp: Math.round(upFood), sci: Math.round(sciIn * 10) / 10, horse: st.horse, iron: st.iron, man: Math.round(popTot * 0.12 * 10) / 10, prod: prodTot };
     F.gold += (goldIn - upGold - governance + trib) * e;
     F.food += (foodIn - upFood) * e;
     F.man = Math.min(popTot * 1.6 + 20, F.man + popTot * 0.12 * e);
@@ -4304,7 +4531,9 @@ var GAME = (function () {
       const mr = 5 + (techFx(a.f).morale || 0) + (a.f === S.player && S.court && typeof COURT !== 'undefined' ? COURT.bonus('shumi') * 20 : 0);
       const moraleRecovery = (a.morale < 75 ? mr : 1) * e * (weakCommand(gen(a.gen)) < 1 ? 0.5 : 1);
       const fortRecovery = inCity && fortified(a, S.T + e) ? 1.5 : 1;
-      a.morale = clamp(a.morale + (cut ? -8 * hunger : moraleRecovery * fortRecovery), 5, moraleCap(a.f));
+      const front = F.food >= 0 && typeof COURT !== 'undefined' && COURT.frontArmy(a);
+      const frontMorale = front ? 3 * e * termShare(front.until) : 0;
+      a.morale = clamp(a.morale + (cut ? -8 * hunger : moraleRecovery * fortRecovery + frontMorale), 5, moraleCap(a.f));
       a.mp = armyMP(a);
       if (a.progTo != null && (!a.path || a.path[0] !== a.progTo || GEO.dist(a.tile, a.progTo) !== 1)) { a.prog = 0; a.progTo = null; a.progFrac = 0; }
     }
@@ -4317,6 +4546,12 @@ var GAME = (function () {
     const united = new Set(Object.keys(S.factions).filter(f => f !== p && f !== 'rebel' && fac(f).alive && atWar(p, f)));
     for (const k in S.rel) {
       const r = S.rel[k];
+      if (r.pacts) {
+        for (const [kind, accord] of Object.entries(r.pacts)) {
+          if (coalitionDue(accord.until) || (accord.foe && !fac(accord.foe)?.alive)) delete r.pacts[kind];
+        }
+        if (!Object.keys(r.pacts).length) delete r.pacts;
+      }
       if (r.truce > 0) r.truce = Math.max(0, r.truce - e);
       if (r.trib) { r.trib.turns -= e; if (r.trib.turns <= 0) r.trib = null; }
       if (r.war) r.op = Math.max(-100, r.op - 0.5 * e);
@@ -4411,7 +4646,7 @@ var GAME = (function () {
     generalsTurn();
     captivityTurn();
     if (S.newYear) AI.prisonersTurn();
-    if (S.newSeason) { assignTerritory(false); vassalTurn(); }
+    if (S.newSeason) { assignTerritory(false); vassalTurn(); AI.pactsTurn(); }
     settleFoundations();
     coalitionTurn();
     marriageTurn();
@@ -4565,6 +4800,7 @@ var GAME = (function () {
     const originals = new Map(DATA.GEN.map(row => [row[0], row]));
     for (const g of S.generals) {
       g.rank ??= 0;
+      if (g.status === 'gov') g.govExp ??= 0;
       g.wound ??= Math.max(0, (S.flags.battleEvents?.wounds?.[g.id]?.until ?? S.T) - S.T);
       g.bribedT ??= null;
       g.female ??= DATA.FEMALE.has(g.name) && !!g.hist;
@@ -4578,9 +4814,16 @@ var GAME = (function () {
     }
     repairCommands();
     for (const g of S.generals) if (g.status === 'captive') repairCaptivity(g);
-    // 旧档的封爵奏议与「边将自专」曾共用编号，只有前者在发出时记过 powerLast。
     for (const p of S.pending) {
+      // 旧档的封爵奏议与「边将自专」曾共用编号，只有前者在发出时记过 powerLast。
       if (p.ev === 'overmighty' && gen(p.gen)?.powerLast === S.T) p.ev = 'court_overmighty';
+      // 旧档中叠约时已经发出的求援，也按仍在施行的在先约款办理。
+      if (p.ev !== 'allycall' || p.answering) continue;
+      const defense = pact(S.player, p.ally, 'defense');
+      if (defense?.foe === p.enemy && defenseCallReady(p) && defenseObligation(S.player, p.enemy).reason) {
+        p.ev = 'defenseCall';
+        p.until = defense.until;
+      }
     }
     const knownNames = new Set(S.generals.map(g => g.name));
     for (const row of DATA.GEN_ADDITIONS) if (!knownNames.has(row[0])) {
@@ -4606,7 +4849,8 @@ var GAME = (function () {
     terrainPower, terrainDefense, battleTerrainRows, tileTerrainRows, expeditionRate,
     equipItem, unequipItem, itemNames, itemOfficer, isItemOldOwner, itemOldOwners, itemMoveReason, itemEquipReason, itemGain, recoverItem, grantItem, sweepItemTransfers,
     get S() { return S; }, on, emit, newGame, garrisonCap, hooks, donateInfo, donate, reliefCost, reliefReady, relief, rewardCost, rewardReady, rewardArmy, migrateCost, migrateOk, migrate, techFx, bldFx, techEff, bldEff, growthTh, winChance, takeDefenses, defenseValid, previewBattle, strengthByType, battleSides, sidePowerPub: (...x) => sidePower(...x), skillMult: (...x) => skillMult(...x), itemSum: (...x) => itemSum(...x), hasSkill, skillList, levelOptions, optText, applyLevel, gainExp, nextLv, siteAt, siteUsable, continueArmy, STAT_NAME, takeAnim, E, unitName, mpFactor, armyMP, SCALE_NAME, serialize, deserialize, endTurn, log, dateStr, cnNum, cityPromotionText, seasonPulses, seasonPulseTime,
-    fac, city, gen, army, armyAt, cityAt, tileOwner, cityTiles, cityYield, tileYield, loyaltyTarget, governorEffects, civil, versatile, weakCommand, campaignCommand: battleCommand, adviserBonus, maxWall, strategicIncome, luxuryCount,
+    fac, city, gen, army, armyAt, cityAt, tileOwner, cityTiles, cityYield, tileYield, loyaltyTarget, setCityLoyalty, changeCityLoyalty, governorEffects, GOVERN_SERVICE, civil, versatile, weakCommand, campaignCommand: battleCommand, adviserBonus, maxWall, strategicIncome, luxuryCount,
+    prepareLevel, resolveLevel,
     frontierAt, foundationOrder, orderFoundation, campSpoils, resolveCampSpoils,
     cityTier, cityRoleFx, setCapital, buildingCount, buildingFull, buildingCost, demolishBuilding, tierUpgrade, canUpgradeCity, queueTier, roleTime, setCityRole,
     workOptions, workCost, queueWork, hostReward, bribeTerms, bribeGeneral, borderMarketOpen, moraleCap, siegeDamage, campaignOffense, mongolCampaign, steppeProtected, woundGeneral,
@@ -4620,6 +4864,7 @@ var GAME = (function () {
     customSkills, customName, customInfo, hireCost, openHire, acceptHire,
     ransomCost, ransomInfo, ransomCaptive, exchangeOptions, exchangeCaptive, peaceCaptives, defectCaptive,
     getRel, atWar, allied, warScore, casusBelli, declareWar, peaceTruce, makePeace, tributeText, meet, sendEnvoy, envoyCost, proposePeace, demandTribute, proposeAlliance, aiWantsPeace,
+    PACTS, pact, pactTerms, signPact, commonRivals, defenseCallReady, defenseObligation, answerDefense,
     leagueMember, coalitionGiftTerms, answerCoalition, intrigueTerms, intrigue,
     vassalTerms, investVassal, canAnnexVassal, annexVassal, mutiny,
     marriageTerms, marry, marriageProtects, marriageTribute, marriageRequestTerms, answerMarriageRequest, canAcceptMarriageHeir, acceptMarriageHeir,

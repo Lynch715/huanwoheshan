@@ -39,7 +39,7 @@ var EVENTS = (function () {
   const owned = (id, f) => { const c = GAME.city(id); return alive(f) && c && c.f === f ? c : null; };
   const ownedName = (name, f) => { const c = byName(name); return c ? owned(c.id, f) : null; };
   const capital = f => alive(f) ? owned(fac(f).capital, f) : null;
-  const changeLoyalty = (c, n) => { c.loyalty = GAME.clamp(c.loyalty + n, 0, 100); };
+  const changeLoyalty = GAME.changeCityLoyalty;
   const active = g => ['idle', 'army', 'gov', 'court'].includes(g.status);
   function activeIn(name, f) {
     const g = genByName(name);
@@ -577,9 +577,9 @@ var EVENTS = (function () {
       title: c => '克复' + GAME.city(c.city).name,
       text: c => { const cc = GAME.city(c.city); return `王师入${cc.name}，城中户口约 ${cc.pop} 万。将士请示：如何处置城中百姓与府库？`; },
       choices: [
-        { t: '出榜安民，开仓赈济', d: c => `钱 -${GAME.city(c.city).pop * 8}，民心 +20`, fn: c => { const cc = GAME.city(c.city); fac(P()).gold -= cc.pop * 8; cc.loyalty = Math.min(100, cc.loyalty + 20); cc.unrest = Math.max(0, cc.unrest - 15); } },
+        { t: '出榜安民，开仓赈济', d: c => `钱 -${GAME.city(c.city).pop * 8}，民心 +20`, fn: c => { const cc = GAME.city(c.city); fac(P()).gold -= cc.pop * 8; changeLoyalty(cc, 20); cc.unrest = Math.max(0, cc.unrest - 15); } },
         { t: '犒赏三军，清点府库', d: '无额外得失', fn: () => {} },
-        { t: '纵兵劫掠', d: c => `钱 +${GAME.city(c.city).pop * 25}，人口 -2，民心大降`, fn: c => { const cc = GAME.city(c.city); fac(P()).gold += cc.pop * 25; cc.pop = Math.max(1, cc.pop - 2); cc.loyalty = Math.max(0, cc.loyalty - 15); cc.unrest += 20; } },
+        { t: '纵兵劫掠', d: c => `钱 +${GAME.city(c.city).pop * 25}，人口 -2，民心大降`, fn: c => { const cc = GAME.city(c.city); fac(P()).gold += cc.pop * 25; cc.pop = Math.max(1, cc.pop - 2); changeLoyalty(cc, -15); cc.unrest += 20; } },
       ],
     },
     battleCaptive: {
@@ -821,15 +821,16 @@ var EVENTS = (function () {
     marriageRequest: {
       title: p => fac(p.from).name + '遣使求亲',
       text: p => `【${fac(p.from).name}】挟兵威遣使至阙，请我朝下嫁宗室女。群臣以为此议有损国体，然边患未息，亦有主张姑为缓计者。`,
-      choices: [
+      choices: p => [
         { t: '许之', d: p => {
             const terms = GAME.marriageRequestTerms(p.from);
             const effect = terms.war ? '两军仍战，彼国议和意愿 +20' : `彼国 ${terms.protection} 季内不犯边`;
-            return `宗室女 −1，嫁妆 ${terms.cost} 贯，好感 +30。${effect}。权威 −6，朝议偏和 10，主战者忠诚 −5${terms.enabled ? '' : '。国帑不足'}`;
+            return `宗室女 −1，嫁妆 ${terms.cost} 贯，好感 +30。${effect}。权威 −6，朝议偏和 10，主战者忠诚 −5${terms.enabled ? '' : '。国帑不足'}${terms.conflict ? '。' + terms.conflict : ''}`;
           }, disabled: p => !GAME.marriageRequestTerms(p.from).enabled, fn: p => GAME.answerMarriageRequest(p.from, 'accept') },
         { t: '严词拒之', d: '好感 −30，权威 +4，主战者忠诚 +5。彼国或于两季内举兵', fn: p => GAME.answerMarriageRequest(p.from, 'refuse') },
         { t: '以岁币代之', d: p => `${GAME.tributeText(p.amt ?? GAME.marriageTribute(p.from), DATA.MARRIAGE.tributeSeasons)}，好感 +10`,
           fn: p => GAME.answerMarriageRequest(p.from, 'tribute', p.amt) },
+        ...(GAME.marriageRequestTerms(p.from).conflict ? [{ t: '暂缓议婚', fn: () => {} }] : []),
       ],
     },
     marriageHeir: {
@@ -844,9 +845,22 @@ var EVENTS = (function () {
       title: '盟邦求援',
       text: p => `盟国【${fac(p.ally).name}】遭【${fac(p.enemy).name}】攻伐，遣使求援。`,
       choices: [
-        { t: '依约出兵', d: '向其敌宣战，盟好 +20', fn: p => { GAME.declareWar(P(), p.enemy); GAME.getRel(P(), p.ally).op += 20; } },
+        { t: '依约出兵', d: '向其敌宣战，盟好 +20', fn: p => { GAME.declareWar(P(), p.enemy, false, true); GAME.getRel(P(), p.ally).op += 20; } },
         { t: '婉言推辞', d: '盟约解除，好感大降', fn: p => { const rr = GAME.getRel(P(), p.ally); rr.ally = false; rr.op -= 35; } },
       ],
+    },
+    defenseCall: {
+      title: '共守之约',
+      text: p => `【${fac(p.ally).name}】遭【${fac(p.enemy).name}】攻伐，遣使来请践约。`,
+      choices: p => {
+        const { reason, breach } = GAME.defenseObligation(P(), p.enemy);
+        return [
+          { t: '依约出兵', d: `向${fac(p.enemy).name}宣战，盟好 +20${reason ? '。' + reason + '在先，暂不可出兵。' + breach : ''}`,
+            disabled: !!reason, fn: () => GAME.answerDefense(p, true) },
+          reason ? { t: '以先约为重', d: '共守约照旧，记事存查', fn: () => GAME.answerDefense(p, false) } :
+            { t: '拒不发兵', d: '共守约解除，盟好 −35，记为背约', fn: () => GAME.answerDefense(p, false) },
+        ];
+      },
     },
     peaceoffer: {
       title: p => p.longxing ? '隆兴和议' : fac(p.from).name + '遣使求和',
@@ -878,22 +892,22 @@ var EVENTS = (function () {
       title: p => GAME.city(p.city).name + '水患',
       text: p => `${GAME.city(p.city).name}连日暴雨，江河泛滥，田庐漂没，饥民遍野。`,
       choices: [
-        { t: '发帑赈济', d: '钱 -80，民心 +8', fn: p => { fac(P()).gold -= 80; GAME.city(p.city).loyalty += 8; } },
-        { t: '令地方自救', d: '人口 -2，民心 -15', fn: p => { const c = GAME.city(p.city); c.pop = Math.max(1, c.pop - 2); c.loyalty -= 15; } },
+        { t: '发帑赈济', d: '钱 -80，民心 +8', fn: p => { const c = GAME.city(p.city); fac(P()).gold -= 80; GAME.setCityLoyalty(c, c.loyalty + 8); } },
+        { t: '令地方自救', d: '人口 -2，民心 -15', fn: p => { const c = GAME.city(p.city); c.pop = Math.max(1, c.pop - 2); GAME.setCityLoyalty(c, c.loyalty - 15); } },
       ],
     },
     drought: {
       title: p => GAME.city(p.city).name + '旱蝗',
       text: p => `${GAME.city(p.city).name}一带大旱，继以蝗灾，赤地千里。`,
       choices: [
-        { t: '开常平仓放粮', d: '粮 -60，民心 +6', fn: p => { fac(P()).food -= 60; GAME.city(p.city).loyalty += 6; } },
-        { t: '减免赋税', d: '钱 -40，民心 +3', fn: p => { fac(P()).gold -= 40; GAME.city(p.city).loyalty += 3; } },
+        { t: '开常平仓放粮', d: '粮 -60，民心 +6', fn: p => { const c = GAME.city(p.city); fac(P()).food -= 60; GAME.setCityLoyalty(c, c.loyalty + 6); } },
+        { t: '减免赋税', d: '钱 -40，民心 +3', fn: p => { const c = GAME.city(p.city); fac(P()).gold -= 40; GAME.setCityLoyalty(c, c.loyalty + 3); } },
         { t: '捐资赈灾，平粜济民', d: '钱 −160，民心 +12', fn: p => {
           if (fac(P()).gold < 160) return;
           fac(P()).gold -= 160;
           changeLoyalty(GAME.city(p.city), 12);
         } },
-        { t: '置之不理', d: '人口 -1，民心 -12', fn: p => { const c = GAME.city(p.city); c.pop = Math.max(1, c.pop - 1); c.loyalty -= 12; } },
+        { t: '置之不理', d: '人口 -1，民心 -12', fn: p => { const c = GAME.city(p.city); c.pop = Math.max(1, c.pop - 1); GAME.setCityLoyalty(c, c.loyalty - 12); } },
       ],
     },
     pirates: {
@@ -901,7 +915,7 @@ var EVENTS = (function () {
       text: p => `海寇数十艘劫掠${GAME.city(p.city).name}沿海，商舶不敢出港。`,
       choices: [
         { t: '遣水军剿灭', d: '钱 -60，城中新增舟师一营', fn: p => { fac(P()).gold -= 60; GAME.city(p.city).garrison.push(GAME.mkUnit('navy', 90)); } },
-        { t: '招安海寇', d: '钱 -30，好坏参半', fn: p => { fac(P()).gold -= 30; if (r() < 0.5) GAME.city(p.city).garrison.push(GAME.mkUnit('navy', 70)); else GAME.city(p.city).loyalty -= 6; } },
+        { t: '招安海寇', d: '钱 -30，好坏参半', fn: p => { const c = GAME.city(p.city); fac(P()).gold -= 30; if (r() < 0.5) c.garrison.push(GAME.mkUnit('navy', 70)); else GAME.setCityLoyalty(c, c.loyalty - 6); } },
         { t: '闭港自守', d: '本城海贸中断', fn: p => { GAME.city(p.city).trade = []; } },
       ],
     },
@@ -975,14 +989,8 @@ var EVENTS = (function () {
     },
     levelup: {
       title: '积功晋升',
-      text: p => `${GAME.gen(p.gen).name}历阵有功，今升至第 ${p.lv} 级。可择一项精修，以备日后驱驰。`,
-      choices: p => p.opts.map(opt => ({
-        t: GAME.optText(opt),
-        fn: () => {
-          const g = GAME.gen(p.gen);
-          if (g && g.f === P() && !['dead', 'gone', 'captive'].includes(g.status)) GAME.applyLevel(g, opt);
-        },
-      })),
+      text: p => `${GAME.gen(p.gen).name}${({ command: '将兵有功', govern: '治务有成', staff: '参赞有劳' })[p.track] || '累功有成'}，今升至第 ${p.lv} 级。可择一项精修。`,
+      choices: p => p.opts.map(opt => ({ t: GAME.optText(opt), fn: () => GAME.resolveLevel(p, opt) })),
     },
     yueVolunteers: {
       title: '父老迎师',
@@ -3237,6 +3245,11 @@ var EVENTS = (function () {
     ['校印式，存本于官', { gold: -25, sci: 35 }], ['延邻老作证，免其券费', { gold: -20, happy: 5 }]);
 
   function presentable(p) {
+    if (p.ev === 'defenseCall') return GAME.defenseCallReady(p);
+    if (p.ev === 'levelup') {
+      const g = GAME.gen(p.gen);
+      return g?.f === P() && !['dead', 'gone', 'captive'].includes(g.status);
+    }
     if (ER_SHENG_EVENTS.has(p.ev)) {
       if (P() !== 'song' || !alive('song')) return false;
       const e = erSheng();
@@ -3274,6 +3287,7 @@ var EVENTS = (function () {
   }
 
   function view(p, touch = false) {
+    if (p.ev === 'levelup') GAME.prepareLevel(p);
     const d = DEFS[p.ev];
     const val = (x) => typeof x === 'function' ? x(p) : x;
     if (d.type === 'pick') return { title: val(d.title), text: val(d.text), type: 'pick', options: p.options, max: p.max };

@@ -1,6 +1,6 @@
 // 界面与交互
 var UI = (function () {
-  const VERSION = '0.24.0';
+  const VERSION = '0.25.0';
   const CREATOR = '大老师', WECHAT = 'lynchrrr';
   const $ = id => document.getElementById(id);
   const U = DATA.UNITS, B = DATA.BUILDINGS, TECH = DATA.TECHS;
@@ -457,7 +457,7 @@ var UI = (function () {
       <p class="note treasury-date">公元 ${S().year} 年 · ${GAME.dateStr()} · 第 ${S().turn + 1} ${TU()}</p>
       ${deficit ? '<div class="treasury-alert"><button class="btn sm" type="button" data-act="armies">兵多饷重，可于军中遣散</button></div>' : ''}
       <div class="treasury-grid">
-        ${resource('钱', F.gold, '贯', row('岁入 / 季', amount(inc.gold)) + row('军费、俸禄与营缮 / 季', amount(gold)) +
+        ${resource('钱', F.gold, '贯', row('岁入 / 季', amount(inc.gold)) + (inc.markets ? row('其中互市 / 季', amount(inc.markets)) : '') + row('军费、俸禄与营缮 / 季', amount(gold)) +
           (governance ? row('治理支出 / 季', amount(governance)) : '') + row('每季岁币', `${trib ? sgn(trib) : 0} 贯`) +
           `<button class="btn sm" data-act="reward-host" ${reward.ok ? '' : `disabled title="${esc(reward.msg)}"`}>犒赏三军${reward.cost ? ' ' + reward.cost + ' 贯' : ''}</button>`)}
         ${resource('粮', F.food, '石', row('诸州输粮 / 季', amount(inc.food)) + row('军粮 / 季', amount(food)))}
@@ -755,8 +755,11 @@ var UI = (function () {
     const tr = GEO.TERRAIN[GEO.terrain[t]];
     const own = livingTileOwner(t), c = GAME.cityAt(t), a = GAME.armyAt(t);
     const y = GAME.tileYield(t);
-    let h = `<b>${tr.name}</b>${GEO.river[t] ? ' · 临河' : ''}${GEO.resource[t] ? ' · <span class=skill>' + GEO.resource[t] + '</span>' : ''}`;
-    if (!GEO.isWater(t)) h += `<br>粮 ${y.food}　工 ${y.prod}　钱 ${y.gold}${tr.def ? '　守 +' + Math.round(tr.def * 100) + '%' : ''}　行军耗 ${tr.move}`;
+    const pass = GEO.passAt(t);
+    let h = `<b>${pass ? pass.name + ' · ' : ''}${tr.name}</b>${GEO.river[t] ? ' · 临河' : ''}${GEO.resource[t] ? ' · <span class=skill>' + GEO.resource[t] + '</span>' : ''}`;
+    if (!GEO.isWater(t)) h += `<br>粮 ${y.food}　工 ${y.prod}　钱 ${y.gold}${tr.def ? '　守 +' + Math.round(tr.def * 100) + '%' : ''}　行军耗 ${pass?.move ?? tr.move}`;
+    if (pass) h += `<br>${pass.road} · 辎重可通`;
+    else if (GEO.passRidge(t)) h += '<br>山道狭险，辎重不可越脊转运';
     if (own) h += `<br>${facSeal(own)} ${facName(own)}${own !== P() ? '　' + relText(own) : ''}`;
     if (c) h += `<br>${own ? '城' : '荒城'}：<b>${esc(c.name)}</b>　户口 ${c.pop} 万`;
     if (a && (a.f === P() || S().visible[t])) h += `<br>军：${esc(GAME.armyName(a))}（${a.units.length} 营，${fmt(GAME.sumStr(a.units))} 人）`;
@@ -1035,9 +1038,14 @@ var UI = (function () {
       <div class="loglist">${recent.map(logRow).join('')}</div>
       <p class="note">${TOUCH.matches ? '轻点城池或军队查看；选中军队后轻点目的地看路线，点「出发」即行。单指拖动平移，双指缩放。' : '左键选取城池或军队；选中军队后左键点目标格显示路线，<b>再点一次</b>出发（右键可直接出发）。未走完的路线按 <kbd>C</kbd> 继续，<kbd>Shift+C</kbd> 全军继续。拖动平移，滚轮缩放，<kbd>Enter</kbd> 结束回合。'}</p>`;
   }
-  function tileTerrainName(t) { return GEO.TERRAIN[GEO.terrain[t]].name + (GEO.river[t] ? ' · 临河' : ''); }
+  function tileTerrainName(t) { return (GEO.passAt(t)?.name || GEO.TERRAIN[GEO.terrain[t]].name) + (GEO.river[t] ? ' · 临河' : ''); }
   function showTileTerrain(t) {
-    if (S()?.explored[t]) openModal(`<h1>${tileTerrainName(t)}</h1><div class="sec">地形修正</div>${TACTIC.terrainRowsHTML(GAME.tileTerrainRows(t))}`, { width: '440px', sheet: true });
+    if (S()?.explored[t]) openModal(`<h1>${tileTerrainName(t)}</h1>${passHTML(t)}<div class="sec">地形修正</div>${TACTIC.terrainRowsHTML(GAME.tileTerrainRows(t))}`, { width: '440px', sheet: true });
+  }
+  function passHTML(t) {
+    const p = GEO.passAt(t);
+    if (p) return `<div class="sec">${p.road}</div><p class="note">${p.description}</p>`;
+    return GEO.passRidge(t) ? '<p class="note">山道狭险，辎重不可越脊转运。</p>' : '';
   }
   function frontierHTML(tile) {
     const p = GAME.frontierAt(tile);
@@ -1059,10 +1067,12 @@ var UI = (function () {
   }
   function tileHTML(t) {
     const tr = GEO.TERRAIN[GEO.terrain[t]], y = GAME.tileYield(t), own = livingTileOwner(t);
-    return `<div class="ph"><div><h2>${tr.name}</h2><div class="sub">${GEO.river[t] ? '临河 · ' : ''}${GEO.resource[t] ? '物产：' + GEO.resource[t] : '无特产'}</div></div><button class="x" data-act="desel">×</button></div>
+    const pass = GEO.passAt(t);
+    return `<div class="ph"><div><h2>${pass?.name || tr.name}</h2><div class="sub">${GEO.river[t] ? '临河 · ' : ''}${GEO.resource[t] ? '物产：' + GEO.resource[t] : '无特产'}</div></div><button class="x" data-act="desel">×</button></div>
+      ${passHTML(t)}
       ${frontierHTML(t)}
       ${t === GAME.captivityTile ? `<div class="sec">${DATA.CAPTIVITY[0]}</div><p>二圣北狩羁押之所。</p>` : ''}
-      <div class="stat"><div><b>${y.food}</b><span>粮</span></div><div><b>${y.prod}</b><span>工</span></div><div><b>${y.gold}</b><span>钱</span></div><div><b>${fmtAmount(tr.move)}</b><span>行军耗</span></div></div>
+      <div class="stat"><div><b>${y.food}</b><span>粮</span></div><div><b>${y.prod}</b><span>工</span></div><div><b>${y.gold}</b><span>钱</span></div><div><b>${fmtAmount(pass?.move ?? tr.move)}</b><span>行军耗</span></div></div>
       <div class="sec">地形修正</div>${TACTIC.terrainRowsHTML(GAME.tileTerrainRows(t))}
       ${own ? `<p>${facSeal(own)} 属【${facName(own)}】${own !== P() ? '　' + relText(own) : ''}</p>` : '<p class="note">无主之地</p>'}`;
   }
@@ -1168,6 +1178,7 @@ var UI = (function () {
     const { penalty, happyPenalty } = GAME.governorEffects(g);
     const penaltyText = [penalty ? '产出 −' + +(penalty * 100).toFixed(1) + '%' : '', happyPenalty ? '民心 −' + fmtAmount(happyPenalty) : ''].filter(Boolean).join('、');
     return `<div class="note" data-governor-policy>知州施政：${[['food','粮'],['prod','工'],['gold','钱'],['sci','文']].map(([k,n]) => n + ' ' + (y[k] >= neutral[k] && neutral[k] ? '+' : '') + change(k)).join('、')}、民心 ${sgn(GAME.loyaltyTarget(c) - GAME.loyaltyTarget(c, null))}</div>
+      <div class="note">主政阅历 ${fmtAmount(g.govExp || 0)} · 每季 +${GAME.GOVERN_SERVICE}，兴作、赈济、安民另记功</div>
       ${penaltyText ? `<div class="neg">知州不谙政务：${penaltyText}</div>` : ''}`;
   }
   function cityDevelopment(c) {
@@ -1355,7 +1366,7 @@ var UI = (function () {
     let h = `<div class="ph"><div><h2>${esc(GAME.armyName(a))}</h2><div class="sub">${over ? `<span class="neg">超编 ${a.units.length}/${cap}，不可再并</span>` : `${a.units.length}/${cap} 营`} · ${fmt(GAME.sumStr(a.units))} 人${inOwn ? ' · 驻' + c.name : ''}</div></div><button class="x" data-act="desel">×</button></div>`;
     const supply = GAME.supplyStatus(a, true);
     const supplyLoss = GAME.supplyLossFactor(a.f);
-    if (!supply.ok) h += `<p class="army-supply"><span class="chip red">断粮</span> ${esc(supply.reason)}。
+    if (!supply.ok) h += `<p class="army-supply"><span class="chip red">断粮</span> ${esc(supply.reason)}
       ${GAME.supplyPenalty(a) === 1 ? '本回尚有余粮。' : `每季士气减 ${fmtAmount(8 * supplyLoss)}，损兵 ${fmtAmount(3 * supplyLoss)}%。`}断粮时不可补员，士气难复。</p>`;
     h += frontierHTML(a.tile) + genBlock(GAME.gen(a.gen), a.f);
     const deputy = GAME.gen(a.deputy);
@@ -2325,9 +2336,33 @@ var UI = (function () {
     if (r.war) return btn('peace', '议和', true, `title="和约 ${GAME.peaceTruce(P(), f)} 季"`) + envoy + btn('bribe', '收买敌将') + intrigue +
       (EVENTS.erShengRansomTerms(f) ? btn('qin-ransom', '以岁币赎还渊圣') : '') +
       (member ? btn('separate', '单独媾和', false, 'title="愿纳岁币，换取此国单独罢兵退盟，和约二十四季"') : '') + invest;
-    const truce = r.truce > 0 ? 'title="和约未满，背约则近邦与敌之盟国尤为不满"' : '';
+    const truce = r.truce > 0 || GAME.pact(P(), f, 'truce') ? 'title="和约未满，背约则近邦与敌之盟国尤为不满"' : '';
     return envoy + btn('war', '宣战 · ' + GAME.casusBelli(P(), f).name, false, truce) +
-      (r.ally ? '' : btn('ally', '结盟', false, 'title="远交结盟，可求援兵"')) + btn('trib', '索贡') + intrigue + invest + marry;
+      (r.ally ? '' : btn('ally', '结盟', false, 'title="远交结盟，可求援兵"')) + btn('pacts', '议约') + btn('trib', '索贡') + intrigue + invest + marry;
+  }
+  function pactLines(a, b) {
+    return Object.entries(GAME.PACTS).flatMap(([kind, rule]) => {
+      const accord = GAME.pact(a, b, kind);
+      if (!accord) return [];
+      const foe = accord.foe ? ` · 共防${facName(accord.foe)}` : '';
+      return [`${rule.name}${foe} · 余 ${Math.max(1, Math.ceil(accord.until - S().T - 0.005))} 季`];
+    });
+  }
+  function showPacts(f, redraw, finish) {
+    const rivals = GAME.commonRivals(P(), f);
+    const choices = [['market'], ['truce'], ...(rivals.length ? rivals.map(id => ['defense', id]) : [['defense']])];
+    const rows = choices.map(([kind, foe]) => {
+      const { ok, msg } = GAME.pactTerms(P(), f, kind, foe);
+      return `<button class="choice" data-pact="${kind}" data-foe="${foe || ''}" ${ok ? '' : 'disabled'}>
+        ${GAME.PACTS[kind].name}${foe ? ' · 共防' + esc(facName(foe)) : ''}<small>${esc(msg)}</small></button>`;
+    }).join('');
+    const active = pactLines(P(), f);
+    openModal(`<h1>与${esc(facName(f))}议约</h1>${active.length ? `<p class="note">${active.map(esc).join('、')}</p>` : ''}
+      <div class="choices">${rows}</div>`, { width: '520px', onClose: redraw });
+    $('modal').onclick = e => {
+      const b = e.target.closest('[data-pact]');
+      if (b && !b.disabled) finish(GAME.signPact(P(), f, b.dataset.pact, b.dataset.foe || undefined));
+    };
   }
   function showIntrigue(f, redraw, finish) {
     const others = S().flags.league?.members.filter(m => m !== f) || [];
@@ -2377,13 +2412,14 @@ var UI = (function () {
     }
     if (action === 'bribe') { showBribe(f, redraw, finish); return; }
     if (action === 'envoy') { finish(GAME.sendEnvoy(P(), f)); return; }
+    if (action === 'pacts') { showPacts(f, redraw, finish); return; }
     if (action === 'ally') { finish(GAME.proposeAlliance(P(), f)); return; }
     if (action === 'trib') { finish(GAME.demandTribute(P(), f)); return; }
     if (action === 'marry') {
       const terms = GAME.marriageTerms(f);
       if (!terms?.ok) { toast(terms?.msg || '此邦不可议婚。'); return; }
-      confirmBox(`议以宗室女下嫁【${facName(f)}】，费钱 ${terms.cost} 贯，好感 +25。该国十二季内不犯边。`,
-        () => finish(GAME.marry(f)), redraw);
+      confirmBox(`议以宗室女下嫁【${facName(f)}】，费钱 ${terms.cost} 贯，好感 +25。该国十二季内不犯边。${terms.conflict ? '\n\n' + terms.conflict : ''}`,
+        () => finish(GAME.marry(f, !!terms.conflict)), redraw);
       return;
     }
     if (action === 'vassal') {
@@ -2396,7 +2432,7 @@ var UI = (function () {
       const r = GAME.getRel(P(), f);
       const cause = GAME.casusBelli(P(), f);
       const opinion = cause.kind === 'none' ? '无名出师，依远近减他国好感 0.8 至 8。' : '出师有名，第三国不因举兵而减好感。';
-      const breach = r.truce > 0 ? '和约未满，背约另减 1 至 10。' : '';
+      const breach = r.truce > 0 || GAME.pact(P(), f, 'truce') ? '和约未满，背约另减 1 至 10。' : '';
       const ties = cause.kind === 'none' || breach ? '敌国盟友所减加倍。' : '';
       const rivals = cause.kind === 'reclaim' ? '敌国之宿敌好感 +5。' : ties ? '其宿敌反增好感 +3。' : '';
       const terms = `出师名分：${cause.name}。\n${opinion}${breach}${ties}${rivals}敌国好感降至 −30 或更低，其盟国或应约参战。`;
@@ -2444,13 +2480,14 @@ var UI = (function () {
         (GAME.leagueMember(f) ? ' <span class="chip red">合纵</span>' : '') +
         (r.marriage ? ' <span class="chip">姻亲</span>' : '');
       const relation = relText(f), power = powerText(f, myPower), opinion = opinionText(r), tribute = tributeText(r);
+      const accords = pactLines(P(), f);
       if (phone.matches) return `<article class="ledger-entry" data-nation="${f}">
         <button type="button" class="ledger-link nation-entry" aria-label="${esc(facName(f))}">${facSeal(f)}<span class="nation-entry-info">
           <span class="ledger-head"><strong>${esc(facName(f))}</strong><span class="ledger-state ${r.war ? 'neg' : ''}">${relation}</span></span>
           <span class="ledger-meta">${GAME.leagueMember(f) ? '<span class="neg">合纵</span>' : ''}${r.marriage ? '<span>姻亲</span>' : ''}
-            <span>好感 ${sgn(Math.round(r.op))}</span><span>${cities} 城</span><span>国力 ${power}</span></span></span></button></article>`;
+            <span>好感 ${sgn(Math.round(r.op))}</span><span>${cities} 城</span><span>国力 ${power}</span>${accords.map(a => `<span>${esc(a)}</span>`).join('')}</span></span></button></article>`;
       return `<tr class="card-link" data-nation="${f}"><td>${facSeal(f)}</td><td>${name}</td><td>${cities}</td><td>${power}</td><td>${opinion}</td>
-        <td>${relation}</td><td>${tribute}</td><td><div class="record-actions">${diplomacyButtons(f, myPower)}</div></td></tr>`;
+        <td>${relation}${accords.map(a => `<div class="note">${esc(a)}</div>`).join('')}</td><td>${tribute}</td><td><div class="record-actions">${diplomacyButtons(f, myPower)}</div></td></tr>`;
     }).join('');
     const listHTML = !rows ? '<p class="note">此列暂无邦国。</p>' : phone.matches ? `<div class="ledger nation-ledger">${rows}</div>` :
       `<table class="t dip-table"><tr><th></th><th>国</th><th>城</th><th>国力</th><th>好感</th><th>关系</th><th>岁币</th><th>操作</th></tr>${rows}</table>`;
@@ -2475,13 +2512,14 @@ var UI = (function () {
     const population = cs.reduce((total, c) => total + c.pop, 0);
     const aggr = F.aggr >= 0.7 ? '好战' : F.aggr >= 0.5 ? '尚武' : F.aggr >= 0.3 ? '守成' : '恭顺';
     const r = GAME.getRel(P(), f);
-    const front = [], allies = [];
+    const front = [], allies = [], accords = [];
     for (const [key, rel] of Object.entries(S().rel)) {
       const [a, b] = key.split('|');
       const other = a === f ? b : b === f ? a : null;
       if (!other || other === 'rebel' || !GAME.fac(other)?.alive) continue;
       if (rel.war) front.push(facName(other));
       if (rel.ally) allies.push(facName(other));
+      if (other !== P() && GAME.fac(P()).met[other]) for (const line of pactLines(f, other)) accords.push(`${facName(other)} · ${line}`);
     }
     const value = GEN_SORT[0][2];
     const leaders = S().generals.filter(g => g.f === f && ['army', 'gov', 'court'].includes(g.status))
@@ -2497,9 +2535,11 @@ var UI = (function () {
         ${row('户口', population + ' 万')}${row('国力', powerText(f, GAME.totalPower(P())))}</div>
       <div class="sec">与我关系</div><div class="chips"><span class="chip">${f === 'rebel' ? '交战' : relText(f)}</span>
         <span class="chip">好感 ${opinionText(r)}</span><span class="chip">岁币 ${tributeText(r)}</span>
+        ${pactLines(P(), f).map(a => `<span class="chip">${esc(a)}</span>`).join('')}
         ${r.marriage ? '<span class="chip">姻亲</span>' : ''}</div>
       ${phone.matches && actions ? `<div class="ledger-actions nation-actions">${actions}</div>` : ''}
       ${row('交战中', esc(front.join('、') || '无'))}${row('盟友', esc(allies.join('、') || '无'))}
+      ${accords.length ? row('他邦约款', accords.map(esc).join('<br>')) : ''}
       <div class="sec">名将</div><div class="nation-leaders">${leaderLinks || '<span class="note">未闻其将。</span>'}</div>
       <div class="sec">史略</div><p class="nation-history">${esc(history || '此为群起的义军，未有一朝可纪。')}</p>
       <div class="record-actions"><button type="button" class="btn sm" data-nation-back>返回</button><button type="button" class="btn sm" data-nation-map>舆图上查看</button>
@@ -2519,21 +2559,23 @@ var UI = (function () {
     };
   }
   // ---------- 廷议 ----------
-  function courtVote(motion, f, onPass, extra, onCancel) {
-    const res = COURT.vote(motion);
+  function courtVote(motion, f, onPass, extra, onCancel, policy = false) {
+    if (policy && COURT.planRemaining(motion, f)) { onCancel?.(); return; }
+    const res = COURT.vote(motion, f, policy);
     const lean = S().court.lean;
-    if (res.pass && ((motion === 'war' && lean > 40) || (motion === 'peace' && lean < -40))) { COURT.applyVote(res, false); toast('群臣附议，所议已施行'); refreshTop(); onPass(); return; }
+    if (!policy && !res.reasons.length && res.pass && ((motion === 'war' && lean > 40) || (motion === 'peace' && lean < -40))) { COURT.applyVote(res, false); toast('群臣附议，所议已施行'); refreshTop(); onPass(); return; }
     const list = arr => arr.map(([g, w]) => `<button type="button" class="vm record-link" data-v-gen="${g.id}" title="${COURT.STANCE_NAME[g.stance]} · 忠诚 ${Math.round(g.loyalty)}">${PORTRAIT.img(g, 26, 'alt=""')}${esc(g.name)}${w > 1 ? '<sup>' + w + '</sup>' : ''}</button>`).join('') || '<span class="note">无</span>';
     const tot = res.sw + res.ow || 1;
-    const subj = motion === 'war' ? `向【${facName(f)}】宣战` : `与【${facName(f)}】议和`;
+    const subj = policy ? `${COURT.PLANS[motion].name} · ${facName(f)}` : motion === 'war' ? `向【${facName(f)}】宣战` : `与【${facName(f)}】议和`;
     let h = `<h1>廷议</h1><div class="story" style="text-align:center;padding-bottom:4px">议题：<b>${subj}</b>${extra ? '<br><span class="note">' + extra + '</span>' : ''}</div>
       <div class="vote-bar"><i style="width:${res.sw / tot * 100}%"></i></div>
       <div style="display:flex;justify-content:space-between;font-size:14px;margin:2px 0 10px"><span class="pos">赞成 ${res.sw}</span><span>时议偏向${res.empSide === 'war' ? '主战' : '主和'}（${res.ew} 票）</span><span class="neg">反对 ${res.ow}</span></div>
+      ${res.reasons.length ? `<p class="note">${res.reasons.map(esc).join('。')}。</p>` : ''}
       <div class="sec">赞成</div><div class="vlist">${list(res.sup)}</div>
       <div class="sec">反对</div><div class="vlist">${list(res.opp)}</div>
       ${res.abs.length ? `<div class="sec">缄默</div><div class="vlist">${list(res.abs)}</div>` : ''}
-      <p class="note">宰相等朝臣三票，知州与统兵将领各一票。立场相合者赞成，中立者视忠诚与皇权而定。</p><div class="choices">`;
-    if (res.pass) h += `<button class="choice" data-v="pass">依群臣所议施行<small>权威 +2</small></button>`;
+      <p class="note">宰相等朝臣三票，知州与统兵将领各一票。诸臣兼察平日立场、粮秣、战势与约款。</p><div class="choices">`;
+    if (res.pass) h += `<button class="choice" data-v="pass">依群臣所议施行<small>${policy && !COURT.canRewardPlan() ? '本季已记朝议之功' : '权威 +2'}</small></button>`;
     else h += `<button class="choice" data-v="force">乾纲独断，执意施行<small>权威 −12，反对者忠诚 −8</small></button>`;
     h += `<button class="choice" data-v="no">${res.pass ? '暂且作罢' : '从众作罢'}</button></div>`;
     const present = () => {
@@ -2546,12 +2588,31 @@ var UI = (function () {
         if (v !== 'no') modalOnClose = null;
         closeModal();
         if (v === 'no') return;
-        COURT.applyVote(res, v === 'force');
+        if (!COURT.applyVote(res, v === 'force')) { onCancel?.(); return; }
         refreshTop();
         onPass();
       };
     };
     present();
+  }
+  function showCourtPlan(motion) {
+    const border = motion === 'war' ? landNeighbors() : new Set();
+    const targets = Object.keys(GAME.fac(P()).met).filter(f => GAME.fac(f)?.alive && f !== 'rebel' &&
+      (GAME.atWar(P(), f) || (border.has(f) && !GAME.allied(P(), f))));
+    const plan = COURT.PLANS[motion];
+    const active = COURT.activePlan();
+    const options = targets.map(f => {
+      const remaining = COURT.planRemaining(motion, f);
+      const reason = remaining ? `此议施行中，尚余 ${remaining} 季` : '';
+      return `<button class="choice" data-plan-target="${f}" ${disabledBecause(reason)}>${esc(facName(f))}</button>`;
+    }).join('');
+    openModal(`<h1>${plan.name}</h1><p class="note">${plan.description}。施行 ${COURT.PLAN_SEASONS} 季${active ? '，新策施行则前策罢' : ''}。</p>
+      <div class="choices">${options || '暂无可议之国。'}</div>`,
+      { width: '520px', onClose: showCourt });
+    $('modal').onclick = e => {
+      const b = e.target.closest('[data-plan-target]');
+      if (b && !b.disabled) courtVote(motion, b.dataset.planTarget, showCourt, plan.description, () => showCourtPlan(motion), true);
+    };
   }
   function showCourt(openOffice) {
     const C = S().court, emp = COURT.emperor(), regent = COURT.regency();
@@ -2589,7 +2650,8 @@ var UI = (function () {
       .map(e => `<div><span class="d">${e.d}</span><span>${esc(e.text)}</span></div>`).join('');
     const reign = COURT.reignNote(emp.title, emp.note);
     const stances = `<span class="neg">主战 ${cnt('war')}</span><span>中立 ${cnt('mid')}</span><span class="pos">主和 ${cnt('peace')}</span>`;
-    const tip = '权威决定民心与群臣忠诚，胜仗与克城可增，败绩与独断则减。朝议倾向受时议、朝臣立场与战局影响：与之相背而宣战或议和，须经廷议。';
+    const tip = '权威关乎民心与群臣忠诚。诸臣议和战时兼察战势、军粮与约款。';
+    const plan = COURT.activePlan();
     const portrait = PORTRAIT.img(fake, phone.matches ? 56 : 80, 'alt=""');
     const overview = phone.matches ? `<section class="reign-summary"><div class="ledger-head">${portrait}<div class="grow"><strong>${esc(emp.title)} ${esc(emp.name)}</strong>
       <div class="ledger-meta"><span>权威 ${Math.round(C.auth)}</span><span>朝议 ${sgn(Math.round(C.lean))}</span></div>
@@ -2604,12 +2666,17 @@ var UI = (function () {
         </div></div>`;
     const h = `<h1>朝堂</h1><div class="scroll court-page ${phone.matches ? 'ledger' : ''}" style="max-height:74vh">${overview}
       ${regent ? `<div class="row">${PORTRAIT.img(regent, 56, 'alt=""')}<div><b>${esc(regent.title)} ${esc(regent.name)}</b><div class="note">${C.regency ? '垂帘听政' : '太后在朝'}</div></div></div>` : ''}
+      <div class="sec">本朝方略</div>
+      ${plan ? `<p class="note">${COURT.PLANS[plan.motion].name} · ${esc(facName(plan.target))} · 余 ${Math.max(1, Math.ceil(plan.until - S().T - 0.005))} 季<br>${COURT.PLANS[plan.motion].description}。</p>` : ''}
+      <div class="record-actions"><button class="btn sm" data-plan="war">整饬边备</button><button class="btn sm" data-plan="peace">遣使求和</button></div>
       <div class="sec office-section">百官 <span class="note">九职 · 在任 ${occupied} · 空缺 ${COURT.OFFICES.length - occupied}</span></div>
       ${phone.matches ? `<div class="office-list">${offices}</div>` :
         `<table class="t court-table"><tr><th>官职</th><th>职掌</th><th>现任</th><th>立场</th><th>忠诚</th><th>效果</th><th></th></tr>${offices}</table>`}
       <div class="sec">近日朝堂</div><div class="loglist court-log">${logs || '<div class="note">无事</div>'}</div></div>`;
     openModal(h, { width: '980px' });
     $('modal').onclick = e => {
+      const planButton = e.target.closest('[data-plan]');
+      if (planButton) { showCourtPlan(planButton.dataset.plan); return; }
       const info = e.target.closest('[data-court-gen]');
       if (info) { showGeneral(+info.dataset.courtGen, { back: () => showCourt(info.closest('details')?.querySelector('[data-office]')?.dataset.office) }); return; }
       const b = e.target.closest('[data-o]'); if (!b) return;
@@ -2991,15 +3058,16 @@ var UI = (function () {
       <li>可选「自动决战」，也可于六角战场亲自调度。两种战法皆按军议所列地形调整各营战力。临阵每营每回合可移动后攻击一次，弓弩、火器、砲车可远射，砲车尤善破墙，包夹敌营可增伤。十回合内击溃敌军（兵力不足三成或士气崩溃）即胜。</li>
       <li><b>敌军来犯</b>：敌方回合结束后，凡敌军攻我城池或军团，逐一请示方略：可施守策（劫营、火攻、坚壁、疑兵），再选「亲自守城/迎战」或「交由守将」。亲自守御时敌军先攻，守满十回合即算守住。可在「设置」中改为仅守城时过问或全部交由守将。</li></ul>
       <h3>奇遇与将领成长</h3><ul><li>地图上的菱形标记为奇遇点：古战场（经验）、名山古刹（士气兵员）、隐士草庐（特技）、遗迹（宝物）、义军营寨（兵员）、牧马场、商队、屯粮所、藏书楼。带兵经过即可触发。</li>
-      <li>将领作战与奇遇可得经验，升级时三选一：提升能力或习得新特技（至多三项）。</li>
+      <li>将领因战功、治务或奇遇得阅历。知州主政每季积功，兴作、赈济与安民另赏。晋升时，主将侧重统武，知州侧重政智，参军侧重谋略，可选精修或习得新特技（至多三项）。</li>
       <li>宝物每人至多三件，同类只可佩一件，兵书与经籍可各佩一部。可在将领详情收归府库，再由「文武百官」的「府库」赐给他人，每件每季只可转手一次。俘获敌将可缴其宝物。</li>
       <li>本局首佩之将为旧主。收其旧物，忠诚减十五，赐还则增十五。其余将领收归减六、受赐增五。沥泉枪依说岳典故，岳飞亦视为旧主。</li></ul>
       <h3>朝堂</h3><ul><li>「朝堂」中可任命宰相、枢密使、三司使、翰林学士、御史中丞、殿前都指挥使，另有工部尚书掌营建、提举市舶司掌海贸、太医局令督促养伤。</li>
-      <li>群臣分主战、主和、中立。宣战与议和须经<b>廷议</b>：附议者多，可依议施行；否则可乾纲独断，但损权威、失人心。</li>
+      <li>群臣分主战、主和、中立，廷议亦看粮秣、战势与约款。可议整饬边备或遣使求和，各行四季。若众议不从而执意施行，将损权威与反对诸臣忠诚。</li>
       <li>皇帝权威影响民心与忠诚；将领忠诚过低会挂冠而去，甚至率部叛逃。可赏赐、任以要职，或设御史中丞纠察百官。历代宋帝依次继位，各朝时议随之而变。</li></ul>
       <h3>海贸</h3><ul><li>临海之城建<b>市舶司</b>后可开辟航线，与同一海域、已结识且未交战的外国港口通商。路途越远、对方越大，获利越丰；研习「远洋」后航线不限远近。</li></ul>
       <h3>用钱之道</h3><ul><li><b>捐资助学</b>（科技面板）：每 5 贯折文教 1，每季最多捐半季文教之数。</li><li><b>赈济</b>（城池·内政）：民心 +15、民变之势 −15，每城一年一次。</li><li><b>移民实边</b>（城池·内政）：户口 +1 万，限十二万以下且户口未盈的非都城，每城两年一次。</li><li><b>犒军</b>（军团）：士气 +30、主将经验 +15，每军两季一次。</li><li>诸国府库充盈时亦然。</li></ul>
-      <h3>外交</h3><p>鸿胪寺中可遣使修好、宣战、议和、结盟、索贡。诸国也会彼此征伐，天下大势随史而动。</p>
+      <h3>外交</h3><p>鸿胪寺可遣使修好、宣战、议和、结盟、索贡，亦可议立八季约款。互市增两国钱入，不侵约定期罢兵，共守约只为防所议之国来犯。${DATA.PACT_PRIORITY}</p>
+      <h3>剑门关</h3><p>自兴元经利州往成都，舆图绘金牛道一段。关道行军耗一又半，邻近险脊可供绕行，辎重仍须循关道或另觅通途。</p>
       <h3>合纵连横</h3><ul>
       <li>鸿胪寺的「天下侧目」合计疆土、国力名次、近季拓土与背约。势盛则邻国可遣使诘问，继而会盟，同日举兵共讨。</li>
       <li>出师有名，可陈情消嫌。厚礼屡遣则礼金渐增、免从合纵之期渐短。已至共讨之势，厚礼只可缓三季。</li>

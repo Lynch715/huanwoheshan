@@ -40,8 +40,12 @@ var COURT = (function () {
   function init() {
     const s = S();
     const clan = { brides: 2, t: s.T };
-    if (s.court) { s.court.clan ??= clan; s.court.regency ??= false; return; }
-    s.court = { auth: 55, lean: -20, offices: {}, emp: 0, wins: 0, losses: 0, lastEv: -9, log: [], commandReleased: false, regency: false, clan };
+    if (s.court) {
+      s.court.clan ??= clan; s.court.regency ??= false; s.court.plan ??= null;
+      s.court.planRewardSeason ??= null;
+      return;
+    }
+    s.court = { auth: 55, lean: -20, offices: {}, emp: 0, wins: 0, losses: 0, lastEv: -9, log: [], commandReleased: false, regency: false, clan, plan: null, planRewardSeason: null };
     // 开局朝臣
     const byName = n => s.generals.find(g => g.name === n && g.f === P() && GAME.availableIdle(g));
     const put = (o, n) => { const g = byName(n); if (g) assign(o, g.id); };
@@ -121,14 +125,62 @@ var COURT = (function () {
     }
     return out;
   }
-  function vote(motion) {
+  const PLANS = {
+    war: { name: '整饬边备', description: '沿此国边境办军粮，军粮多支一成。粮道畅通且仓中有粮时，军团每季另回士气 3' },
+    peace: { name: '遣使求和', description: '专使往来，所议之国许和意愿 +12' },
+  };
+  const PLAN_SEASONS = 4;
+  function activePlan() {
+    const plan = S().court?.plan;
+    return plan && GAME.fac(plan.target)?.alive && !GAME.coalitionDue(plan.until) ? plan : null;
+  }
+  function planRemaining(motion, target) {
+    const plan = activePlan();
+    return plan?.motion === motion && plan.target === target ? Math.ceil((Math.round(plan.until * 90) - Math.round(S().T * 90)) / 90) : 0;
+  }
+  const planSeason = () => S().year * 4 + S().season;
+  const canRewardPlan = () => S().court.planRewardSeason !== planSeason();
+  function frontArmy(a) {
+    if (a.f !== P() || a.frontier != null) return null;
+    const plan = activePlan();
+    if (plan?.motion !== 'war') return null;
+    const owner = GAME.tileOwner(a.tile);
+    return owner === plan.target || (owner === P() && GEO.NBR[a.tile].some(t => GAME.tileOwner(t) === plan.target)) ? plan : null;
+  }
+  function motionContext(motion, target, policy) {
+    if (!GAME.fac(target)?.alive) return { weight: 0, reasons: [] };
+    const F = GAME.fac(P()), other = GAME.fac(target), war = GAME.atWar(P(), target);
+    const score = war ? GAME.warScore(P(), target) : 0;
+    const reasons = [];
+    let weight = 0;
+    function add(points, reason) { weight += points; reasons.push(reason); }
+    if (motion === 'war') {
+      if (F.food < Math.max(40, F.income.foodUp || 0)) add(policy ? -2 : -3, '仓廪告乏，军粮难继');
+      if (F.warWeary >= 30) add(-2, '用兵日久，民力已疲');
+      const cause = GAME.casusBelli(P(), target);
+      if (cause.kind !== 'none') add(2, cause.name);
+      const r = GAME.getRel(P(), target);
+      if (!policy && (r.truce > 0 || GAME.pact(P(), target, 'truce'))) add(-3, '和约尚在，背约有损国信');
+      if (policy && war && score < 0) add(3, '敌兵方锐，宜固守边备');
+      if (!policy && GAME.totalPower(target) > GAME.totalPower(P()) * 1.45) add(-2, '敌军势盛，出师未易');
+    } else {
+      if (F.food < Math.max(40, F.income.foodUp || 0)) add(2, '仓廪告乏，宜息兵积粮');
+      if (F.warWeary >= 30) add(2, '用兵日久，宜休养民力');
+      if (score <= -5) add(2, '连战不利，宜求缓兵');
+      if (score >= 5) add(-2, '战势方利，诸臣愿乘胜');
+      if (other.warWeary >= 30) add(1, '敌军亦疲，遣使或可成议');
+    }
+    return { weight, reasons };
+  }
+  function vote(motion, target, policy = false) {
     const c = S().court;
+    const context = motionContext(motion, target, policy);
     const sup = [], opp = [], abs = [];
     for (const [g, w] of members()) {
-      let v;
-      if (g.stance === motion) v = 1;
-      else if (g.stance === 'mid') v = (g.loyalty > 55 || c.auth > 60) ? 1 : 0;
-      else v = g.loyalty > 88 && c.auth > 70 ? 0 : -1;
+      let score = g.stance === motion ? 3 : g.stance === 'mid' ? (g.loyalty > 55 || c.auth > 60 ? 1 : 0) :
+        g.loyalty > 88 && c.auth > 70 ? 0 : -3;
+      score += context.weight;
+      const v = Math.sign(score);
       (v > 0 ? sup : v < 0 ? opp : abs).push([g, w]);
     }
     const sw = sup.reduce((s, x) => s + x[1], 0), ow = opp.reduce((s, x) => s + x[1], 0);
@@ -137,18 +189,27 @@ var COURT = (function () {
     const ew = Math.round(Math.abs(emp.lean) / 10);
     const empSide = emp.lean >= 0 ? 'war' : 'peace';
     const supT = sw + (empSide === motion ? ew : 0), oppT = ow + (empSide !== motion ? ew : 0);
-    return { motion, sup, opp, abs, sw: supT, ow: oppT, pass: supT >= oppT, emp, empSide, ew };
+    return { motion, target, policy, reasons: context.reasons, sup, opp, abs, sw: supT, ow: oppT, pass: supT >= oppT, emp, empSide, ew };
   }
   function applyVote(res, forced) {
     const c = S().court;
-    if (res.pass) { c.auth = Math.min(100, c.auth + 2); c.lean += res.motion === 'war' ? 6 : -6; }
-    else if (forced) {
+    if (res.policy && (!GAME.fac(res.target)?.alive || planRemaining(res.motion, res.target))) return false;
+    if (res.pass && (!res.policy || canRewardPlan())) {
+      if (res.policy) c.planRewardSeason = planSeason();
+      c.auth = Math.min(100, c.auth + 2);
+      c.lean += res.motion === 'war' ? 6 : -6;
+    } else if (!res.pass && forced) {
       c.auth = Math.max(0, c.auth - 12);
       for (const [g] of res.opp) g.loyalty = Math.max(0, g.loyalty - 8);
       c.lean += res.motion === 'war' ? 3 : -3;
       GAME.log(`陛下乾纲独断，${res.motion === 'war' ? '决意兴兵' : '决意议和'}。反对者${res.opp.length}人，心怀怏怏。`, 'big');
     }
     c.lean = Math.max(-100, Math.min(100, c.lean));
+    if (res.policy && (res.pass || forced) && GAME.fac(res.target)?.alive) {
+      c.plan = { motion: res.motion, target: res.target, until: S().T + PLAN_SEASONS };
+      GAME.log(`朝廷议定${PLANS[res.motion].name}，专为【${GAME.fac(res.target).name}】，行之 ${PLAN_SEASONS} 季。`, 'dip');
+    }
+    return res.pass || forced;
   }
 
   function rankTerms(g) {
@@ -406,7 +467,7 @@ var COURT = (function () {
       title: '谏臣直言',
       text: p => `${G(p.gen).name}上疏直言时弊，言辞激切，指斥宫闱用度奢靡、边备废弛。`,
       choices: [
-        { t: '虚心纳谏', d: '钱 −40，全国民心略升，进谏者忠诚 +10', fn: p => { GAME.fac(P()).gold -= 40; G(p.gen).loyalty += 10; for (const c of GAME.citiesOf(P())) c.loyalty = Math.min(100, c.loyalty + 2); } },
+        { t: '虚心纳谏', d: '钱 −40，全国民心略升，进谏者忠诚 +10', fn: p => { GAME.fac(P()).gold -= 40; G(p.gen).loyalty += 10; for (const c of GAME.citiesOf(P())) GAME.changeCityLoyalty(c, 2); } },
         { t: '留中不发', d: '无事', fn: () => {} },
         { t: '治其谤讪之罪', d: '权威 +4，群臣忠诚 −4', fn: p => { S().court.auth += 4; for (const g of members().map(x => x[0])) g.loyalty -= 4; } },
       ],
@@ -424,6 +485,6 @@ var COURT = (function () {
   function register() { if (typeof EVENTS !== 'undefined') Object.assign(EVENTS.DEFS, DEFS); }
   register();
   return { candidates, OFFICES, EMPERORS, ER_SHENG, STANCE_NAME, init, ensure, emperor, regency, updateEmperorArt, reignNote, holder, assign, vacate, bonus, officeOf, officeScore,
-    vote, applyVote, turn, onWin, onLoss, reward, members, rankTerms, grantRank, powerBase, marriageDecree };
+    vote, applyVote, activePlan, planRemaining, canRewardPlan, frontArmy, PLANS, PLAN_SEASONS, turn, onWin, onLoss, reward, members, rankTerms, grantRank, powerBase, marriageDecree };
 })();
 if (typeof module !== 'undefined') module.exports = COURT;

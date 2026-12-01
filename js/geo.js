@@ -286,6 +286,19 @@ var GEO = (function () {
   const river = new Uint8Array(W * H);
   const resource = new Array(W * H).fill(null);
   const waterBody = new Int16Array(W * H).fill(-1);
+  // 利州城址与剑门关落在同一大格，关址置于金牛道向蜀一侧的邻格。
+  const jianmen = {
+    name: '剑门关', road: '金牛道', tile: idx(110, 40), move: 1.5,
+    route: [[112, 39], [111, 39], [111, 40], [110, 40], [109, 41], [109, 42]].map(([c, r]) => idx(c, r)),
+    ridges: [[109, 40], [110, 39], [110, 41], [111, 41]].map(([c, r]) => idx(c, r)),
+    description: '金牛道自利州入蜀，循剑门两崖之间南下。军旅由关道通行较捷。邻近险脊可行军，辎重须循关道或绕行。',
+  };
+  const PASSES = [jianmen], passTiles = new Map(PASSES.map(p => [p.tile, p]));
+  const passRidges = new Set(PASSES.flatMap(p => p.ridges));
+  const underlyingPassTerrain = new Map(), raisedTiles = new Set([...passRidges, ...passTiles.keys()]);
+  const passAt = tile => passTiles.get(tile);
+  const passRidge = tile => passRidges.has(tile);
+  const baseTerrainAt = tile => underlyingPassTerrain.get(tile) ?? terrain[tile];
 
   function generate() {
     buildNeighbors();
@@ -315,6 +328,10 @@ var GEO = (function () {
       if (inAny(lon, lat, regions.mtn)) t = T.MTN;
       if (inAny(lon, lat, regions.plain)) t = T.PLAIN;
       terrain[i] = t;
+    }
+    for (const t of raisedTiles) {
+      underlyingPassTerrain.set(t, terrain[t]);
+      terrain[t] = T.MTN;
     }
     // 湖泊标记（与外海不连通的小水体）→ 水域分区
     let wb = 0;
@@ -365,7 +382,7 @@ var GEO = (function () {
   function seaBodiesOf(i) { const s = new Set(); for (const n of NBR[i]) if (terrain[n] === T.SEA) s.add(waterBody[n]); return s; }
 
   return {
-    W, H, LON0, LON1, LAT0, DLON, DLAT, T, TERRAIN, RIVERS, terrain, river, resource, waterBody, NBR,
+    W, H, LON0, LON1, LAT0, DLON, DLAT, T, TERRAIN, RIVERS, PASSES, passAt, passRidge, baseTerrainAt, terrain, river, resource, waterBody, NBR,
     generate, lonlatOf, toColRow, nearestHex, idx, colOf, rowOf, dist, ring, isWater, coastal, seaBodiesOf, hash, fbm,
   };
 })();

@@ -164,6 +164,7 @@ var AI = (function () {
 
   function eventAnswer(p) {
     if (p.ev === 'allycall' && GAME.mongolCampaign(p.enemy) && S().year < DATA.MONGOL_RISE.songWarYear) return 1;
+    if (p.ev === 'defenseCall' && GAME.defenseObligation(S().player, p.enemy).reason) return 1;
     if (p.ev === 'marriageRequest') return marriageAnswer(p);
     if (p.ev === 'cityPromotion') {
       const c = GAME.city(p.city);
@@ -501,7 +502,7 @@ var AI = (function () {
       const OF = GAME.fac(o);
       if (!OF.alive) return false;
       const r = GAME.getRel(f, o);
-      if (r.war || r.ally || r.truce > 0 || r.op > 25) return false;
+      if (r.war || r.ally || r.truce > 0 || GAME.pact(f, o, 'truce') || r.op > 25) return false;
       const ratio = myP / (GAME.totalPower(o) + 1);
       if (o === P) {
         if (GAME.mongolCampaign(f) && S().year < DATA.MONGOL_RISE.songWarYear) return false;
@@ -517,6 +518,24 @@ var AI = (function () {
     cands.sort((a, b) => GAME.totalPower(a) - GAME.totalPower(b));
     GAME.declareWar(f, cands[0]);
     return true;
+  }
+  function pactsTurn() {
+    const signed = new Set();
+    for (const F of Object.values(S().factions)) {
+      const f = F.id;
+      if (!F.alive || F.rebel || f === S().player || signed.has(f)) continue;
+      for (const other of neighbors(f)) {
+        if (!GAME.fac(other)?.alive || other === S().player || signed.has(other)) continue;
+        const r = GAME.getRel(f, other);
+        if (r.war || r.op < 10) continue;
+        const foe = r.op >= 25 && !r.ally && GAME.commonRivals(f, other)[0];
+        const offers = [...(foe ? [['defense', foe]] : []), ['market'], ['truce']];
+        if (!offers.some(([kind, target]) => GAME.signPact(f, other, kind, target).ok)) continue;
+        signed.add(f);
+        signed.add(other);
+        break;
+      }
+    }
   }
 
   // ---------- 军事 ----------
@@ -802,6 +821,6 @@ var AI = (function () {
     }
   }
 
-  return { turn, delegatedTurn, prisonersTurn, armyPower, cityDefense, eventAnswer };
+  return { turn, delegatedTurn, prisonersTurn, pactsTurn, armyPower, cityDefense, eventAnswer };
 })();
 if (typeof module !== 'undefined') module.exports = AI;

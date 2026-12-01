@@ -728,6 +728,7 @@ var RENDER = (function () {
     }
     // 城市与军队（屏幕坐标）
     labels = []; labelBlocks = [];
+    drawPasses(S, z);
     if (opts.showSites) drawSites(S, z);
     drawCaptivity(S, z);
     drawFrontier(S, z);
@@ -909,6 +910,33 @@ var RENDER = (function () {
         ctx.fillStyle = 'rgba(110,60,20,0.95)'; ctx.fillText(r[0], x, y + 0.5);
       }
     }
+  }
+  function drawPasses(S, z) {
+    if (z < 0.38) return;
+    ctx.save();
+    for (const p of GEO.PASSES) {
+      if (!S.explored[p.tile]) continue;
+      const point = t => w2s(tx(t), ty(t));
+      const [x, y] = point(p.tile);
+      if (!onScreen(x, y, 200)) continue;
+      if (z >= 0.65) {
+        ctx.beginPath();
+        for (let i = 1; i < p.route.length; i++) {
+          const a = p.route[i - 1], b = p.route[i];
+          if (S.explored[a] && S.explored[b]) { ctx.moveTo(...point(a)); ctx.lineTo(...point(b)); }
+        }
+        ctx.strokeStyle = '#795331'; ctx.lineWidth = 1.8; ctx.setLineDash([3, 4]); ctx.stroke(); ctx.setLineDash([]);
+      }
+      const size = Math.max(15, Math.min(21, 11 + z * 5));
+      const markerY = y - (GAME.armyAt(p.tile) ? size : 0);
+      ctx.fillStyle = '#efe3c7'; ctx.strokeStyle = '#795331'; ctx.lineWidth = 1.5;
+      roundRect(ctx, x - size / 2, markerY - size / 2, size, size, 2);
+      ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#583521'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.font = `bold ${Math.round(size * .75)}px ${FONT}`; ctx.fillText('关', x, markerY + 1);
+      if (z >= .65) pushLabel(p.name, x - 3, markerY + size + 2, Math.max(11, 10 + 2 * z), '#583521', 23, 3, { owner: p.name, bold: true });
+    }
+    ctx.restore();
   }
   function drawSites(S, z) {
     if (!S.sites || z < 0.38) return;

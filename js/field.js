@@ -251,6 +251,7 @@ var FIELD = (function () {
       return 'plain';
     });
     const riversBeforeRoads = terrain.slice();
+    const pass = !city && GEO.passAt(tile);
     const villages = [];
     for (const t of area) {
       if (t === tile || !towns(t)) continue;
@@ -287,6 +288,11 @@ var FIELD = (function () {
           .reduce((best, p) => best == null || dist(i, p) < dist(i, best) ? p : best, null);
         if (j != null) makeRoad(j, hall);
       }
+      if (pass) for (const i of CELLS) {
+        const depth = y(i) - CY, side = abs(x(i) - (CX - depth * 0.65));
+        if (abs(depth) <= 2) terrain[i] = side <= 1 ? (riverInfo[i] ? 'bridge' : 'pass') : 'mountain';
+        else if (abs(depth) <= 6 && side <= 1) terrain[i] = riverInfo[i] ? 'bridge' : 'road';
+      }
       // 六向岸缘须有进军道路。隔绝水域的方向由真实可通岸缘接替。
       const linked = () => flood(hall, i => terrain[i] !== 'wall' && !water(terrain[i]) && terrain[i] !== 'mountain');
       let land = linked();
@@ -298,7 +304,7 @@ var FIELD = (function () {
       return { tile, city, terrain, riverInfo, riverBands, res: cx, land, hall, gates,
         zones: STARTS.map(zone => zone.some(i => land.has(i) && openLand(terrain[i])) ? zone :
           [...land].filter(i => EDGE.includes(i)).length ? [...land].filter(i => EDGE.includes(i)) : [...land]),
-        defense: city ? castle : DEFENSE };
+        defense: city ? castle : DEFENSE, pass };
     }
     const wetCells = flood(CENTER, i => water(terrain[i]));
     const banks = STARTS.map(zone => zone.some(i => wetCells.has(i)) ? zone : [...wetCells].filter(i => EDGE.includes(i)));
