@@ -430,7 +430,7 @@ var FIELD = (function () {
       G.sumStr(q.units) / GEO.dist(q.tile, tile) - G.sumStr(p.units) / GEO.dist(p.tile, tile) || p.id - q.id).slice(0, 2);
   }
   function create(G, army, tile, options = {}) {
-    const { mods = {}, seed = 0, reinforcements = [[], []] } = options;
+    const { mods = {}, seed = 0, reinforcements = [[], []], commandSide = null } = options;
     const B = G.battleSides(army, tile), city = B.c?.f === B.defF ? B.c : null;
     const grid = map(G, tile, !!city), dir = direction(tile, army.tile);
     const mountainField = !city && GEO.terrain[tile] === GEO.T.MTN;
@@ -703,7 +703,7 @@ var FIELD = (function () {
     }
     function visibleTo(side, u) {
       if (!valid(u)) return false;
-      if (u.side === side) return true;
+      if (u.side === side || side === commandSide) return true;
       if (!st.started) return false;
       const nearby = () => NBR[u.pos].some(i => at(i)?.side === side && !at(i)?.wagon);
       if (u.revealed === st.round || (terrain[u.pos] === 'forest' ? nearby() : seesCell(side, u.pos))) {
@@ -939,7 +939,7 @@ var FIELD = (function () {
       const a = COMBAT.index[u.t], b = COMBAT.index[foe.t], matrix = close ? COMBAT.closeMatches : COMBAT.matches;
       if (!foe.wagon) st.firstContact ??= st.round;
       const hitAt = foe.pos, shelling = u.side === 0 && terrain[hitAt] === 'wall' && U[u.t].siege;
-      const ambush = !(u.seen & (1 << foe.side)) && !visibleTo(foe.side, u);
+      const ambush = commandSide == null && !(u.seen & (1 << foe.side)) && !visibleTo(foe.side, u);
       const flank = NBR[hitAt].some(i => able(at(i)) && at(i) !== u && at(i).side === u.side);
       const crossing = FT[terrain[hitAt]].crossing;
       const shock = (ambush ? 10 : 0) + (flank ? 5 : 0) + (crossing ? (effect(foe, 'water') ? 4 : 8) : 0);
@@ -1447,7 +1447,7 @@ var FIELD = (function () {
     }
     return Object.assign(st, { at, alive, deploy, place, flag, assignFlag, marker, moveCost, range, reach,
       movePoints, movement, targets, gateable, works, move, strike, strikeGate, start, advance, retreat, aiPhase, auto,
-      visibleTo, seesCell, tacticTargets, tacticChance, cast, skills, useSkill, duelTargets, challenge, duelRound, dismissDuel,
+      onField: valid, visibleTo, seesCell, tacticTargets, tacticChance, cast, skills, useSkill, duelTargets, challenge, duelRound, dismissDuel,
       ladderTargets, ladder });
   }
 
