@@ -56,6 +56,7 @@ var GAME = (function () {
   function rec(e) {
     ANIM.push(e);
     if (e.k === 'mv' || e.k === 'die' || e.k === 'new' || e.k === 'cap' || e.k === 'bt') liveSupply = null;
+    if (e.k === 'cap') routeSupply?.clear();
     if (battleCache) {
       if (e.k === 'bt') {
         battleCache.armies.delete(e.aid);
@@ -156,7 +157,11 @@ var GAME = (function () {
     }
     for (const f of knownF.concat(['chola', 'lanka', 'abbasid', 'seljuk', 'oman', 'yemen', 'pala', 'chalukya'])) meet('song', f, true);
     updateVisibility();
+    // 开局舆图已经落定。先编好自动战摘要和属地物产，按地改制仍沿用原缓存失效点。
+    if (typeof FIELD !== 'undefined') FIELD.preparedBriefs(S);
+    for (const c of S.cities) workTileYields(c);
     log('绍兴十年七月，岳飞大破金兀术于郾城，兵锋直指汴京。', 'big');
+    log('岳家军与张宪部携两季随军粮秣，足资北进。', 'mil');
     S.pending.push({ ev: 'jinpai' });
     return S;
   }
@@ -510,8 +515,9 @@ var GAME = (function () {
       a.morale = 90;
       return a;
     };
-    mk('song', '岳飞', H(114.0, 33.6), ['elite', 'elite', 'cav', 'cav', 'inf', 'inf', 'inf', 'bow', 'bow'], '岳家军');
-    mk('song', '张宪', H(113.6, 34.3), ['cav', 'inf', 'inf', 'bow'], '');
+    const yue = mk('song', '岳飞', H(114.0, 33.6), ['elite', 'elite', 'cav', 'cav', 'inf', 'inf', 'inf', 'bow', 'bow'], '岳家军');
+    const zhang = mk('song', '张宪', H(113.6, 34.3), ['cav', 'inf', 'inf', 'bow'], '');
+    for (const a of [yue, zhang]) if (a) a.rationsUntil = S.T + 2;
     const han = mk('song', '韩世忠', city(S.cities.find(c => c.name === '楚州').id).tile, ['inf', 'inf', 'inf', 'bow', 'bow', 'navy', 'navy'], '韩家军');
     const liang = G('梁红玉', 'song');
     if (han && liang) setDeputy(han.id, liang.id);
@@ -1094,49 +1100,66 @@ var GAME = (function () {
   function armyAt(t) {
     for (const a of S.armies) if (a.tile === t) return a;
   }
-  function supplyMap(f, cache, ignoreEnemy = false, ignoreRidge = false) {
-    const key = f + (ignoreEnemy ? ':open' : '') + (ignoreRidge ? ':ridge' : '');
+  function supplyMap(f, cache, { ignoreBlockade = false, ignoreRidge = false, ignoreDistance = false } = {}) {
+    const key = f + (ignoreBlockade ? ':open' : '') + (ignoreRidge ? ':ridge' : '') + (ignoreDistance ? ':distance' : '');
     if (cache.has(key)) return cache.get(key);
     const range = DATA.NOMAD[fac(f)?.culture] ? 7 : 4;
     const land = new Uint8Array(GEO.terrain.length), sea = new Uint8Array(GEO.terrain.length);
-    const blocked = new Map(), allowed = new Set(Object.keys(S.factions).filter(o => o === f || allied(f, o)));
+    const blocked = new Map(), foes = new Set(Object.keys(S.factions).filter(o => atWar(f, o)));
+    const landCost = tile => !ignoreDistance && foes.has(tileOwner(tile)) ? 2 : 1;
     const owned = S.cities.filter(c => c.f === f);
-    if (!ignoreEnemy) {
-      const foes = new Set(Object.keys(S.factions).filter(o => atWar(f, o)));
+    if (!ignoreBlockade) {
       for (const a of S.armies) if (foes.has(a.f)) {
         blocked.set(a.tile, a.f);
         for (const i of GEO.NBR[a.tile]) if (!blocked.has(i)) blocked.set(i, a.f);
       }
+      for (const c of S.cities) if (foes.has(c.f) && c.garrison.some(u => u.s > 0)) blocked.set(c.tile, c.f);
     }
-    function spread(steps, distance, homes, passable) {
-      const queue = [];
+    function spread(steps, distance, homes, cost) {
+      // 按余程由多至少展开，使较长的安全绕道可以胜过较近的敌境路。
+      const queues = Array.from({ length: steps + 2 }, () => []);
       for (const c of homes) if (!blocked.has(c.tile)) {
         distance[c.tile] = steps + 1;
-        queue.push(c.tile);
+        queues[steps + 1].push(c.tile);
       }
-      for (let head = 0; head < queue.length; head++) {
-        const tile = queue[head], next = distance[tile] - 1;
-        if (!next) continue;
-        for (const i of GEO.NBR[tile]) if (!distance[i] && !blocked.has(i) && passable(i)) {
+      for (let remaining = steps + 1; remaining > 1; remaining--) for (const tile of queues[remaining]) {
+        if (distance[tile] !== remaining) continue;
+        for (const i of GEO.NBR[tile]) {
+          if (blocked.has(i)) continue;
+          const next = remaining - cost(i);
+          if (next <= distance[i]) continue;
           distance[i] = next;
-          queue.push(i);
+          queues[next].push(i);
         }
       }
     }
-    spread(range, land, owned, i => {
-      const owner = tileOwner(i);
-      return !GEO.isWater(i) && (ignoreRidge || !GEO.passRidge(i)) && (!owner || allowed.has(owner));
-    });
-    spread(6, sea, owned.filter(c => c.port), i => GEO.terrain[i] === T.SEA);
-    const map = { land, sea, blocked, range };
+    spread(range, land, owned, i => !GEO.isWater(i) && (ignoreRidge || !GEO.passRidge(i)) ? landCost(i) : Infinity);
+    spread(6, sea, owned.filter(c => c.port), i => GEO.terrain[i] === T.SEA ? 1 : Infinity);
+    const map = { land, sea, blocked, range, landCost };
     cache.set(key, map);
     return map;
   }
-  function supplyReaches({ land, sea }, tile) {
-    if (land[tile] || sea[tile]) return true;
-    // 军团所在格是粮道末端。可由相邻的安全格转运至此，途中仍须逐格畅通。
-    if (GEO.isWater(tile)) return false;
-    return GEO.NBR[tile].some(i => land[i] > 1 || GEO.terrain[i] === T.SEA && sea[i] > 1);
+  function supplyLastLeg(map, tile) {
+    if (GEO.isWater(tile)) return -1;
+    const cost = map.landCost(tile);
+    // 封锁和险脊截断途经之处，军团可从相邻的安全格接粮。
+    return GEO.NBR[tile].find(i => map.land[i] > cost ||
+      GEO.terrain[i] === T.SEA && map.sea[i] > cost) ?? -1;
+  }
+  function supplyReaches(map, tile) {
+    return !!(map.land[tile] || map.sea[tile]) || supplyLastLeg(map, tile) >= 0;
+  }
+  function supplyBlocker(open, blocked, tile) {
+    const destination = tile;
+    const onWater = GEO.isWater(destination);
+    if (!open.land[tile] && !open.sea[tile]) tile = supplyLastLeg(open, tile);
+    const land = !!open.land[tile], distance = land ? open.land : open.sea;
+    while (tile >= 0) {
+      if ((onWater || tile !== destination) && blocked.has(tile)) return blocked.get(tile);
+      const next = distance[tile] + (land ? open.landCost(tile) : 1);
+      tile = GEO.NBR[tile].find(i => distance[i] === next) ?? -1;
+    }
+    return null;
   }
   function currentSupply() {
     if (!liveSupply || liveSupply.world !== S || liveSupply.armies !== S.armies || liveSupply.territory !== S.tileCity || liveSupply.turn !== S.turn) {
@@ -1144,42 +1167,31 @@ var GAME = (function () {
     }
     return liveSupply.maps;
   }
+  const hasRations = a => a?.f === 'song' && a.rationsUntil != null && !coalitionDue(a.rationsUntil);
   function supplyStatus(a, describe = false) {
     if (!a || a.frontier != null || cityAt(a.tile)?.f === a.f) return { ok: true };
+    if (hasRations(a)) return { ok: true, rations: true };
     const cache = currentSupply(), map = supplyMap(a.f, cache), ok = supplyReaches(map, a.tile);
     if (ok || !describe) return { ok };
-    let open = supplyMap(a.f, cache, true);
-    const onLand = !GEO.isWater(a.tile);
-    if (onLand && !supplyReaches(open, a.tile)) {
-      const withoutRidges = supplyMap(a.f, cache, true, true);
-      if (supplyReaches(withoutRidges, a.tile)) {
-        if (supplyReaches(supplyMap(a.f, cache, false, true), a.tile)) return { ok: false, reason: '山路险绝，粮道不通。' };
-        open = withoutRidges;
-      }
+    const open = supplyMap(a.f, cache, { ignoreBlockade: true });
+    if (!supplyReaches(open, a.tile) && supplyReaches(supplyMap(a.f, cache, { ignoreRidge: true }), a.tile)) {
+      return { ok: false, reason: '山路险绝，粮道不通。' };
     }
-    if (supplyReaches(open, a.tile)) {
-      // 沿一条本可通粮的最短路回溯，查明把住粮道的是哪支敌军。
-      const land = !GEO.isWater(a.tile) && (open.land[a.tile] || GEO.NBR[a.tile].some(i => open.land[i] > 1));
-      const distance = land ? open.land : open.sea;
-      let tile = a.tile;
-      for (let step = 0; step <= Math.max(map.range, 6); step++) {
-        const foe = (tile !== a.tile || cityAt(tile)?.f === a.f) && map.blocked.get(tile);
-        if (foe) return { ok: false, reason: `粮道为${fac(foe).name}军所断。` };
-        const next = GEO.NBR[tile].find(i => distance[i] > Math.max(1, distance[tile]));
-        if (next == null) break;
-        tile = next;
-      }
-      return { ok: false, reason: '敌军扼守沿途，粮道不通。' };
+    const openRoute = supplyReaches(open, a.tile) ? open : supplyMap(a.f, cache, { ignoreBlockade: true, ignoreRidge: true });
+    if (supplyReaches(openRoute, a.tile)) {
+      const foe = supplyBlocker(openRoute, map.blocked, a.tile);
+      if (foe) return { ok: false, reason: `粮道为${fac(foe).name}军所断。` };
+      return { ok: false, reason: '山路险绝，粮道不通。' };
     }
-    const nearby = citiesOf(a.f).some(c => GEO.dist(c.tile, a.tile) <= (onLand ? map.range : 6) && (onLand || c.port));
-    return { ok: false, reason: nearby ? '附近虽有州郡，沿途无路可运粮。' :
-      onLand ? `${cnNum(map.range)}格陆程内无本国州郡。` : '六格海程内无本国港口。' };
+    const shortened = supplyMap(a.f, cache, { ignoreBlockade: true, ignoreRidge: true, ignoreDistance: true });
+    return { ok: false, reason: supplyReaches(shortened, a.tile) ? '深入敌境，粮道过远。' : '附近无本国州郡。' };
   }
   function supplyForMarch(f) {
-    const map = supplyMap(f, routeSupply || currentSupply());
-    return tile => cityAt(tile)?.f === f || supplyReaches(map, tile);
+    const cache = routeSupply || currentSupply();
+    return (tile, a) => hasRations(a) || cityAt(tile)?.f === f || supplyReaches(cache.get(f) || supplyMap(f, cache), tile);
   }
   function supplyChoke(a, enemy, supplied) {
+    if (hasRations(enemy)) return null;
     const map = supplyMap(enemy.f, routeSupply || currentSupply());
     if (map.land[enemy.tile] > map.range - 1 || !supplyReaches(map, enemy.tile)) return null;
     const approaches = GEO.NBR[enemy.tile].filter(i => map.land[i] > 1 && map.land[i] > map.land[enemy.tile]);
@@ -1194,7 +1206,7 @@ var GAME = (function () {
     return best;
   }
   const supplyLossFactor = f => f === S.player ? difficultyRules().supplyLoss : 1;
-  const supplyPenalty = a => a?.supplySince != null && cityAt(a.tile)?.f !== a.f && coalitionDue(a.supplySince + E())
+  const supplyPenalty = a => a?.supplySince != null && coalitionDue(a.supplySince + E()) && !supplyStatus(a).ok
     ? 1 - .08 * supplyLossFactor(a.f) : 1;
   function classifySupplies() {
     if (S._supplyTurn === S.turn) return;
@@ -1316,6 +1328,7 @@ var GAME = (function () {
   }
   function setCapital(c) {
     const F = fac(c.f), previous = city(F.capital);
+    const before = cityTier(c).name;
     if (previous && previous !== c && previous.cap && previous.f === c.f) {
       previous.cap = false;
       previous.tier = 2;
@@ -1325,11 +1338,16 @@ var GAME = (function () {
     c.cap = true;
     c.tier = 3;
     c.queue = c.queue.filter(q => q.kind !== 'tier');
+    if (c !== previous && c.f === S.player) {
+      log(cityPromotionText(c.name, before, c.tier) + '。', 'eco', c.tile);
+      S.pending.push({ ev: 'cityPromotion', city: c.id, before, tier: c.tier });
+    }
   }
   function loseCityTier(c) {
     c.cap = false;
     c.tier = Math.max(0, c.tier - 1);
     c.role = c.roleT = null;
+    c.tierPromotedAt = null;
   }
   function roleTime(c, seasons) {
     return c.roleT == null ? 0 : Math.max(0, Math.round((c.roleT + seasons - S.T) * 90)) / 90;
@@ -2457,6 +2475,9 @@ var GAME = (function () {
     for (const u of units) if (u.s >= minimum) counts[u.t] = (counts[u.t] || 0) + u.s;
     return counts;
   }
+  function reportTroops(units) {
+    return Object.fromEntries(Object.entries(strengthByType(units, 10)).map(([type, strength]) => [type, strength * 5]));
+  }
   function primaryType(counts) {
     return Object.keys(counts).reduce((best, type) => best == null || counts[type] > counts[best] ? type : best, null);
   }
@@ -2505,7 +2526,7 @@ var GAME = (function () {
     if (a.f !== 'rebel' && defF !== 'rebel' && defF !== a.f) (getRel(a.f, defF).struckBy ||= {})[a.f] = S.T;
     const before = opts.manual ? opts.manual.before : { a: sumStr(A.units), d: sumStr(D.units), wall: c ? c.wall : 0 };
     const unitBefore = a.f === S.player || defF === S.player
-      ? opts.manual?.unitBefore || { a: strengthByType(A.units), d: strengthByType(D.units) } : null;
+      ? { a: reportTroops(A.units), d: reportTroops(D.units) } : null;
     const fullWall = a.f === S.player && c?.f === defF && before.wall >= maxWall(c) - 0.01;
     const apply = (units, loss) => { for (const u of units) u.s = Math.round(u.s * (1 - clamp(loss * rnd(0.75, 1.25), 0, 0.95))); };
     let r, wallLoss = 0;
@@ -2569,7 +2590,7 @@ var GAME = (function () {
     rep.attDeputy = A.deputy ?? null;
     rep.defDeputy = D.deputy ?? null;
     if (forces) rep.fieldCaptives = [];
-    if (unitBefore) rep.unitStrength = { before: unitBefore, after: { a: strengthByType(A.units), d: strengthByType(D.units, 10) } };
+    if (unitBefore) rep.unitStrength = { before: unitBefore, after: { a: reportTroops(A.units), d: reportTroops(D.units) } };
     a.mp = 0;
     const F_a = fac(a.f), F_d = fac(defF);
     if (!draw) addWarScore(a.f, defF, attWin ? 2 : -2);
@@ -2803,6 +2824,13 @@ var GAME = (function () {
     p.rolls ||= levelRolls();
     p.opts = levelOptions(g, p.track, p.rolls);
   }
+  function preferredLevel(p) {
+    prepareLevel(p);
+    const g = gen(p.gen), role = trainingRole(g), track = TRAINING[role];
+    const stats = p.opts.filter(o => o.k === 'stat');
+    const suited = stats.filter(o => track.stats.includes(o.s));
+    return (suited.length ? suited : stats).reduce((best, o) => !best || g[o.s] > g[best.s] ? o : best, null) || p.opts[0];
+  }
   function resolveLevel(p, o) {
     const g = gen(p.gen);
     if (!g || g.f !== S.player || ['dead', 'gone', 'captive'].includes(g.status) || o.k === 'max') return;
@@ -2829,7 +2857,7 @@ var GAME = (function () {
     while (g.lv < 10 && g.exp + 1e-8 >= nextLv(g)) {
       g.lv++;
       const track = role || trainingRole(g), rolls = levelRolls(), opts = levelOptions(g, track, rolls);
-      if (g.f === S.player) { S.pending.push({ ev: 'levelup', gen: g.id, lv: g.lv, opts, track, rolls }); log(`${g.name}积功晋升至 ${g.lv} 级。`, track === 'govern' ? 'eco' : 'mil'); }
+      if (g.f === S.player) { S.pending.push({ ev: 'levelup', gen: g.id, lv: g.lv, turn: S._levelTurn ?? S.turn, opts, track, rolls }); log(`${g.name}积功晋升至 ${g.lv} 级。`, track === 'govern' ? 'eco' : 'mil'); }
       else applyLevel(g, pick(opts));
     }
   }
@@ -3128,6 +3156,7 @@ var GAME = (function () {
       const c = addCity(p.name, S.player, p.tile, DATA.FRONTIER.pop);
       p.city = c.id;
       initCityTier(c);
+      c.tierPromotedAt = S.T;
       c.wall = maxWall(c);
       rec({ k: 'gain', tile: p.tile, f: S.player, text: p.name + '筑成' });
       log(`${p.name}新县筑成，迁民${cnNum(c.pop)}万户，入我版籍。`, 'big', p.tile);
@@ -4371,7 +4400,8 @@ var GAME = (function () {
             governExp(c, 8, '升等告成');
             if (player) {
               log(cityPromotionText(c.name, before, c.tier) + '。', 'eco', c.tile);
-              if (!q.delegated) S.pending.push({ ev: 'cityPromotion', city: c.id, before, tier: c.tier });
+              c.tierPromotedAt = S.T + e;
+              if (c.tier >= 2) S.pending.push({ ev: 'cityPromotion', city: c.id, before, tier: c.tier });
             }
           }
           else if (q.kind === 'elite') {
@@ -4644,6 +4674,11 @@ var GAME = (function () {
 
   function endTurn(automated = false) {
     if (S.defeat) return;
+    S._levelTurn = S.turn + 1;
+    try { return settleTurn(automated); }
+    finally { delete S._levelTurn; }
+  }
+  function settleTurn(automated) {
     S._defQ = [];
     classifySupplies();
     // 长回合的军令仍按季内时点落地。受托军队可在对方两次出击之间应战。
@@ -4778,6 +4813,7 @@ var GAME = (function () {
     for (const c of S.cities) {
       delete c._bfx;
       initCityTier(c);
+      c.tierPromotedAt ??= null;
       c.recentCapture ??= null;
       c.lastSiege ??= null;
       c.battleTurn ??= null;
@@ -4820,6 +4856,7 @@ var GAME = (function () {
       a.fortT ??= null; a.expeditionWarned ??= false; a.battleTurn ??= null;
       a.deputy ??= null;
       a.supplySince ??= null;
+      a.rationsUntil ??= null;
       for (const u of a.units) {
         u.refT ??= null; u.xp ??= 0;
         if (u.training != null && !inTraining.has(u)) delete u.training;
@@ -4878,7 +4915,7 @@ var GAME = (function () {
     equipItem, unequipItem, itemNames, itemOfficer, isItemOldOwner, itemOldOwners, itemMoveReason, itemEquipReason, itemGain, recoverItem, grantItem, sweepItemTransfers,
     get S() { return S; }, on, emit, newGame, garrisonCap, hooks, donateInfo, donate, reliefCost, reliefReady, relief, rewardCost, rewardReady, rewardArmy, migrateCost, migrateOk, migrate, techFx, bldFx, techEff, bldEff, growthTh, winChance, takeDefenses, defenseValid, previewBattle, strengthByType, battleSides, sidePowerPub: (...x) => sidePower(...x), skillMult: (...x) => skillMult(...x), itemSum: (...x) => itemSum(...x), hasSkill, skillList, levelOptions, optText, applyLevel, gainExp, nextLv, siteAt, siteUsable, continueArmy, STAT_NAME, takeAnim, E, unitName, mpFactor, armyMP, SCALE_NAME, serialize, deserialize, endTurn, log, dateStr, cnNum, cityPromotionText, seasonPulses, seasonPulseTime,
     fac, city, gen, army, armyAt, cityAt, tileOwner, cityTiles, cityYield, tileYield, loyaltyTarget, setCityLoyalty, changeCityLoyalty, governorEffects, GOVERN_SERVICE, civil, versatile, weakCommand, campaignCommand: battleCommand, adviserBonus, maxWall, strategicIncome, luxuryCount,
-    prepareLevel, resolveLevel,
+    prepareLevel, preferredLevel, resolveLevel,
     frontierAt, foundationOrder, orderFoundation, campSpoils, resolveCampSpoils,
     cityTier, cityRoleFx, setCapital, buildingCount, buildingFull, buildingCost, demolishBuilding, tierUpgrade, canUpgradeCity, queueTier, roleTime, setCityRole,
     workOptions, workCost, queueWork, hostReward, bribeTerms, bribeGeneral, borderMarketOpen, moraleCap, siegeDamage, campaignOffense, mongolCampaign, steppeProtected, woundGeneral,

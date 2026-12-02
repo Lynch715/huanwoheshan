@@ -670,6 +670,7 @@ var AI = (function () {
   function armyAct(a, cities, enemies, ctx) {
     if (GAME.trainingArmy(a)) return;
     const f = a.f;
+    const supplied = tile => ctx.supplied(tile, a);
     const here = GAME.cityAt(a.tile);
     // 城中补员
     if (here && here.f === f) {
@@ -696,13 +697,13 @@ var AI = (function () {
     const front = horde ? facCampaignFront(f, ctx.es) : ctx.focusSong ? S().player : null;
     const otherFront = owner => front && owner !== front ? (horde ? 15 : 8) : 0;
     let goal = null;
-    const shortOfFood = a.supplySince != null && !ctx.supplied(a.tile);
+    const shortOfFood = a.supplySince != null && !supplied(a.tile);
     const worn = avg < (horde ? 32 : rules?.retreat ?? 45) || a.morale < (horde ? 20 : rules?.morale ?? 30) ||
       shortOfFood && (avg < 75 || a.morale < 55);
     const undermanned = rules && a.units.length <= 2 && a.units.length < GAME.armyCap(a) / 2;
     if (worn || undermanned) {
       // 围城不退：兵员和士气尚能一战，且紧邻的电脑城池守备已弱，方可续攻。
-      const pressOn = !undermanned && a.supplySince == null && f !== S().player && avg >= 30 && a.morale >= 15 &&
+      const pressOn = !undermanned && !shortOfFood && f !== S().player && avg >= 30 && a.morale >= 15 &&
         ctx.eCities.find(c => ctx.es.has(c.f) && c.f !== S().player && c.f !== 'rebel' &&
           GEO.dist(c.tile, a.tile) === 1 && !(a.badTargets?.[c.id] > S().T) && oddsAgainst(c.tile) * AI_ASSAULT <= 1);
       const c = pressOn || nearestOwnCity(a, cities, shortOfFood || !!rules);
@@ -717,7 +718,7 @@ var AI = (function () {
         if (ctx.fightSong && !siegeReady(GAME.cityAt(o.tile), ctx)) continue;
         if (d > 4 && !cities.some(c => GEO.dist(c.tile, o.tile) <= 3)) continue;
         const risk = oddsAgainst(o.tile);
-        const score = d + risk + otherFront(o.f) + (ctx.supplied(o.tile) ? 0 : 2);
+        const score = d + risk + otherFront(o.f) + (supplied(o.tile) ? 0 : 2);
         if (risk < 1.15 && score < td) { td = score; threat = o; }
       }
       // 进攻目标城市
@@ -737,16 +738,16 @@ var AI = (function () {
         const north = f === 'jin' && border && S().T < 20 ? rules.northPush : 0;
         const weakness = border && c.recentCapture && S().T - c.recentCapture.t < rules.reconquest ? (100 - c.loyalty) * rules.unrestWeight : 0;
         const score = d + def / 15 * (border ? rules.defenseWeight : 1) - (c.cap ? 3 : 0) -
-          north - weakness - (reconquest ? 8 : 0) + otherFront(c.f) + (ctx.supplied(c.tile) ? 0 : 2);
+          north - weakness - (reconquest ? 8 : 0) + otherFront(c.f) + (supplied(c.tile) ? 0 : 2);
         if (score < best) { best = score; tgt = c; }
       }
       if (threat && (!tgt || td < GEO.dist(tgt.tile, a.tile) + oddsAgainst(tgt.tile) + otherFront(tgt.f) - (horde ? 4 : 0))) goal = threat.tile;
       else if (tgt) goal = tgt.tile;
       else {
-        if (ctx.fightSong && avg >= 65 && a.morale >= 65 && ctx.supplied(a.tile)) {
+        if (ctx.fightSong && avg >= 65 && a.morale >= 65 && supplied(a.tile)) {
           const intruder = ctx.eArmies.find(o => o.f === S().player && S().armies.includes(o) && GEO.dist(o.tile, a.tile) <= 4 &&
             GAME.tileOwner(o.tile) !== o.f);
-          if (intruder) goal = GAME.supplyChoke(a, intruder, ctx.supplied);
+          if (intruder) goal = GAME.supplyChoke(a, intruder, supplied);
         }
         // 集结于前线城市
         if (goal == null && ctx.frontier === undefined) {
@@ -772,7 +773,7 @@ var AI = (function () {
     }
     if (goal == null) return;
     if (a.aiGoal !== goal || !a.path || !a.path.length) {
-      const p = GAME.findPath(a, goal, 2500, ctx.supplied);
+      const p = GAME.findPath(a, goal, 2500, supplied);
       if (!p) {
         a.badTargets = a.badTargets || {};
         const c = GAME.cityAt(goal); if (c) a.badTargets[c.id] = S().T + 2;

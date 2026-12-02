@@ -2388,10 +2388,11 @@ var EVENTS = (function () {
     city: 10, population: 0.5, capital: 50, tech: 8, treasuryCap: 20000, treasuryDivisor: 100,
     win: 2, loss: 1, conquest: 40, speedYears: 200, speedPoints: 5, unify: 1000, defeat: 0.5,
     difficulties: [0.6, 1, 1.4, 2],
-    ratings: [[12000, '千古一帝'], [7000, '中兴英主'], [3500, '守成之君'], [900, '偏安之主'], [0, '亡国之君']],
+    ratings: [[12000, '千古一帝'], [7000, '中兴英主'], [3500, '守成之君'], [900, '偏安之主'], [0, '草创之主']],
   };
   const RESULT_TITLE = { unify: '海内一统', defeat: '社稷倾覆', retire: '禅位封卷' };
-  const scoreRating = score => (SCORE_RULES.ratings.find(([min]) => score >= min) || SCORE_RULES.ratings.at(-1))[1];
+  const scoreRating = (score, result) => result === 'defeat' ? '亡国之君' :
+    (SCORE_RULES.ratings.find(([min]) => score >= min) || SCORE_RULES.ratings.at(-1))[1];
   const speedBasis = elapsed => `(${SCORE_RULES.speedYears} − ${elapsed}) 年 × ${SCORE_RULES.speedPoints}` +
     (elapsed > SCORE_RULES.speedYears ? '（最低 0）' : '');
   function scoreBreakdown(result, factor, rows) {
@@ -2405,12 +2406,12 @@ var EVENTS = (function () {
       ['结局', outcome, result === 'defeat' ? `${subtotal} × (${R.defeat} − 1)` : RESULT_TITLE[result]],
       ['难度调整', total - beforeDifficulty, `${beforeDifficulty} × (${factor.toFixed(1)} − 1)`],
     );
-    return { rows: rounded, total, rating: scoreRating(total) };
+    return { rows: rounded, total, rating: scoreRating(total, result) };
   }
   function settlementScore(ending) {
     const score = ending.score;
     if (!score) return finalScore(ending.type);
-    if (score.rows.at(-1)?.[0] === '难度调整') return score;
+    if (score.rows.at(-1)?.[0] === '难度调整') return { ...score, rating: scoreRating(score.total, ending.type) };
     // 旧档已有结算快照时，按保存的分项重算，保留当时的功业与评语。
     const rows = score.rows.filter(([label]) => label !== '结局').map(row => {
       if (ending.type !== 'unify' || row[0] !== '用时加成') return row;
@@ -3273,7 +3274,7 @@ var EVENTS = (function () {
     if (p.ev === 'battleWound') return playerGeneral(p.gen)?.wound > 0;
     if (p.ev === 'plague') return !!owned(p.city, P());
     if (p.ev === 'frontierSpoils') return !!GAME.campSpoils(p.point);
-    if (p.ev === 'cityPromotion') return owned(p.city, P())?.tier === p.tier;
+    if (p.ev === 'cityPromotion') return p.tier >= 2 && owned(p.city, P())?.tier === p.tier;
     if (p.ev === 'hdjd') return !!ownedName('汴京', P());
     if (p.ev === 'offeredTreasure') return !G().itemsTaken[p.item] && !GAME.itemEquipReason(playerGeneral(p.gen), p.item);
     if (p.ev === 'peaceoffer' || p.ev === 'longxingPeace') return alive(p.from) && GAME.atWar(P(), p.from);
@@ -3284,6 +3285,36 @@ var EVENTS = (function () {
     if (p.ev === 'court_overmighty') return !!COURT.powerBase(p.gen);
     const row = DEFS[p.ev];
     return !row?.person || (GAME.gen(p.gen)?.name === row.person && !!playerGeneral(p.gen));
+  }
+
+  function settleLevels(batch, select) {
+    const auto = new Set();
+    for (const p of batch) {
+      if (!presentable(p)) continue;
+      const chosen = select?.get(p);
+      const option = chosen || GAME.preferredLevel(p);
+      GAME.resolveLevel(p, option);
+      if (!chosen && option.k !== 'max') auto.add(GAME.gen(p.gen).name);
+    }
+    if (auto.size) GAME.log(`${[...auto].join('、')}依所长精修。`, 'info');
+  }
+  const renownedCommanders = new Set(DATA.GEN.filter(([, , , tong, wu, zhi, zheng]) =>
+    tong >= 90 && tong + wu > zhi + zheng).map(([name]) => name));
+  function takeLevelBatch(first, mode) {
+    const pending = G().pending, turn = first.turn ?? G().turn, batch = [first];
+    G().pending = pending.filter(p => {
+      if (p.ev !== 'levelup' || (p.turn ?? G().turn) !== turn) return true;
+      batch.push(p);
+      return false;
+    });
+    const ask = [], auto = [];
+    for (const p of batch.filter(presentable)) {
+      const g = GAME.gen(p.gen);
+      const notable = g.hist && renownedCommanders.has(g.name);
+      (mode === 'all' || (mode !== 'auto' && notable) ? ask : auto).push(p);
+    }
+    settleLevels(auto);
+    return ask;
   }
 
   function view(p, touch = false) {
@@ -3320,7 +3351,7 @@ var EVENTS = (function () {
     GAME.emit('change');
   }
   // 自动处理（无人值守/AI）
-  return { presentable, initSchedule, isDecision, offer, offerFormerOfficial, historicalRecommendations, registry, turn, onBattle, annals, generalBio, initAchievements, achievements, customSlots, finalScore, settlementScore, settlementChronicle, view, resolve, peaceTerms, DEFS, spawnArmy,
+  return { presentable, takeLevelBatch, settleLevels, initSchedule, isDecision, offer, offerFormerOfficial, historicalRecommendations, registry, turn, onBattle, annals, generalBio, initAchievements, achievements, customSlots, finalScore, settlementScore, settlementChronicle, scoreRating, view, resolve, peaceTerms, DEFS, spawnArmy,
     initErSheng, validErSheng, erShengPeace, erShengReach, erShengRansomTerms, erShengRansomText, ransomErSheng };
 })();
 if (typeof module !== 'undefined') module.exports = EVENTS;

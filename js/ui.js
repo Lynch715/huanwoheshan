@@ -1,6 +1,6 @@
 // 界面与交互
 var UI = (function () {
-  const VERSION = '0.25.1';
+  const VERSION = '0.26.0';
   const CREATOR = '大老师', WECHAT = 'lynchrrr';
   const $ = id => document.getElementById(id);
   const U = DATA.UNITS, B = DATA.BUILDINGS, TECH = DATA.TECHS;
@@ -29,7 +29,7 @@ var UI = (function () {
   // 触屏：不显示键盘快捷键提示
   const TOUCH = matchMedia('(pointer: coarse)');
   const kb = key => TOUCH.matches ? '' : ' ' + key;
-  const SET = Object.assign({ defend: 'all', follow: true, autosave: 'turn', ui: 1, showRes: true, showSites: true, showNames: true, fieldGrid: true }, (() => { try { return JSON.parse(localStorage.getItem('hwhs_settings') || '{}'); } catch (e) { return {}; } })());
+  const SET = Object.assign({ defend: 'all', follow: true, autosave: 'turn', promotion: 'historic', ui: 1, showRes: true, showSites: true, showNames: true, fieldGrid: true, fieldAutoNext: true }, (() => { try { return JSON.parse(localStorage.getItem('hwhs_settings') || '{}'); } catch (e) { return {}; } })());
   function applyUISize() {
     const zoom = phone.matches ? '' : SET.ui;
     for (const id of ['side', 'endturn', 'modal', 'tip', 'toasts']) $(id).style.zoom = zoom;
@@ -191,7 +191,6 @@ var UI = (function () {
     const hasAuto = !!localStorage.getItem(SAVE_PREFIX + 'auto');
     $('titlemenu').innerHTML = `
       ${hasAuto ? '<button data-t="continue">继续征程</button>' : ''}
-      <button data-t="new">新开天下</button>
       <div class="title-options" role="group" aria-labelledby="difficulty-label">
         <div class="title-label" id="difficulty-label">难度</div>
         <div class="diff">${DATA.DIFFICULTY.map((d, i) => `<button data-d="${i}" class="${i === difficulty ? 'on' : ''}" title="${esc(difficultyDescription(d, i))}">${d.name}</button>`).join('')}</div>
@@ -200,6 +199,7 @@ var UI = (function () {
         <div class="title-label" id="timescale-label">每回合</div>
         <div class="diff">${[[7, '一周'], [10, '一旬'], [30, '一月'], [90, '一季']].map(([v, n]) => `<button data-sc="${v}" class="${v === timeScale ? 'on' : ''}">${n}</button>`).join('')}</div>
       </div>
+      <button data-t="new">新开天下</button>
       <button data-t="load">读取存档</button>
       <button data-t="import">导入存档</button>
       <button data-t="hall">功业榜</button>
@@ -224,7 +224,11 @@ var UI = (function () {
   function withLoading(text, fn) {
     $('loadtext').textContent = text;
     $('loading').classList.remove('hidden');
-    setTimeout(() => { try { fn(); } catch (e) { console.error(e); alert('此事未能办妥，请重试。'); } $('loading').classList.add('hidden'); }, 30);
+    setTimeout(() => {
+      try { fn(); }
+      catch (e) { console.error(e); noticeBox('此事未成', '请稍候重试。'); }
+      finally { $('loading').classList.add('hidden'); }
+    }, 30);
   }
   let baseBuilt = false;
   function ensureBase() { if (!baseBuilt) { RENDER.buildBase(); baseBuilt = true; } }
@@ -338,7 +342,7 @@ var UI = (function () {
       ${PORTRAIT.img({ ...g, art: draftArt(g)[0] }, 48, 'alt=""')}
       <div><strong>${esc(g.name)}</strong> <span class="note">${customRoles[g.role]}</span><div class="note hire-skills">
         ${Object.entries(GAME.STAT_NAME).map(([key, label]) => `<span>${label} ${g[key]}</span>`).join('')}</div></div>
-      <button class="btn sm red" data-hire-choose="${i}">择录</button></article>`).join('')}</div>`;
+      <button class="btn sm" data-hire-choose="${i}">择录</button></article>`).join('')}</div>`;
     openModal(`<h1>招贤榜</h1>${roster ? candidates() : board}
       <div class="sheet-links">${roster ? '<button class="btn text-action" data-hire-decline>皆不录用</button>' : ''}
         <button class="btn text-action" data-act="gens">返回名册</button></div>`, { width: '550px', sheet: true });
@@ -742,7 +746,18 @@ var UI = (function () {
     $('importfile').onchange = e => {
       const f = e.target.files[0]; if (!f) return;
       const rd = new FileReader();
-      rd.onload = async () => { let txt; try { txt = await unpackSave(String(rd.result).trim()); } catch (err) { alert('存档无法读取：' + err.message); return; } withLoading('展读旧卷……', () => { try { GAME.deserialize(txt); ensureBase(); enterGame(); centerCapital(); toast('存档已导入'); } catch (err) { alert('存档无法读取：' + err.message); } }); };
+      const failed = () => noticeBox('展卷未成', '此卷无法读取，请另择存档。');
+      rd.onerror = failed;
+      rd.onload = async () => {
+        let txt;
+        try { txt = await unpackSave(String(rd.result).trim()); }
+        catch (err) { failed(); return; }
+        withLoading('展读旧卷……', () => {
+          try { GAME.deserialize(txt); }
+          catch (err) { failed(); return; }
+          ensureBase(); enterGame(); centerCapital(); toast('存档已导入');
+        });
+      };
       rd.readAsText(f); e.target.value = '';
     };
     $('modal-bg').addEventListener('click', e => { if (e.target.id === 'modal-bg' && !modalLocked) closeModal(); });
@@ -1208,7 +1223,9 @@ var UI = (function () {
     const y = GAME.cityYield(c), tg = GAME.loyaltyTarget(c), g = GAME.gen(c.governor);
     const tier = GAME.cityTier(c), next = DATA.CITY_TIERS[c.tier + 1];
     const tabs = [['gov', '内政'], ['mil', '军务'], ['trade', '海贸']];
-    let h = `<div class="ph">${facSeal(c.f, '')}<div><h2>${cityTitle(c)}${c.cap ? ' <span class="chip red">都城</span>' : ''}</h2><div class="sub">户口 ${c.pop}/${tier.pop} 万 · 仓储 ${Math.round(c.store)}/${Math.round(GAME.growthTh(c))}</div></div><button class="x" data-act="desel">×</button></div>
+    const promotion = c.tier <= 1 && c.tierPromotedAt != null && S().T - c.tierPromotedAt < 1 - 1e-8
+      ? ` <span class="chip city-promotion">新升${tier.name}</span>` : '';
+    let h = `<div class="ph">${facSeal(c.f, '')}<div><h2>${cityTitle(c)}${c.cap ? ' <span class="chip red">都城</span>' : ''}${promotion}</h2><div class="sub">户口 ${c.pop}/${tier.pop} 万 · 仓储 ${Math.round(c.store)}/${Math.round(GAME.growthTh(c))}</div></div><button class="x" data-act="desel">×</button></div>
       ${c.pop >= tier.pop ? `<div class="note city-pop-full">户口已盈，${next?.upgrade ? `须升为${next.name}方可续增` : `已达${tier.name}级上限`}。</div>` : ''}
       ${tier.vacantPct && !g ? '<div class="note">府无亲民之官，诸项产出减一成。</div>' : ''}
       <div class="stat"><div><b class="${y.food - y.foodNeed >= 0 ? 'pos' : 'neg'}">${sgn(y.food - y.foodNeed)}</b><span>余粮/季</span></div><div><b>${y.prod}</b><span>工/季</span></div><div><b>${y.gold}</b><span>钱/季${y.trade ? '(贸' + y.trade + ')' : ''}</span></div><div><b>${y.sci}</b><span>文/季</span></div></div>
@@ -1804,12 +1821,18 @@ var UI = (function () {
       { width: '520px', sheet: true, footer: actions, onClose: cancel });
     $('cy').onclick = () => { modalOnClose = null; closeModal(); yes(); }; $('cn').onclick = closeModal;
   }
+  function noticeBox(title, text, onClose) {
+    openModal(`<h1>${esc(title)}</h1><div class="story">${esc(text)}</div>`, {
+      width: '520px', sheet: true, footer: '<button class="btn red" id="notice-ok">知道了</button>', onClose,
+    });
+    $('notice-ok').onclick = closeModal;
+  }
   function pickGeneral(title, filter, sortKey, cb, allowNone) {
     const noneLabel = typeof allowNone === 'string' ? allowNone : '不设主将';
     const noneCap = typeof allowNone === 'string' ? '' : '4';
     const list = S().generals.filter(g => g.f === P() && GAME.availableIdle(g) && filter(g)).sort((x, y) => sortKey(y) - sortKey(x));
     const ready = '<p class="note">朝中暂无闲散之臣。可待科举取士、名士来投，或在将领名册中召回。</p>';
-    const choose = id => `<button class="btn sm red" type="button" data-pg="${id}">选</button>`;
+    const choose = id => `<button class="btn sm" type="button" data-pg="${id}">选</button>`;
     if (phone.matches) {
       const cards = list.map(g => recordCard(
         `${PORTRAIT.img(g, 40, 'alt=""')}<div class="record-name"><button type="button" class="record-link" data-pg-gen="${g.id}"><b>${esc(g.name)}</b></button>${generalBadges(g)}</div>
@@ -1820,7 +1843,7 @@ var UI = (function () {
     } else {
       let h = `<h1>${title}</h1><div class="scroll" style="max-height:60vh"><table class="t general-picker-table"><tr><th>姓名</th><th>年</th><th>统</th><th>武</th><th>智</th><th>政</th><th>特技</th><th>立场</th><th>统兵</th><th></th></tr>`;
       if (allowNone) h += `<tr><td>${noneLabel}</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td>${noneCap}</td><td><button class="btn sm" data-pg="-1">选</button></td></tr>`;
-      for (const g of list) h += `<tr><td>${PORTRAIT.img(g, 30)} <b>${g.name}</b>${g.hist ? ' <span class=chip>史</span>' : ''}</td><td>${S().year - g.birth}</td><td>${g.tong}</td><td>${g.wu}</td><td>${g.zhi}</td><td>${g.zheng}</td><td>${GAME.skillList(g).map(k => `<span class="skill" title="${DATA.SKILLS[k]}">${k}</span>`).join(' ')}</td><td>${stanceTag(g)}</td><td>${GAME.capFor(g.id)}</td><td><button class="btn sm red" data-pg="${g.id}">选</button></td></tr>`;
+      for (const g of list) h += `<tr><td>${PORTRAIT.img(g, 30)} <b>${g.name}</b>${g.hist ? ' <span class=chip>史</span>' : ''}</td><td>${S().year - g.birth}</td><td>${g.tong}</td><td>${g.wu}</td><td>${g.zhi}</td><td>${g.zheng}</td><td>${GAME.skillList(g).map(k => `<span class="skill" title="${DATA.SKILLS[k]}">${k}</span>`).join(' ')}</td><td>${stanceTag(g)}</td><td>${GAME.capFor(g.id)}</td><td>${choose(g.id)}</td></tr>`;
       h += `</table>${list.length ? '' : ready}</div>`;
       openModal(h, { width: '720px', onClose: () => {} });
     }
@@ -1980,7 +2003,7 @@ var UI = (function () {
     return null;
   }
   function generalButtons(g, detail = false, readOnly = false) {
-    const button = (k, text, extra = '') => `<button type="button" class="btn sm ${k === 'recruit' || k === 'assign' ? 'red' : ''}" data-g="${k}" data-id="${g.id}" ${extra}>${text}</button>`;
+    const button = (k, text, extra = '') => `<button type="button" class="btn sm ${detail && (k === 'recruit' || k === 'assign') ? 'red' : ''}" data-g="${k}" data-id="${g.id}" ${extra}>${text}</button>`;
     if (g.status === 'captive' && g.capBy === P() && !readOnly) {
       return button('recruit', '招降') + button('release', '释放') + button('exec', '斩');
     }
@@ -2283,7 +2306,7 @@ var UI = (function () {
     };
     const group = (label, entries) => entries.length ? `<h2 class="ledger-heading">${label}</h2>${entries.map(picker).join('')}` : '';
     let h = `<h1>${esc(title)}</h1><div class="scroll" style="max-height:60vh"><table class="t city-list"><tr><th>城</th><th>户口（万）</th><th>民心</th><th>现任知州</th><th></th></tr>`;
-    for (const c of list) { const g = GAME.gen(c.governor); h += `<tr><td><b>${c.name}</b></td><td>${c.pop}</td><td>${Math.round(c.loyalty)}</td><td>${g ? g.name + '（政' + g.zheng + '）' : '—'}</td><td><button class="btn sm red" data-pc="${c.id}">选</button></td></tr>`; }
+    for (const c of list) { const g = GAME.gen(c.governor); h += `<tr><td><b>${c.name}</b></td><td>${c.pop}</td><td>${Math.round(c.loyalty)}</td><td>${g ? g.name + '（政' + g.zheng + '）' : '—'}</td><td><button class="btn sm" data-pc="${c.id}">选</button></td></tr>`; }
     h += `</table></div>`;
     const mobile = `<h1>${esc(title)}</h1><div class="ledger city-picker-ledger">
       ${group('知州空缺', list.filter(c => c.governor == null))}${group('已有知州', list.filter(c => c.governor != null))}
@@ -2324,9 +2347,9 @@ var UI = (function () {
     const color = op >= 0 ? 'pos' : 'neg';
     return `<span class="opinion ${color}">${op ? sgn(op) : 0}<span class="opinion-bar" aria-hidden="true"><i style="width:${width}%;left:${op < 0 ? 50 - width : 50}%"></i></span></span>`;
   }
-  function diplomacyButtons(f, myPower) {
+  function diplomacyButtons(f, myPower, inline = false) {
     const r = GAME.getRel(P(), f);
-    const btn = (action, text, main, extra = '') => `<button type="button" class="btn sm ${main ? 'red' : ''}" data-d="${action}" data-f="${f}" ${extra}>${text}</button>`;
+    const btn = (action, text, main, extra = '') => `<button type="button" class="btn sm ${main && !inline ? 'red' : ''}" data-d="${action}" data-f="${f}" ${extra}>${text}</button>`;
     const envoy = btn('envoy', `遣使 ${GAME.envoyCost(P())}`, !r.war);
     const member = GAME.leagueMember(f);
     const intrigue = member ? btn('intrigue', '离间') : '';
@@ -2487,7 +2510,7 @@ var UI = (function () {
           <span class="ledger-meta">${GAME.leagueMember(f) ? '<span class="neg">合纵</span>' : ''}${r.marriage ? '<span>姻亲</span>' : ''}
             <span>好感 ${sgn(Math.round(r.op))}</span><span>${cities} 城</span><span>国力 ${power}</span>${accords.map(a => `<span>${esc(a)}</span>`).join('')}</span></span></button></article>`;
       return `<tr class="card-link" data-nation="${f}"><td>${facSeal(f)}</td><td>${name}</td><td>${cities}</td><td>${power}</td><td>${opinion}</td>
-        <td>${relation}${accords.map(a => `<div class="note">${esc(a)}</div>`).join('')}</td><td>${tribute}</td><td><div class="record-actions">${diplomacyButtons(f, myPower)}</div></td></tr>`;
+        <td>${relation}${accords.map(a => `<div class="note">${esc(a)}</div>`).join('')}</td><td>${tribute}</td><td><div class="record-actions">${diplomacyButtons(f, myPower, true)}</div></td></tr>`;
     }).join('');
     const listHTML = !rows ? '<p class="note">此列暂无邦国。</p>' : phone.matches ? `<div class="ledger nation-ledger">${rows}</div>` :
       `<table class="t dip-table"><tr><th></th><th>国</th><th>城</th><th>国力</th><th>好感</th><th>关系</th><th>岁币</th><th>操作</th></tr>${rows}</table>`;
@@ -2631,7 +2654,7 @@ var UI = (function () {
       const effect = `${officeEffects[o.id]} ${o.id === 'gongbu' || o.id === 'shumi' ? '−' : '+'}${pct}%`;
       const title = `<b>${o.name}</b>`;
       const holder = g ? `<button type="button" class="record-link" data-court-gen="${g.id}">${PORTRAIT.img(g, 32, 'alt=""')} ${esc(g.name)}</button>` : '<span class="note">虚位以待</span>';
-      const actions = `<button type="button" class="btn sm ${g ? '' : 'red'}" data-o="set" data-k="${o.id}">${g ? '改任' : '任命'}</button>${g ? `<button type="button" class="btn sm" data-o="off" data-k="${o.id}">罢免</button>` : ''}`;
+      const actions = `<button type="button" class="btn sm" data-o="set" data-k="${o.id}">${g ? '改任' : '任命'}</button>${g ? `<button type="button" class="btn sm" data-o="off" data-k="${o.id}">罢免</button>` : ''}`;
       if (phone.matches) {
         const post = `<span class="office-post"><span class="office-name">${title}${g ? `<span class="note">${esc(g.name)}</span>` : ''}</span>
           <span class="note office-duty">${o.desc}</span></span>`;
@@ -2705,8 +2728,10 @@ var UI = (function () {
       ${group('战斗与回合', row('回合动画', [0, 1, 2].map(v => `<button type="button" class="btn sm ${animSpeed === v ? 'red' : ''}" aria-pressed="${animSpeed === v}" data-anim="${v}">${['关闭', '常速', '快速'][v]}</button>`).join('')) +
         row('敌军来犯', opt('defend', 'all', '逐战过问') + opt('defend', 'city', '仅守城时过问') + opt('defend', 'off', '皆交守将')) +
         row('敌方回合镜头', opt('follow', true, '跟随') + opt('follow', false, '不跟随')) +
+        row('行动后自动选下一营', opt('fieldAutoNext', true, '开启') + opt('fieldAutoNext', false, '关闭')) +
         row('战场格线', opt('fieldGrid', true, '显示') + opt('fieldGrid', false, '隐藏')))}
       ${group('存档与委政', row('自动存档', opt('autosave', 'turn', '每回合') + opt('autosave', 'season', '每季') + opt('autosave', 'off', '关闭')) +
+        row('晋升令', opt('promotion', 'all', '逐一过问') + opt('promotion', 'historic', '史实名将过问，余者依所长') + opt('promotion', 'auto', '全部依所长')) +
         row('委政府库留底', [0, 200, 500, 1000, 2000].map(n => `<button type="button" class="btn sm ${S().delegationReserve === n ? 'red' : ''}" aria-pressed="${S().delegationReserve === n}" data-reserve="${n}">${n} 贯</button>`).join('')))}
       ${group('画面与指引', row('界面字号', opt('ui', 0.9, '小') + opt('ui', 1, '中') + opt('ui', 1.15, '大') + opt('ui', 1.3, '特大')) +
         (phone.matches ? switchRows.join('') : row('地图显示', switchRows.join(''))) +
@@ -2880,19 +2905,28 @@ var UI = (function () {
   }
   let saving = false;
   async function saveSlot(k, quiet) {
-    if (saving && quiet) return false;
+    if (saving) return false;
     saving = true;
+    const key = SAVE_PREFIX + k, staged = key + '_pending';
     try {
+      const meta = { date: GAME.dateStr(), year: S().year, turn: S().turn, cities: GAME.citiesOf(P()).length, at: new Date().toLocaleString('zh-CN') };
       const data = await packSave(GAME.serialize());
-      const meta = JSON.stringify({ date: GAME.dateStr(), year: S().year, turn: S().turn, cities: GAME.citiesOf(P()).length, at: new Date().toLocaleString('zh-CN'), kb: Math.round(data.length / 1024) });
-      try { localStorage.setItem(SAVE_PREFIX + k, data); }
-      catch (e) { localStorage.removeItem(SAVE_PREFIX + k); localStorage.setItem(SAVE_PREFIX + k, data); }
-      localStorage.setItem(SAVE_PREFIX + k + '_meta', meta);
+      meta.kb = Math.round(data.length / 1024);
+      const metaKey = key + '_meta', previousMeta = localStorage.getItem(metaKey);
+      localStorage.setItem(staged, data);
+      localStorage.removeItem(staged);
+      localStorage.setItem(metaKey, JSON.stringify(meta));
+      try { localStorage.setItem(key, data); }
+      catch (e) {
+        if (previousMeta == null) localStorage.removeItem(metaKey);
+        else localStorage.setItem(metaKey, previousMeta);
+        throw e;
+      }
       if (!quiet) toast('已存档');
       return true;
     } catch (e) {
-      if (!quiet) alert('浏览器存储空间不足，请删除部分存档栏，或改用「导出存档文件」。');
-      else toast('自动存档失败：浏览器存储已满，请清理存档栏或导出存档', 'war');
+      if (!quiet) noticeBox('存档未成', '请清理存档栏，或改用「导出存档文件」。', () => showSave(false));
+      else toast('自动存档未成，请清理存档栏或导出存档', 'war');
       return false;
     } finally { saving = false; }
   }
@@ -2900,7 +2934,7 @@ var UI = (function () {
     const raw = localStorage.getItem(SAVE_PREFIX + k);
     if (!raw) { toast('此栏无存档'); return; }
     let d;
-    try { d = await unpackSave(raw); } catch (e) { alert('此卷无法读取，请另择存档。'); return; }
+    try { d = await unpackSave(raw); } catch (e) { noticeBox('展卷未成', '此卷无法读取，请另择存档。'); return; }
     withLoading('展读旧卷……', () => { closeModalQuiet(); GAME.deserialize(d); ensureBase(); enterGame(); select(null); centerCapital(); toast('读档完成：' + GAME.dateStr()); processPending(); });
   }
   function closeModalQuiet() { $('modal-bg').classList.add('hidden'); modalOnClose = null; modalLocked = false; }
@@ -2933,7 +2967,7 @@ var UI = (function () {
     for (const k of slots) {
       const m = slotMeta(k);
       h += `<div class="slot"><span class="seal sm" style="background:${k === 'auto' ? '#555' : 'var(--red)'}">${k === 'auto' ? '自' : k}</span><div style="flex:1">${m ? `<b>${m.date}</b>（${m.year}）　州府 ${m.cities}<br><span class="note">${m.at}${m.kb ? '　' + m.kb + ' KB' : ''}</span>` : '<span class="note">空</span>'}</div>
-        ${!fromTitle && k !== 'auto' ? `<button class="btn sm red" data-s="save" data-k="${k}">存入</button>` : ''}${m ? `<button class="btn sm" data-s="load" data-k="${k}">读取</button> <button class="btn sm" data-s="del" data-k="${k}">删</button>` : ''}</div>`;
+        ${!fromTitle && k !== 'auto' ? `<button class="btn sm" data-s="save" data-k="${k}">存入</button>` : ''}${m ? `<button class="btn sm" data-s="load" data-k="${k}">读取</button> <button class="btn sm" data-s="del" data-k="${k}">删</button>` : ''}</div>`;
     }
     h += `</div><div class="btns" style="justify-content:center;margin-top:12px">${fromTitle ? '' : '<button class="btn red" data-s="export">导出存档文件</button>'}<button class="btn" data-s="import">导入存档文件</button>${fromTitle ? '' : '<button class="btn" data-s="title">返回标题</button>'}</div>
       <p class="note" style="text-align:center">每季自动存于「自」栏。本地存档可能随浏览器资料一并清除，久局宜定期另存一卷。</p>`;
@@ -2941,7 +2975,7 @@ var UI = (function () {
     $('modal').onclick = e => {
       const b = e.target.closest('[data-s]'); if (!b) return;
       const k = b.dataset.k, s = b.dataset.s;
-      if (s === 'save') { saveSlot(k).then(() => showSave(fromTitle)); }
+      if (s === 'save') { saveSlot(k).then(ok => { if (ok) showSave(fromTitle); }); }
       if (s === 'load') loadSlot(k);
       if (s === 'del') { localStorage.removeItem(SAVE_PREFIX + k); localStorage.removeItem(SAVE_PREFIX + k + '_meta'); showSave(fromTitle); }
       if (s === 'export') exportSave();
@@ -3111,7 +3145,7 @@ var UI = (function () {
   function showHall() {
     const hall = hallEntries();
     const rows = hall.map(row => recordCard(
-      `<b>${esc(row.rating)}</b><span class="chip red">${row.total} 分</span><span class="note">${esc(row.date)}</span>`,
+      `<b>${esc(EVENTS.scoreRating(row.total, row.result === '社稷倾覆' ? 'defeat' : null))}</b><span class="chip red">${row.total} 分</span><span class="note">${esc(row.date)}</span>`,
       `<span class="note">${esc(row.result)} · ${DIFFICULTY_NAMES[row.difficulty] || DIFFICULTY_NAMES[1]} · ${GAME.SCALE_NAME[row.scale] || '回合'}制 · ${row.years} 年</span>`, '')).join('');
     openModal(`<h1>功业榜</h1><div class="scroll" style="max-height:72vh">${rows ? '<div class="record-list">' + rows + '</div>' :
       '<p class="note">此卷尚无题名。</p>'}</div>`, { width: '640px' });
@@ -3416,8 +3450,41 @@ var UI = (function () {
       }
       refreshTop(); refreshSide(); return;
     }
+    if (p.ev === 'levelup') {
+      const batch = EVENTS.takeLevelBatch(p, SET.promotion);
+      if (batch.length) showLevelBatch(batch);
+      else processPending();
+      return;
+    }
     if (!EVENTS.presentable(p)) return processPending();
     showEvent(p);
+  }
+  function showLevelBatch(batch) {
+    AUDIO.play('rank');
+    const groups = new Map();
+    for (const [index, p] of batch.entries()) {
+      const row = groups.get(p.gen) || [];
+      row.push({ p, index, view: EVENTS.view(p) });
+      groups.set(p.gen, row);
+    }
+    const rows = [...groups].map(([id, levels]) => {
+      const g = GAME.gen(id);
+      return `<div class="promotion-row" data-promotion-gen="${id}"><b>${esc(g.name)}</b><div class="promotion-orders">${levels.map(({ p, index, view }) =>
+        `<label><span>第 ${p.lv} 级</span><select aria-label="${esc(g.name)}第 ${p.lv} 级精修" data-level="${index}">
+          <option value="">依所长</option>${view.choices.map((c, i) => `<option value="${i}">${esc(c.t)}</option>`).join('')}</select></label>`).join('')}</div></div>`;
+    }).join('');
+    openModal(`<h1>诸臣叙功</h1><p class="note">可为诸臣择定精修，未择者各依所长。</p><div class="promotion-list">${rows}</div>`, {
+      lock: true, width: '620px', sheet: true, footer: '<button class="btn red" id="settle-levels">依所长择定</button>',
+    });
+    $('settle-levels').onclick = () => {
+      const choices = new Map();
+      for (const select of $('modal').querySelectorAll('[data-level]')) {
+        const p = batch[+select.dataset.level];
+        if (select.value !== '') choices.set(p, p.opts[+select.value]);
+      }
+      EVENTS.settleLevels(batch, choices);
+      closeModal(); refreshSide(); refreshTop();
+    };
   }
   function eventStory(text) {
     if (!text.split('\n').some(line => line.startsWith('· '))) return esc(text);
@@ -3439,7 +3506,8 @@ var UI = (function () {
           const g = GAME.gen(id);
           const track = p.ev === 'recommend' ? '荐士' : g.zheng >= g.wu ? '进士' : '武举';
           const home = g.kejuCity != null ? GAME.city(g.kejuCity) : null;
-          h += `<div class="cand ${chosen.has(id) ? 'on' : ''}" data-c="${id}">${PORTRAIT.img(g, 56, 'style="float:right;width:56px;height:56px"')}<b>${esc(g.name)}</b>${g.hist ? ' <span class="chip red">史</span>' : ''}<br><span class="note">${track}　${S().year - g.birth}岁${home ? '<br>' + esc(home.name) + '籍' : ''}</span><br>统 ${g.tong}　武 ${g.wu}<br>智 ${g.zhi}　政 ${g.zheng}<br>${g.skill ? `<span class="skill">【${g.skill}】</span>` : '&nbsp;'}</div>`;
+          const skills = GAME.skillList(g).map(skill => `<span class="chip" title="${esc(DATA.SKILLS[skill] || '')}">${esc(skill)}</span>`).join('');
+          h += `<div class="cand ${chosen.has(id) ? 'on' : ''}" data-c="${id}">${PORTRAIT.img(g, 56, 'style="float:right;width:56px;height:56px"')}<b>${esc(g.name)}</b>${g.hist ? ' <span class="chip red">史</span>' : ''}<br><span class="note">${track}　${S().year - g.birth}岁${home ? '<br>' + esc(home.name) + '籍' : ''}</span><br>统 ${g.tong}　武 ${g.wu}<br>智 ${g.zhi}　政 ${g.zheng}${skills ? `<div class="chips candidate-skills">${skills}</div>` : ''}</div>`;
         }
         const decision = p.ev === 'recommend' ? (chosen.size ? `准录 ${chosen.size}/${v.max} 人入仕` : '悉遣诸士还乡') : `钦点 ${chosen.size}/${v.max} 人，放榜`;
         h += `</div><div class="choices" style="margin-top:10px"><button class="choice" id="kj">${decision}</button></div>`;
@@ -3601,21 +3669,22 @@ var UI = (function () {
       } catch (e) { console.error(e); toast('本回合未能结算，请重试。', 'war'); }
       const evs = GAME.takeAnim();
       inTurn = false; $('endbtn').querySelector('span').textContent = '下一' + TU();
-      const done = () => {
+      const budget = [0, 3000, 1500][animSpeed] || 0;
+      const done = (used = 0) => {
         $('endbtn').classList.remove('busy');
         RENDER.buildPolitical(); RENDER.buildFog();
         if (sel && sel.type === 'army' && !GAME.army(sel.id)) select(null);
         if (sel && sel.type === 'army') { const a = GAME.army(sel.id); sel.tile = a.tile; RENDER.state.sel = { tile: a.tile, army: a.id }; }
         showSavedPath(); refreshSide(); refreshTop();
         toast(GAME.dateStr(), 'big');
-        runDefenses(() => { updateSoundMood(); flushDeferred(); processPending(); });
+        runDefenses(() => { updateSoundMood(); flushDeferred(); processPending(); }, Math.max(0, budget - used));
       };
-      if (snap) RENDER.play(snap, evs, animSpeed, done, SET.follow); else done();
+      if (snap) RENDER.play(snap, evs, animSpeed, done, SET.follow, budget); else done();
     }, 30);
   }
 
   // 敌军来犯：逐一询问亲自守御还是交由守将
-  function runDefenses(cb) {
+  function runDefenses(cb, budget) {
     const q = GAME.takeDefenses();
     let skip = false, n = 0;
     const next = () => {
@@ -3636,7 +3705,10 @@ var UI = (function () {
         const snap = RENDER.snapshot();
         GAME.attack(a, d.tile, opts);
         const evs = GAME.takeAnim();
-        RENDER.play(snap, evs, skip ? animSpeed : Math.max(animSpeed, 1), () => { RENDER.buildPolitical(); RENDER.buildFog(); refreshTop(); next(); }, true);
+        RENDER.play(snap, evs, animSpeed, used => {
+          budget = Math.max(0, budget - used);
+          RENDER.buildPolitical(); RENDER.buildFog(); refreshTop(); next();
+        }, true, budget);
       };
       if (skip) { fight({}); return; }
       RENDER.centerOn(d.tile);
@@ -3658,6 +3730,6 @@ var UI = (function () {
     if (typeof value === 'boolean') { SET.fieldGrid = value; applySettings(); }
     return SET.fieldGrid;
   }
-  return { boot, select, toast, fieldGrid, processPending, engage, showSettlement, layoutText };
+  return { boot, select, toast, fieldGrid, fieldSettings: () => ({ speed: animSpeed, autoNext: SET.fieldAutoNext }), processPending, engage, showSettlement, layoutText };
 })();
 window.addEventListener('DOMContentLoaded', () => UI.boot(), { once: true });

@@ -482,13 +482,36 @@ var FIELD = (function () {
     const unitBefore = { a: G.strengthByType(B.A.units), d: G.strengthByType(B.D.units) };
     const at = i => st.occupancy[i];
     const alive = side => st.units.filter(u => u.side === side && u.hp > 0 && u.pos >= 0 && !u.wagon);
-    const note = msg => { st.log.unshift(msg); if (st.log.length > 10) st.log.pop(); };
+    const history = [];
+    const note = msg => {
+      st.log.unshift(msg);
+      if (st.log.length > 10) st.log.pop();
+      if (commandSide != null) history.push(msg);
+    };
     const dispatch = (msg, pos) => {
       note(msg); st.dispatches.push(msg);
       if (pos != null) st.events.push({ pos, amount: msg, order: true });
     };
-    let sightVersion = 0;
-    function position(u, pos) {
+    let sightVersion = 0, recording = null, undo = null;
+    const viewUnits = () => {
+      const units = st.units.concat(st.decoys).filter(valid);
+      const guard = holding(units.find(u => u.side === 1 && able(u)));
+      return units.map(u => ({ ...u, banner: flag(u), guard: guard && !u.wagon && !u.routed }));
+    };
+    function recordActions(action) {
+      const trace = { before: viewUnits(), steps: [] };
+      recording = trace.steps;
+      try { trace.value = action(); }
+      finally { recording = null; }
+      return trace;
+    }
+    function actionFrame(kind, u, detail, eventStart = st.events.length) {
+      if (!recording) return;
+      recording.push({ kind, side: u.side, id: u.id, pos: u.pos, ...detail,
+        after: viewUnits(), events: st.events.slice(eventStart) });
+    }
+    function position(u, pos, route) {
+      const from = u.pos;
       if (u.pos >= 0) st.occupancy[u.pos] = null;
       u.pos = pos;
       if (pos >= 0) st.occupancy[pos] = u;
@@ -496,6 +519,8 @@ var FIELD = (function () {
       if (st.started) for (const other of alive(u.side)) {
         if (other.routed && !underCommand(other)) other.rallyAt = null;
       }
+      if (recording && st.started && from >= 0 && pos >= 0 && from !== pos)
+        actionFrame('move', u, { route: route || [from, pos] });
     }
     function moveCost(u, i) {
       const t = terrain[i];
@@ -701,16 +726,17 @@ var FIELD = (function () {
       }));
       return sight[side].get(i);
     }
-    function visibleTo(side, u) {
+    function canSee(side, u) {
       if (!valid(u)) return false;
       if (u.side === side || side === commandSide) return true;
       if (!st.started) return false;
       const nearby = () => NBR[u.pos].some(i => at(i)?.side === side && !at(i)?.wagon);
-      if (u.revealed === st.round || (terrain[u.pos] === 'forest' ? nearby() : seesCell(side, u.pos))) {
-        u.seen |= 1 << side;
-        return true;
-      }
-      return false;
+      return u.revealed === st.round || (terrain[u.pos] === 'forest' ? nearby() : seesCell(side, u.pos));
+    }
+    function visibleTo(side, u) {
+      if (!canSee(side, u)) return false;
+      if (u.side !== side && side !== commandSide) u.seen |= 1 << side;
+      return true;
     }
     const foesSeen = side => st.units.concat(st.decoys).filter(u => u.side !== side && visibleTo(side, u));
     function observe() { for (const u of st.units) if (valid(u)) visibleTo(1 - u.side, u); }
@@ -728,7 +754,7 @@ var FIELD = (function () {
       const selected = chief?.near ? chief : deputy?.near ? deputy : chief || deputy;
       return selected ? { g: selected.g, mult: 1 + selected.bonus * (selected.near ? 1 : 0.5) } : { g: null, mult: 0.9 };
     }
-    function power(u, role, foe) {
+    function power(u, role, foe, morale = u.morale) {
       if (u.wagon) return 0.75;
       const t = terrain[u.pos], dest = terrain[foe.pos], type = U[u.t], ft = FT[t];
       const { g, mult } = command(u, role);
@@ -756,34 +782,36 @@ var FIELD = (function () {
       if (g && group(u.t) === 'bow') amount *= 1 + G.itemSum(g, 'bow');
       if (u.f !== G.S.player && u.f !== 'rebel') amount *= G.difficultyRules().aiBattle;
       if (u.side === 0 && role === 'att') amount *= G.campaignOffense(u.f);
-      return amount * (1 + effect(u, role)) * (0.55 + 0.45 * u.morale / 100) * (1 + 0.1 * G.unitRank(u.u))
+      return amount * (1 + effect(u, role)) * (0.55 + 0.45 * morale / 100) * (1 + 0.1 * G.unitRank(u.u))
         * (u.side ? mods.dMult || 1 : mods.aMult || 1);
     }
     function range(u, i = u.pos) {
       const t = terrain[i];
       return (ranged(u.t) || 1) + Number(group(u.t) === 'bow' && (height(t) || t === 'wall'));
     }
-    function zoc(u, i) {
-      return !effect(u, 'zoc') && NBR[i].some(j => able(at(j)) && at(j).side !== u.side && visibleTo(u.side, at(j)));
+    function zoc(u, i, observe = visibleTo) {
+      return !effect(u, 'zoc') && NBR[i].some(j => able(at(j)) && at(j).side !== u.side && observe(u.side, at(j)));
     }
-    function reach(u, retreating = false, visibleOnly = false) {
+    function reach(u, retreating = false, visibleOnly = false, parents = null, fresh = false) {
       const steps = new Map();
+      const observe = fresh ? canSee : visibleTo;
       const remount = u?.done && effect(u, 'rideOn') && !u.rideSpent;
-      if (!valid(u) || u.wagon || !retreating && (u.routed || !remount && (u.done || u.moved))) return steps;
+      if (!valid(u) || u.wagon || !retreating && (u.routed || !fresh && !remount && (u.done || u.moved))) return steps;
       const mv = movement(u), left = new Map([[u.pos, mv]]), q = [u.pos];
       for (let k = 0; k < q.length; k++) {
         const i = q[k], m = left.get(i);
-        if (m <= 0 || (i !== u.pos && zoc(u, i))) continue;
+        if (m <= 0 || (i !== u.pos && zoc(u, i, observe))) continue;
         for (const j of NBR[i]) {
-          if (at(j) && (!visibleOnly || visibleTo(u.side, at(j)))) continue;
+          if (at(j) && (!visibleOnly || observe(u.side, at(j)))) continue;
           const cost = moveCost(u, j);
           if (cost == null) continue;
           // 一步可越过昂贵地形，仍不得沿隘口旁横穿敌军。
-          if (i === u.pos && zoc(u, i) && zoc(u, j) && NBR[i].some(p => at(p)?.side === 1 - u.side &&
-              visibleTo(u.side, at(p)) && terrain[p] === 'pass' && NBR[j].includes(p))) continue;
+          if (i === u.pos && zoc(u, i, observe) && zoc(u, j, observe) && NBR[i].some(p => at(p)?.side === 1 - u.side &&
+              observe(u.side, at(p)) && terrain[p] === 'pass' && NBR[j].includes(p))) continue;
           const budget = m - cost >= 0 ? m - cost : i === u.pos ? 0 : -1;
           if (budget < 0 || (left.get(j) ?? -1) >= budget) continue;
           left.set(j, budget); steps.set(j, budget); q.push(j);
+          parents?.set(j, i);
         }
       }
       return steps;
@@ -793,9 +821,16 @@ var FIELD = (function () {
       dist(from, i) <= (U[u.t].siege ? range(u, from) : 1) && (seesCell(u.side, i) || dist(from, i) <= 1);
     const works = () => [...new Set([...Object.keys(st.gates).map(Number), ...st.walls.keys(), ...st.ladders.keys()])];
     const targets = (u, from = u.pos) => foesSeen(u.side).filter(o => dist(from, o.pos) <= range(u, from));
-    function move(u, i) {
+    function movementPath(u, i, parents) {
+      if (!parents) return null;
+      const route = [i];
+      while (route[0] !== u.pos) route.unshift(parents.get(route[0]));
+      return route;
+    }
+    function move(u, i, remember = false) {
       if (!st.started || st.over || u.side !== st.phase) return false;
-      const legal = reach(u);
+      const known = remember ? st.units.filter(v => v.side !== u.side && canSee(u.side, v)) : null;
+      const parents = recording ? new Map() : null, legal = reach(u, false, false, parents);
       if (!legal.has(i)) {
         if (!reach(u, false, true).has(i)) return false;
         // 暗处的拦路营不用于筹划。行军遇阻，停在相近的可抵达格。
@@ -803,11 +838,45 @@ var FIELD = (function () {
         if (next === u.pos) return false;
         i = next;
       }
-      position(u, i); u.moved = true;
+      const before = remember ? {
+        u, phase: st.phase, round: st.round, from: u.pos, to: i, moved: u.moved, rideSpent: u.rideSpent,
+        climbed: u.climbed, flags: st.units.map(v => [v, v.seen, v.rallyAt]),
+        decoys: st.decoys.length, events: st.events.length, log: st.log[0],
+      } : null;
+      position(u, i, movementPath(u, i, parents)); u.moved = true;
       if (u.done) u.rideSpent = true;
       if (u.side === 0 && terrain[i] === 'wall') u.climbed = st.round;
       revealDecoys(u.side);
       observe();
+      undo = before && before.decoys === st.decoys.length && before.events === st.events.length &&
+        before.log === st.log[0] && !st.units.some(v => v.side !== u.side && canSee(u.side, v) && !known.includes(v)) ? before : null;
+      return true;
+    }
+    function canUndo(u) {
+      return undo?.u === u && undo.phase === st.phase && undo.round === st.round && u.pos === undo.to &&
+        !st.over && undo.events === st.events.length && undo.log === st.log[0] && !at(undo.from);
+    }
+    function undoMove(u) {
+      if (!canUndo(u)) return false;
+      const { from, moved, rideSpent, climbed, flags } = undo;
+      undo = null;
+      position(u, from);
+      Object.assign(u, { moved, rideSpent, climbed });
+      for (const [unit, seen, rallyAt] of flags) { unit.seen = seen; unit.rallyAt = rallyAt; }
+      return true;
+    }
+    function threat(u) {
+      const moves = [...reach(u, false, false, null, true).keys()];
+      const attack = new Set();
+      for (const from of [u.pos, ...moves]) for (const i of CELLS) {
+        if (dist(from, i) > 0 && dist(from, i) <= range(u, from)) attack.add(i);
+      }
+      return { moves, attack };
+    }
+    function wait(u) {
+      if (!st.started || st.over || !able(u) || u.side !== st.phase) return false;
+      undo = null;
+      u.moved = u.done = u.rideSpent = true;
       return true;
     }
     function averageMorale(units) {
@@ -874,14 +943,37 @@ var FIELD = (function () {
       else unitMorale(u, -(flood ? 0 : lost * .45) - shock);
       return lost;
     }
-    function estimate(a, b, shot = !!ranged(a.t)) {
+    function estimate(a, b, shot = !!ranged(a.t), hp = a.hp, morale = a.morale) {
       const close = dist(a.pos, b.pos) === 1;
       const ai = COMBAT.index[a.t], bi = COMBAT.index[b.t];
       const match = b.wagon ? 1 : (close ? COMBAT.closeFactors : COMBAT.factors)[ai][bi];
       const flank = NBR[b.pos].filter(i => at(i) && at(i) !== a && at(i).side === a.side && !at(i).wagon).length;
-      const ratio = power(a, 'att', b) / Math.max(0.1, power(b, 'def', a));
-      return 24 * Math.pow(ratio * match, 0.8) * (0.4 + 0.6 * a.hp / 100) * (1 + 0.12 * Math.min(2, flank)) *
+      const ratio = power(a, 'att', b, morale) / Math.max(0.1, power(b, 'def', a));
+      return 24 * Math.pow(ratio * match, 0.8) * (0.4 + 0.6 * hp / 100) * (1 + 0.12 * Math.min(2, flank)) *
         (shot && close ? 0.7 : 1) * (shot && (b.side === 0 || !mods.noTerrain) ? FT[terrain[b.pos]].shot || 1 : 1);
+    }
+    function previewStrike(u, foe) {
+      if (!st.started || !able(u) || u.done || st.over || u.side !== st.phase || !foe ||
+          foe.side === u.side || !canSee(u.side, foe) || dist(u.pos, foe.pos) > range(u)) return null;
+      if (foe.decoy) return { enemy: [8, 20], own: [0, 0], counter: 0, terrain: [] };
+      const close = dist(u.pos, foe.pos) === 1, shot = !!ranged(u.t);
+      const from = terrain[u.pos], to = terrain[foe.pos], ft = FT[to];
+      const ambush = commandSide == null && !(u.seen & (1 << foe.side)) && !canSee(foe.side, u);
+      const matrix = close ? COMBAT.closeMatches : COMBAT.matches;
+      const interval = (target, mean) => [.85, 1.15].map(k => Math.round(Math.min(target.hp, mean * k) * 5));
+      const mean = estimate(u, foe, shot) * (ambush ? st.weather === 'fog' ? 1.40 : 1.30 : 1);
+      const shock = (ambush ? 10 : 0) + (NBR[foe.pos].some(i => able(at(i)) && at(i) !== u && at(i).side === u.side) ? 5 : 0);
+      const retaliation = close && !shot && able(foe) && !foe.wagon && !ft.crossing ? [1.15, .85].map((roll, i) => {
+        const hp = foe.hp - mean * roll, morale = foe.morale - mean * roll * .45 - shock;
+        const amount = hp < 9.5 || morale < 20 ? 0 : estimate(foe, u, false, hp, morale) * (ranged(foe.t) ? .30 : .55);
+        return Math.round(Math.min(u.hp, amount * (i ? 1.15 : .85)) * 5);
+      }) : [0, 0];
+      const defense = foe.wagon || (foe.side === 1 && mods.noTerrain) ? 1 : FT[to].units[group(foe.t)].defense;
+      return { enemy: interval(foe, mean), own: retaliation, counter: foe.wagon ? 0 : matrix[COMBAT.index[u.t]][COMBAT.index[foe.t]],
+        terrain: [
+          defense !== 1 ? { type: to, percent: Math.round((defense - 1) * 100) } : null,
+          FT[from].high && ['plain', 'grass', 'swamp', 'ford', 'ferry'].includes(to) ? { type: 'high', percent: 15 } : null,
+        ].filter(Boolean), ambush };
     }
     const lasting = u => !u.wagon && u.hp >= 9.5;
     function battleStrength() {
@@ -927,12 +1019,15 @@ var FIELD = (function () {
     }
     function strike(u, foe, volley = false) {
       if (!st.started || st.over || !able(u) || !volley && u.done || u.side !== st.phase || !targetable(u, foe)) return false;
+      undo = null;
+      const hit = { from: u.pos, target: foe.pos, shot: !!ranged(u.t) }, eventStart = st.events.length;
       if (foe.decoy) {
         if (dist(u.pos, foe.pos) === 1) {
           st.decoys = st.decoys.filter(flag => flag !== foe);
           note('敌旗原是疑兵');
         } else st.events.push({ pos: foe.pos, amount: -Math.round(8 + random() * 12) });
         if (!volley) u.done = true;
+        actionFrame('strike', u, hit, eventStart);
         return true;
       }
       const close = dist(u.pos, foe.pos) === 1, shot = !!ranged(u.t);
@@ -946,18 +1041,24 @@ var FIELD = (function () {
       const mult = ambush ? (st.weather === 'fog' ? 1.40 : 1.30) : 1;
       if (ambush) dispatch('伏兵骤发，敌营失措', u.pos);
       u.revealed = st.round; u.seen |= 1 << foe.side;
-      impact(foe, estimate(u, foe, shot) * (0.85 + random() * 0.3) * mult, u, shock);
+      const lost = impact(foe, estimate(u, foe, shot) * (0.85 + random() * 0.3) * mult, u, shock);
       if (shelling) damageWorks(hitAt, 5 * G.siegeDamage(u.f));
       if (foe.hp <= 0 && !foe.wagon && matrix[a][b] > 0) u.counterWin = true;
+      let returned = 0;
       if (!volley && close && !shot && able(foe) && !FT[terrain[foe.pos]].crossing) {
-        impact(u, estimate(foe, u, false) * (0.85 + random() * 0.3) * (ranged(foe.t) ? 0.30 : 0.55), foe);
+        returned = impact(u, estimate(foe, u, false) * (0.85 + random() * 0.3) * (ranged(foe.t) ? 0.30 : 0.55), foe);
         if (u.hp <= 0 && matrix[b][a] > 0) foe.counterWin = true;
       }
       if (!volley) {
         if (u.extraStrike === st.round) u.extraStrike = null;
         else u.done = true;
       }
+      if (commandSide != null) {
+        const name = v => v.wagon ? '辎重' : DATA.CULTURE_UNIT_NAME[G.fac(v.f).culture]?.[v.t] || U[v.t].name;
+        note(name(u) + '攻' + name(foe) + '，折 ' + Math.round(lost * 5) + (returned ? '，反击折 ' + Math.round(returned * 5) : ''));
+      }
       check();
+      actionFrame('strike', u, hit, eventStart);
       return true;
     }
     function damageWorks(i, amount) {
@@ -978,12 +1079,15 @@ var FIELD = (function () {
     }
     function strikeGate(u, i) {
       if (!st.started || st.over || !able(u) || u.done || u.side !== st.phase || !gateable(u, i)) return false;
+      undo = null;
+      const eventStart = st.events.length;
       if (u.side) { st.ladders.delete(i); dispatch('守军打落云梯', i); }
       else {
         const ram = st.gates[i] > 0 && group(u.t) === 'siege' && dist(u.pos, i) === 1 ? 2 : 1;
         damageWorks(i, ram * (6 + U[u.t].atk * .25) * (U[u.t].siege || 1) * G.siegeDamage(army.f) * u.hp / 100);
       }
       u.done = true;
+      actionFrame('strike', u, { from: u.pos, target: i, shot: !!ranged(u.t) }, eventStart);
       return true;
     }
     function ladderTargets(u) {
@@ -1059,6 +1163,7 @@ var FIELD = (function () {
     }
     function advance() {
       if (!st.started || st.over) return false;
+      undo = null;
       if (st.phase === 0) { st.phase = 1; rallyRouted(); phaseOrders(1); return !check(); }
       if (city) {
         const holder = at(grid.hall), clear = holder?.side === 0 && !holder.wagon &&
@@ -1148,6 +1253,7 @@ var FIELD = (function () {
       if (i == null && id === 'rally') i = candidates.keys().next().value;
       const area = candidates.get(i), spec = DATA.FIELD_STRATAGEMS[id], order = st.orders[side];
       if (!area) return false;
+      undo = null;
       const source = caster(side).holder;
       order.points--; order.used++; order.once.add(id);
       if (random() >= tacticChance(side, id)) {
@@ -1186,6 +1292,7 @@ var FIELD = (function () {
     function useSkill(side, id, target) {
       const skill = skills(side).find(s => s.id === id && s.available);
       if (!skill || skill.key === '攻城' && !skill.gates.includes(target)) return false;
+      undo = null;
       const { key, holder, name } = skill;
       const troops = alive(side), near = troops.filter(u => dist(u.pos, holder.pos) <= 3);
       const modify = (units, effects, turns = 1) => {
@@ -1326,6 +1433,31 @@ var FIELD = (function () {
     function enemyBank(i, foes) {
       return FT[terrain[i]].crossing && foes.some(o => dist(o.pos, i) <= 2);
     }
+    function holding(u) {
+      if (u?.side !== 1 || !able(u)) return false;
+      const attackers = st.units.filter(v => v.side === 0 && canSee(1, v));
+      return armyPower(alive(1).filter(able)) < 1.5 * armyPower(attackers) || !attackers.length;
+    }
+    const closeSupport = u => [u, ...NBR[u.pos].map(at).filter(v => able(v) && v.side === u.side && !v.wagon)];
+    function guardSortie(u, foes) {
+      const legal = reach(u);
+      const strength = armyPower(closeSupport(u));
+      for (const i of NBR[u.pos]) {
+        if (!legal.has(i) || enemyBank(i, foes)) continue;
+        const foe = foes.find(v => !v.wagon && !v.decoy && dist(i, v.pos) <= range(u, i) &&
+          strength >= armyPower(closeSupport(v)));
+        if (!foe) continue;
+        const home = u.pos;
+        const cavalry = group(u.t) === 'cav';
+        const exposed = FT[terrain[foe.pos]].crossing || closeSupport(foe).length === 1;
+        if (!move(u, i) || !strike(u, foe)) return false;
+        if (cavalry && exposed && !st.over && able(u) && !zoc(u, u.pos) &&
+            !at(home) && moveCost(u, home) != null) position(u, home);
+        observe();
+        return true;
+      }
+      return false;
+    }
     function aiPhase(side) {
       if (!st.started || st.over || side !== st.phase) return false;
       const own = alive(side).filter(able), known = foesSeen(side), enemyPower = armyPower(known);
@@ -1364,6 +1496,7 @@ var FIELD = (function () {
         const foes = foesSeen(side);
         const isCav = group(u.t) === 'cav', isBow = ranged(u.t) > 0 && !isCav;
         const canRaid = aggression || foes.some(o => FT[terrain[o.pos]].crossing && dist(o.pos, u.pos) <= 2);
+        if (side && !canRaid && !targets(u).length && guardSortie(u, foes)) continue;
         const eligible = i => !(isCav && ['forest', 'swamp'].includes(terrain[i])) &&
           (i === u.pos || !enemyBank(i, foes));
         const gates = Object.keys(st.gates).map(Number).filter(i => st.gates[i] > 0 && side === 0);
@@ -1374,7 +1507,9 @@ var FIELD = (function () {
           (foes.reduce((best, o) => !best || dist(u.pos, o.pos) < dist(u.pos, best.pos) ? o : best, null)?.pos ?? CENTER);
         const guide = canRaid ? routeFrom(u, objective) : u.pos;
         const flagHolder = flag(u);
-        const foot = formLine ? own.filter(v => v !== u && group(v.t) !== 'cav' && able(v)) : [];
+        if (!side && u.moved) u.lastAdvance = st.round;
+        const mustAdvance = formLine && st.round - (u.lastAdvance ?? (u.force.arrival - 1)) > 2;
+        const foot = formLine && !mustAdvance ? own.filter(v => v !== u && group(v.t) !== 'cav' && able(v)) : [];
         const front = foot.reduce((n, v) => Math.min(n, dist(v.pos, objective)), 40);
         let best = { i: u.pos, target: null, gate: null }, bestScore = -Infinity;
         for (const i of [u.pos, ...reach(u, false, true).keys()]) {
@@ -1419,7 +1554,14 @@ var FIELD = (function () {
           const value = score + (victim ? hitScore : gate != null ? 7.5 : 0);
           if (value > bestScore) { best = { i, target: victim, gate }; bestScore = value; }
         }
-        if (ladderSite != null && !best.target && best.gate == null && ladder(u, ladderSite)) continue;
+        if (ladderSite != null && !best.target && best.gate == null && ladder(u, ladderSite)) {
+          if (!side) u.lastAdvance = st.round;
+          continue;
+        }
+        if (mustAdvance && best.i === u.pos && !best.target && best.gate == null) {
+          const goals = [...reach(u).keys()].filter(eligible);
+          best.i = goals.reduce((first, i) => first == null || dist(i, guide) < dist(first, guide) ? i : first, null) ?? u.pos;
+        }
         if (best.i !== u.pos && !move(u, best.i)) continue;
         if (best.target) {
           strike(u, best.target);
@@ -1434,6 +1576,7 @@ var FIELD = (function () {
           const next = moves.reduce((j, i) => dist(i, objective) < dist(j, objective) ? i : j, u.pos);
           if (next !== u.pos) move(u, next);
         }
+        if (!side && (u.moved || u.done)) u.lastAdvance = st.round;
       }
       return true;
     }
@@ -1445,12 +1588,13 @@ var FIELD = (function () {
       }
       return st.result;
     }
-    return Object.assign(st, { at, alive, deploy, place, flag, assignFlag, marker, moveCost, range, reach,
+    return Object.assign(st, { at, alive, deploy, place, flag, assignFlag, marker, moveCost, range, reach, threat,
       movePoints, movement, targets, gateable, works, move, strike, strikeGate, start, advance, retreat, aiPhase, auto,
+      recordActions, previewStrike, canUndo, undoMove, holding, wait, history,
       onField: valid, visibleTo, seesCell, tacticTargets, tacticChance, cast, skills, useSkill, duelTargets, challenge, duelRound, dismissDuel,
       ladderTargets, ladder });
   }
 
   return { COLS, ROWS, CELLS, CENTER, NBR, cell, x, y, dist, directions, direction,
-    map, connected, summary, summaryGrid, canCommand, candidates, calls, create, rng, forms };
+    map, connected, preparedBriefs, summary, summaryGrid, canCommand, candidates, calls, create, rng, forms };
 })();

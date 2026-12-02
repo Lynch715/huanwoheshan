@@ -7,7 +7,7 @@ var TACTIC = (function () {
   const T = GEO.T;
   const isPhone = () => matchMedia('(max-width: 600px), (max-height: 500px)').matches;
   let root = null;
-  let boardResize = null;
+  let boardResize = null, boardKeys = null;
   function overlay(html, wide) {
     if (!root) { root = document.createElement('div'); root.id = 'tac-bg'; document.body.appendChild(root); }
     const previous = root.firstElementChild;
@@ -27,6 +27,8 @@ var TACTIC = (function () {
   function close() {
     boardResize?.disconnect();
     boardResize = null;
+    if (boardKeys) window.removeEventListener('keydown', boardKeys);
+    boardKeys = null;
     if (root && !root.classList.contains('hidden')) {
       AUDIO.play('paper'); root.classList.add('hidden'); root.innerHTML = '';
     }
@@ -527,30 +529,44 @@ var TACTIC = (function () {
     const st = FIELD.create(GAME, a, tile, { seed, mods, reinforcements: reinforcement, commandSide: me });
     const armyTitles = st.forces.map(list => list[0].title);
     const lineSetting = UI.fieldGrid();
-    const el = overlay(`<header class="thead"><div class="tg">${seal(st.facs[0])}<div><b>${esc(armyTitles[0])}</b><div class="mbar"><i id="m0"></i></div></div></div>
-      <div class="field-clock"><div class="tround" id="tround"></div><span id="field-weather"></span></div>
-      <div class="tg r"><div><b>${esc(armyTitles[1])}</b><div class="mbar red"><i id="m1"></i></div></div>${seal(st.facs[1])}</div></header>
+    const el = overlay(`<header class="field-header">
+      <div class="thead"><div class="tg">${seal(st.facs[0])}<div><b>${esc(armyTitles[0])}</b><div class="mbar"><i id="m0"></i></div></div></div>
+      <b class="tround" id="tround">布阵</b>
+      <div class="tg r"><div><b>${esc(armyTitles[1])}</b><div class="mbar red"><i id="m1"></i></div></div>${seal(st.facs[1])}</div></div>
+      <div class="field-status"><span id="field-weather"></span><span id="field-phase"></span>
+        <button type="button" class="btn text" id="field-more" aria-label="更多" aria-expanded="false">⋯ 更多</button>
+        <div class="field-menu" id="field-menu" hidden></div>
+      </div>
+      <button type="button" id="field-brief" class="btn text" hidden>战况记录</button>
+      </header>
       <div class="tboard"><canvas id="tcv" aria-label="六角战场"></canvas><span class="field-north" aria-label="上北下南">北</span>
         <canvas id="field-mini" aria-label="战场小图"></canvas>
-        <div id="field-aim" hidden><span></span><button class="btn sm" type="button">取消</button></div>
+        <div id="field-aim" hidden><span></span><button class="btn" type="button">取消</button></div>
+        <div id="field-preview" hidden></div>
         <div id="field-contact" role="status"></div>
+        <div id="field-banner" aria-hidden="true"></div>
         <button class="btn text field-overview" type="button">全图</button>
       </div>
-      <div class="field-controls"><button type="button" class="btn" id="field-drawer" aria-controls="field-orders" aria-expanded="false">阵令</button>
-      <div id="field-orders"><div class="tfoot"><div id="tinfo" class="note"></div>
-        <div class="field-form"><div class="field-forms" aria-label="阵形">${Object.entries(FIELD.forms).map(([key, name]) =>
-          `<button class="btn" data-form="${key}" type="button">${name}</button>`).join('')}</div>
-          <div id="field-flags"></div><button class="btn red" id="field-start" type="button">击鼓开阵</button></div>
-        <div class="btns field-fight" hidden><button class="btn red" id="tend" type="button">结束本回合</button><button class="btn" id="tauto" type="button">全军自动</button>
-        ${me === 1 && st.city ? '' : '<button class="btn" id="tretreat" type="button">鸣金撤退</button>'}</div>
-        <div id="field-actions" hidden>
-          <div id="field-selected-actions" class="btns"></div>
-          <details id="field-tactics"><summary>临阵用计 <span id="field-points"></span></summary><div class="field-action-list"></div></details>
-          <details id="field-skills"><summary>将领战技</summary><div class="field-action-list"></div></details>
+      <div class="field-controls">
+        <div id="field-main"><div id="tinfo" class="note"></div>
+          <div id="field-flags" class="field-unit-actions"></div>
+          <div id="field-selected-actions" class="field-unit-actions" hidden></div>
+          <div id="field-inline" hidden><div class="field-order-tabs"></div><div class="field-action-list"></div><h3>战况</h3><div id="tlog" class="note"></div></div>
         </div>
-        <label class="field-grid-setting"><input type="checkbox" id="field-grids"${lineSetting ? ' checked' : ''}> 显格线</label>
-        ${planText ? '<div class="note">' + esc(planText) + '</div>' : ''}</div>
-      <div id="tlog" class="note"></div></div></div>
+        <div class="field-form field-commands">
+          <button class="btn" id="field-forms" type="button">阵形</button><button class="btn" id="field-aid" type="button">援军</button>
+          <button class="btn red" id="field-start" type="button">击鼓开阵</button>
+        </div>
+        <div class="field-fight field-commands" hidden>
+          <button class="btn" id="field-orders" type="button">计 <small id="field-points"></small></button>
+          <button class="btn" id="field-next" type="button">下一营</button>
+          <button class="btn red" id="tend" type="button">结束本回合 <span></span></button>
+        </div>
+      </div>
+      <div id="field-sheet" class="field-sheet-back" hidden><section role="dialog" aria-modal="true" aria-labelledby="field-sheet-title">
+        <header><h2 id="field-sheet-title"></h2><button class="btn text" type="button" data-sheet-close>返回</button></header>
+        <div id="field-sheet-body"></div><footer id="field-sheet-actions" hidden></footer>
+      </section></div>
       <div id="field-duel" class="field-duel" role="dialog" aria-modal="true" aria-label="斗将" hidden>
         <section><h2>斗将</h2><div id="field-duel-bouts"></div>
         <div class="btns"><button class="btn red" data-duel="next">再斗一合</button>
@@ -560,11 +576,14 @@ var TACTIC = (function () {
     const $ = selector => el.querySelector(selector);
     const cv = $('#tcv'), g = cv.getContext('2d'), mini = $('#field-mini'), mg = mini.getContext('2d');
     const layer = document.createElement('canvas'), miniLayer = document.createElement('canvas');
-    const drawer = $('#field-drawer');
+    let gridLines = lineSetting;
     const view = { w: 0, h: 0, fit: 1, zoom: 1, x: 0, y: 0, dpr: 1 };
     const floats = [];
     let selected = null, reach = new Map(), targets = new Set(), frame = 0, gameOver = false, lastRound = 0;
-    let touch = null, tap = null, pendingTap = 0, terrainKey = '', shownForm = 'command', aimed = null;
+    let touch = null, tap = null, press = 0, terrainKey = '', shownForm = 'command', aimed = null;
+    let replay = null, preview = null, endConfirm = 0, endTimer = 0, lastMover = null, latest = '';
+    let threatFocus = null, showThreats = false, orderTab = 'tactic', sheetOrigin = null;
+    const threatCache = new Map();
     const pointers = new Map();
     const scale = () => view.fit * view.zoom;
     const minZoom = () => 44 / (FR * Math.sqrt(3) * view.fit);
@@ -594,7 +613,7 @@ var TACTIC = (function () {
       constrain();
     }
     function paintUnit(u, compact) {
-      const x = px(u.pos), y = py(u.pos), color = GAME.fac(u.f).color;
+      const [x, y] = unitPoint(u), color = GAME.fac(u.f).color;
       if (u.wagon) {
         INKART.wash(g, x, y, 12, 9, '125,95,22', .30);
         g.fillStyle = paint.faint; g.fillRect(x - 8, y - 5, 12, 8);
@@ -602,11 +621,23 @@ var TACTIC = (function () {
         g.beginPath(); g.arc(x - 5, y + 4, 3.1, 0, 2 * Math.PI); g.stroke();
         g.beginPath(); g.arc(x + 2, y + 4, 3.1, 0, 2 * Math.PI); g.stroke();
         INKART.brush(g, [[x + 4, y], [x + 9, y + 1], [x + 12, y - 2]], 0.9, 1.5, paint.ink);
-        if (!compact) {
-          g.font = '12px "WenKai", serif'; g.fillStyle = paint.ink; g.textAlign = 'center'; g.fillText('辎重', x, y + 14);
-        }
       } else {
-        UNITART.token(g, u.f, u.t, x, y, FR * 0.64, { flip: u.side === 1, sel: u === selected });
+        const acted = st.started && u.side === me && u.done;
+        g.save();
+        if (acted) g.globalAlpha = .60;
+        UNITART.token(g, u.f, u.t, x, y, FR * 0.64, { flip: u.side === 1, sel: u.id === selected?.id });
+        g.restore();
+        if (st.started && u.side === me && (u.done || u.moved)) {
+          g.strokeStyle = paint.ink; g.lineWidth = 1.35; g.beginPath();
+          if (acted) { g.moveTo(x + 2, y + 7); g.lineTo(x + 5, y + 10); g.lineTo(x + 10, y + 3); }
+          else g.arc(x, y, FR * .83, Math.PI, Math.PI * 2);
+          g.stroke();
+        }
+        if (u.side !== me && u.side === 1 && (replay ? u.guard : st.holding(u))) {
+          g.fillStyle = paint.paper; g.strokeStyle = paint.red; g.lineWidth = .8;
+          g.fillRect(x - 16, y - 15, 13, 13); g.strokeRect(x - 16, y - 15, 13, 13);
+          g.fillStyle = paint.red; g.textAlign = 'center'; g.font = '10px "WenKai", serif'; g.fillText('守', x - 9.5, y - 5);
+        }
         g.save();
         g.strokeStyle = u.routed || u.morale < 45 ? paint.red : 'rgba(107,95,79,.60)';
         g.lineWidth = u.routed ? 1.45 : .9;
@@ -618,7 +649,7 @@ var TACTIC = (function () {
           INKART.brush(g, [[x + 6, y + 4], [x + 6, y - 15], [x + 17, y - 11], [x + 6, y - 7]], 1.2, 1.4, paint.gold);
         }
       }
-      const flag = st.flag(u);
+      const flag = replay ? u.banner : st.flag(u);
       if (flag) {
         INKART.brush(g, [[x + 6, y + 6], [x + 6, y - 18]], .75, .95, paint.ink);
         g.fillStyle = color;
@@ -632,12 +663,13 @@ var TACTIC = (function () {
       }
     }
     function paintNumbers(units, s, dpr) {
-      cv.dataset.numberSigns = '0';
-      if (FR * Math.sqrt(3) * s < 30) return;
       const radius = FR * 0.64 * s, boxes = [], glyph = 6.8;
-      const tokens = units.map(u => ({ u, x: px(u.pos) * s + view.x, y: py(u.pos) * s + view.y }));
+      const tokens = units.map(u => {
+        const [x, y] = unitPoint(u);
+        return { u, x: x * s + view.x, y: y * s + view.y };
+      });
       const order = tokens.filter(o => o.x + radius >= 0 && o.x - radius <= view.w &&
-        o.y + radius >= 0 && o.y - radius <= view.h && !o.u.wagon).sort((a, b) => a.y - b.y || a.x - b.x);
+        o.y + radius >= 0 && o.y - radius <= view.h).sort((a, b) => a.y - b.y || a.x - b.x);
       const intersects = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
       const coversToken = (box, p) => {
         const dx = p.x - clamp(p.x, box.left, box.right), dy = p.y - clamp(p.y, box.top, box.bottom);
@@ -646,25 +678,47 @@ var TACTIC = (function () {
       g.save();
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
       g.font = '11.5px "WenKai", serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+      let numbers = 0, wagons = 0;
       for (const { u, x, y } of order) {
-        const value = String(Math.round(u.hp * 5)), w = glyph * value.length + 5, h = 14;
-        const signs = [[0, radius + 1], [radius + 4, radius * .58], [-radius - 4, radius * .58],
-          [radius + w * .5, radius * .58], [-radius - w * .5, radius * .58]];
-        let box;
-        for (const [dx, dy] of signs) {
-          const left = clamp(x + dx - w / 2, 0, view.w - w), top = clamp(y + dy, 0, view.h - h);
-          const trial = { left, right: left + w, top, bottom: top + h };
-          if (!boxes.some(other => intersects(trial, other)) &&
-              !tokens.some(p => p.u !== u && coversToken(trial, p))) { box = trial; break; }
+        const value = u.wagon ? '辎重' : String(Math.round(u.hp * 5)), h = 14;
+        const w = (u.wagon ? g.measureText(value).width : glyph * value.length) + 5;
+        const trialAt = (cx, top) => {
+          const left = clamp(cx - w / 2, 0, view.w - w);
+          top = clamp(top, 0, view.h - h);
+          return { left, right: left + w, top, bottom: top + h };
+        };
+        const vacant = trial => !boxes.some(other => intersects(trial, other));
+        const clear = trial => vacant(trial) && !order.some(p => coversToken(trial, p));
+        const dx = radius + w * .35, bottom = y + radius * .55, top = y - radius - h - 1;
+        const signs = [trialAt(x + dx, bottom), trialAt(x - dx, bottom), trialAt(x, top)];
+        let box = signs.find(clear);
+        if (!box) {
+          const step = 6, max = Math.max(view.w, view.h) + step;
+          let spare;
+          for (let offset = step; offset < max && !box; offset += step) {
+            for (let k = -offset; k <= offset && !box; k += step) {
+              for (const trial of [trialAt(x + k, y + offset), trialAt(x + k, y - offset),
+                trialAt(x + offset, y + k), trialAt(x - offset, y + k)]) {
+                if (clear(trial)) { box = trial; break; }
+                if (!spare && vacant(trial)) spare = trial;
+              }
+            }
+            if (offset >= radius + 2 * h && spare) box ||= spare;
+          }
+          box ||= spare || signs[0];
         }
-        if (!box) continue;
         boxes.push(box);
+        if (u.wagon) wagons++;
+        else numbers++;
         g.fillStyle = paint.paper; g.strokeStyle = 'rgba(107,95,79,.54)'; g.lineWidth = .65;
         g.beginPath(); g.roundRect(box.left, box.top, w, h, 2); g.fill(); g.stroke();
         g.fillStyle = paint.ink;
-        for (let i = 0; i < value.length; i++) g.fillText(value[i], box.left + 2.5 + glyph * (i + .5), box.top + h / 2 + .5);
+        const baseline = box.top + h / 2 + .5;
+        if (u.wagon) g.fillText(value, box.left + w / 2, baseline);
+        else for (let i = 0; i < value.length; i++) g.fillText(value[i], box.left + 2.5 + glyph * (i + .5), baseline);
       }
-      cv.dataset.numberSigns = String(boxes.length);
+      cv.dataset.numberSigns = String(numbers);
+      cv.dataset.wagonSigns = String(wagons);
       g.restore();
     }
     function paintWeather(dpr) {
@@ -715,8 +769,9 @@ var TACTIC = (function () {
       }
     }
     function paintFloats(now, s, dpr, visibleUnits) {
-      while (st.events.length) {
-        const item = st.events.shift();
+      const pending = replay ? replay.events : st.events;
+      while (pending.length) {
+        const item = pending.shift();
         if (!item.amount) continue;
         if (item.order) {
           const previous = floats.findIndex(f => f.order && f.pos === item.pos);
@@ -768,7 +823,7 @@ var TACTIC = (function () {
       const dpr = view.dpr, s = scale(), key = dpr + ':' + st.terrain.join(',');
       if (terrainKey !== key) {
         const stamp = performance.now();
-        drawTerrain(layer, st.terrain, st.grid, dpr, $('#field-grids').checked);
+        drawTerrain(layer, st.terrain, st.grid, dpr, gridLines);
         cv.dataset.terrainMs = (performance.now() - stamp).toFixed(2);
         miniLayer.width = mini.width; miniLayer.height = mini.height;
         miniLayer.getContext('2d').drawImage(layer, 0, 0, miniLayer.width, miniLayer.height);
@@ -780,13 +835,14 @@ var TACTIC = (function () {
       g.drawImage(layer, 0, 0, FW, FH);
       paintWeather(dpr);
       paintEvents();
+      if (!replay) paintThreats();
       if (!st.started) for (const side of [0, 1]) for (const i of st.zones[side]) {
         const x = px(i), y = py(i);
         g.strokeStyle = side === me ? paint.red : paint.faint; g.globalAlpha = 0.28;
         g.beginPath(); g.moveTo(x - 7, y + 5); g.lineTo(x + 7, y - 5); g.stroke(); g.globalAlpha = 1;
       }
-      if (!aimed && selected) for (const i of reach.keys()) INKART.wash(g, px(i), py(i), 13, 14, '63,102,54', 0.43);
-      if (!aimed) for (const i of targets) {
+      if (!replay && !aimed && selected) for (const i of reach.keys()) INKART.wash(g, px(i), py(i), 13, 14, '63,102,54', 0.43);
+      if (!replay && !aimed) for (const i of targets) {
         g.strokeStyle = paint.red; g.lineWidth = 1.4;
         g.beginPath(); g.arc(px(i), py(i), 12, 0, 2 * Math.PI); g.stroke();
       }
@@ -821,8 +877,9 @@ var TACTIC = (function () {
           g.strokeText(name, px(i), py(i) + 11); g.fillText(name, px(i), py(i) + 11);
         }
       }
-      const visibleUnits = st.units.concat(st.decoys).filter(visible);
+      const visibleUnits = replay ? replay.units : st.units.concat(st.decoys).filter(visible);
       for (const u of visibleUnits) paintUnit(u, s < 1);
+      paintShot();
       paintNumbers(visibleUnits, s, dpr);
       paintFloats(now, s, dpr, visibleUnits);
       mg.setTransform(1, 0, 0, 1, 0, 0);
@@ -837,6 +894,7 @@ var TACTIC = (function () {
       if (floats.length) redraw();
     }
     function size() {
+      const previousLayout = cv.dataset.layout;
       const rect = cv.parentElement.getBoundingClientRect();
       const first = view.w === 0, cx = (view.w / 2 - view.x) / scale(), cy = (view.h / 2 - view.y) / scale();
       view.w = rect.width; view.h = rect.height; view.dpr = Math.max(1, Math.min(3, window.devicePixelRatio || 1));
@@ -877,6 +935,7 @@ var TACTIC = (function () {
         look(opening.x, opening.y, opening.zoom);
       } else if (first) reset();
       else look(cx, cy, view.zoom);
+      if (previousLayout && previousLayout !== cv.dataset.layout) update(threatFocus || selected);
     }
     boardResize = new ResizeObserver(size);
     boardResize.observe(cv.parentElement);
@@ -899,102 +958,230 @@ var TACTIC = (function () {
       return b ? { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, span: Math.hypot(b.x - a.x, b.y - a.y) } :
         { x: a.x, y: a.y, span: 0 };
     }
+    cv.tabIndex = -1;
+    cv.addEventListener('contextmenu', e => e.preventDefault());
     cv.onpointerdown = e => {
       if (e.button > 0 || gameOver) return;
+      if (replay?.enemy) { finishReplay(); return; }
+      if (replay) return;
+      cv.focus({ preventScroll: true });
+      dismissMenu();
       cv.setPointerCapture(e.pointerId);
       pointers.set(e.pointerId, onMap(e));
       const p = touchMetrics();
       touch = { ...p, ox: p.x, oy: p.y, moved: pointers.size > 1 || touch?.moved };
-      if (pointers.size > 1) { clearTimeout(pendingTap); tap = null; }
+      if (e.pointerType === 'touch') {
+        const unit = st.at(cellAt(p));
+        clearTimeout(press);
+        if (unit?.side !== me && !unit?.wagon && unit && pointers.size === 1) press = setTimeout(() => {
+          if (touch && !touch.moved) {
+            touch.moved = true;
+            threatFocus = unit; update(unit);
+          }
+        }, 450);
+      }
     };
     cv.onpointermove = e => {
-      if (!pointers.has(e.pointerId)) return;
+      if (!pointers.has(e.pointerId)) {
+        if (e.pointerType === 'mouse' && !replay && st.started) {
+          const u = st.at(cellAt(onMap(e)));
+          const foe = u && enemyUnit(u) ? u : null;
+          if (threatFocus !== foe) { threatFocus = foe; update(foe || selected); }
+        }
+        return;
+      }
       pointers.set(e.pointerId, onMap(e));
       const p = touchMetrics(), shift = Math.hypot(p.x - touch.ox, p.y - touch.oy);
       if (touch.span && p.span) zoom(touch.x, touch.y, p.span / touch.span);
       if (touch.moved || shift > 5) {
-        touch.moved = true;
+        clearTimeout(press); touch.moved = true;
         view.x += p.x - touch.x; view.y += p.y - touch.y; constrain();
       }
       Object.assign(touch, p);
     };
+    cv.onpointerleave = e => {
+      if (e.pointerType === 'mouse' && !pointers.size && threatFocus) { threatFocus = null; update(); }
+    };
     function pointerEnd(e, cancel) {
+      clearTimeout(press);
       if (!pointers.has(e.pointerId)) return;
       const p = onMap(e), moved = touch.moved;
       pointers.delete(e.pointerId);
       if (pointers.size) { const m = touchMetrics(); touch = { ...m, ox: m.x, oy: m.y, moved: true }; return; }
       touch = null;
       if (moved || cancel) return;
-      if (tap && performance.now() - tap.time < 290 && Math.hypot(p.x - tap.x, p.y - tap.y) < 24) {
-        clearTimeout(pendingTap); tap = null; reset(); return;
-      }
-      clearTimeout(pendingTap);
-      tap = { ...p, time: performance.now() };
-      pendingTap = setTimeout(() => { tap = null; tapBoard(p); }, 285);
+      const previous = tap, acted = tapBoard(p);
+      tap = acted ? null : { ...p, time: performance.now() };
+      if (!acted && previous && tap.time - previous.time < 290 && Math.hypot(p.x - previous.x, p.y - previous.y) < 24) reset();
     }
     cv.onpointerup = e => pointerEnd(e, false);
     cv.onpointercancel = e => pointerEnd(e, true);
-    cv.ondblclick = () => { clearTimeout(pendingTap); tap = null; reset(); };
-    cv.addEventListener('wheel', e => { e.preventDefault(); const p = onMap(e); zoom(p.x, p.y, Math.exp(-e.deltaY * .002)); }, { passive: false });
+    cv.ondblclick = () => { if (!replay) reset(); };
+    cv.addEventListener('wheel', e => {
+      e.preventDefault();
+      if (!replay) { const p = onMap(e); zoom(p.x, p.y, Math.exp(-e.deltaY * .002)); }
+    }, { passive: false });
     mini.onclick = e => {
+      if (replay?.enemy) { finishReplay(); return; }
+      if (replay) return;
       const r = mini.getBoundingClientRect();
       look((e.clientX - r.left) / r.width * FW, (e.clientY - r.top) / r.height * FH, Math.max(minZoom(), view.zoom));
     };
     $('.field-overview').onclick = reset;
-    $('#field-grids').onchange = e => {
-      UI.fieldGrid(e.target.checked);
-      terrainKey = ''; redraw();
-    };
+    const isMobileField = () => matchMedia('(orientation: portrait) and (max-width: 600px)').matches;
+    const unitLabel = u => u.wagon ? '辎重' : unitName(u.f, u.t);
+    const pad = '<button type="button" class="btn" data-sheet-close>返回</button>';
+    function dismissMenu() {
+      $('#field-menu').hidden = true;
+      $('#field-more').setAttribute('aria-expanded', 'false');
+    }
+    function closeSheet(focus = true) {
+      $('#field-sheet').hidden = true;
+      if (focus) (sheetOrigin?.isConnected ? sheetOrigin : cv).focus({ preventScroll: true });
+    }
+    function openSheet(title, body, actions = '') {
+      sheetOrigin = document.activeElement;
+      dismissMenu();
+      $('#field-sheet-title').textContent = title;
+      $('#field-sheet-body').innerHTML = body;
+      const footer = $('#field-sheet-actions');
+      footer.innerHTML = actions;
+      footer.hidden = !actions;
+      $('#field-sheet').hidden = false;
+      for (const button of $('#field-sheet').querySelectorAll('[data-sheet-close]')) button.onclick = () => closeSheet();
+      $('#field-sheet').querySelector('[data-sheet-close]').focus();
+    }
+    $('#field-sheet').onclick = e => { if (e.target.id === 'field-sheet') closeSheet(); };
+    function clearAim() { aimed = null; $('#field-aim').hidden = true; redraw(); }
+    function clearPreview() { preview = null; $('#field-preview').hidden = true; redraw(); }
     function setAim(label, cells, action) {
       if (!cells.length) return;
+      clearPreview();
+      closeSheet(false);
       aimed = { cells, action };
       $('#field-aim span').textContent = label;
       $('#field-aim').hidden = false;
-      drawer.setAttribute('aria-expanded', 'false');
       redraw();
     }
-    function clearAim() { aimed = null; $('#field-aim').hidden = true; redraw(); }
     $('#field-aim button').onclick = clearAim;
     function issueOrder(i, action) {
-      if (i == null) return false;
-      drawer.setAttribute('aria-expanded', 'false');
+      if (i == null || replay) return false;
+      closeSheet(false);
       look(px(i), py(i), Math.max(minZoom(), view.zoom));
-      const topMargin = Math.min(100, view.h / 2);
-      view.y = Math.max(view.y, topMargin - py(i) * scale());
       return action();
     }
-    function orderPanels() {
-      if (!st.started || st.over) return;
+    function orderPanels(panel) {
+      const tabs = panel.querySelector('.field-order-tabs'), pane = panel.querySelector('.field-action-list');
+      tabs.innerHTML = [['tactic','计策'], ['skill','战技']].map(([id, label]) =>
+        `<button class="btn text" type="button" data-field-tab="${id}" aria-pressed="${orderTab === id}">${label}</button>`).join('');
+      tabs.onclick = e => {
+        const tab = e.target.closest('[data-field-tab]');
+        if (tab) { orderTab = tab.dataset.fieldTab; orderPanels(panel); }
+      };
       const own = st.orders[me];
-      $('#field-points').textContent = '余 ' + own.points + ' / ' + own.max;
-      if ($('#field-tactics').open) {
-        const pane = $('#field-tactics .field-action-list');
-        const actions = Object.entries(DATA.FIELD_STRATAGEMS).map(([id, spec]) => {
-          const cells = [...st.tacticTargets(me, id).keys()];
-          return { id, spec, cells };
-        });
-        pane.innerHTML = actions.map(({ id, spec, cells }) =>
-          `<button class="btn" type="button" data-field-tactic="${id}" ${cells.length ? '' : 'disabled'}><b>${esc(spec.name)}</b>
-          <span>${esc(spec.text)}</span>${cells.length ? '<small>约 ' + Math.round(st.tacticChance(me, id) * 100) + '% 可成</small>' : ''}</button>`).join('');
-        for (const { id, spec, cells } of actions) pane.querySelector(`[data-field-tactic="${id}"]`).onclick = () => {
-          if (!spec.aim) {
-            if (issueOrder(cells[0], () => st.cast(me, id))) { update(); finished(); }
-          } else setAim('择地施行' + spec.name, cells, i => issueOrder(i, () => st.cast(me, id, i)));
+      if (orderTab === 'tactic') {
+        const actions = Object.entries(DATA.FIELD_STRATAGEMS).map(([id, spec]) =>
+          ({ id, spec, cells: [...st.tacticTargets(me, id).keys()] }));
+        pane.innerHTML = actions.map(({ id, spec, cells }) => {
+          const why = own.points < 1 ? '计点不足' : own.used >= 2 ? '本回用计已足' :
+            spec.once && own.once.has(id) ? '本战已用' : '此时无可施计之处';
+          return `<button class="btn" type="button" data-field-tactic="${id}" ${cells.length ? '' : 'disabled'}>
+            <b>${esc(spec.name)}</b><span>${esc(spec.text)}</span>
+            <small>${cells.length ? '约 ' + Math.round(st.tacticChance(me, id) * 100) + '% 可成' : why}</small></button>`;
+        }).join('');
+        pane.onclick = e => {
+          const chose = e.target.closest('[data-field-tactic]');
+          const action = actions.find(row => row.id === chose?.dataset.fieldTactic);
+          if (!action?.cells.length || st.phase !== me || replay) return;
+          const { id, spec, cells } = action;
+          if (spec.aim) setAim('择地施行' + spec.name, cells, i => issueOrder(i, () => st.cast(me, id, i)));
+          else if (issueOrder(cells[0], () => st.cast(me, id))) { lastMover = null; update(); finished(); }
         };
-      }
-      if ($('#field-skills').open) {
-        const pane = $('#field-skills .field-action-list'), skills = st.skills(me);
+      } else {
+        const skills = st.skills(me);
         pane.innerHTML = skills.length ? skills.map(({ id, name, text, g, used, available }) =>
           `<button class="btn" type="button" data-field-skill="${esc(id)}" ${available ? '' : 'disabled'}>
-          <b>${esc(name)} · ${esc(g.name)}</b><span>${esc(text)}</span>${used ? '<small>本战已用</small>' : ''}</button>`).join('') :
+          <b>${esc(name)} · ${esc(g.name)}</b><span>${esc(text)}</span>${available ? '' : '<small>' +
+          (used ? '本战已用' : '将旗未近，或缺可用之地') + '</small>'}</button>`).join('') :
           '<p class="note">阵中暂无可发战技的将领。</p>';
-        for (const skill of skills) pane.querySelector(`[data-field-skill="${skill.id}"]`).onclick = () => {
+        pane.onclick = e => {
+          const choice = e.target.closest('[data-field-skill]');
+          const skill = skills.find(row => row.id === choice?.dataset.fieldSkill);
+          if (!skill?.available || st.phase !== me || replay) return;
           if (skill.gates.length) setAim('择门攻取', skill.gates, i => issueOrder(i, () => st.useSkill(me, skill.id, i)));
-          else if (issueOrder(skill.holder.pos, () => st.useSkill(me, skill.id))) { update(); finished(); }
+          else if (issueOrder(skill.holder.pos, () => st.useSkill(me, skill.id))) { lastMover = null; update(); finished(); }
         };
       }
     }
-    $('#field-tactics').ontoggle = $('#field-skills').ontoggle = orderPanels;
+    function showOrders(tab = 'tactic') {
+      orderTab = tab;
+      openSheet('计策与战技', '<div class="field-order-tabs"></div><div class="field-action-list"></div>');
+      orderPanels($('#field-sheet-body'));
+    }
+    function showLog() {
+      const rows = latest ? [latest, ...st.history.slice().reverse()] : st.history.slice().reverse();
+      openSheet('战况记录', rows.length ? '<ol class="field-log-book">' + rows.map(line => '<li>' + esc(line) + '</li>').join('') + '</ol>' :
+        '<p class="note">尚无战况。</p>');
+    }
+    function moreMenu() {
+      const menu = $('#field-menu'), show = menu.hidden;
+      if (!show) { dismissMenu(); return; }
+      const action = (id, title) => `<button class="btn text" type="button" data-field-more="${id}">${title}</button>`;
+      menu.innerHTML = (st.started ? action('auto', '全军自动') +
+        (me === 1 && st.city ? '' : action('retreat', '鸣金撤退')) + action('log', '战况记录') +
+        `<button class="btn text" type="button" data-field-more="threat" aria-pressed="${showThreats}">敌威 ${showThreats ? '显' : '隐'}</button>` : '') +
+        `<button class="btn text" type="button" data-field-more="grid" aria-pressed="${gridLines}">显格线 ${gridLines ? '已显' : '已隐'}</button>` +
+        action('help', '战场说明');
+      menu.hidden = false;
+      $('#field-more').setAttribute('aria-expanded', 'true');
+    }
+    $('#field-more').onclick = moreMenu;
+    $('#field-menu').onclick = e => {
+      const action = e.target.closest('[data-field-more]')?.dataset.fieldMore;
+      if (!action || replay) return;
+      if (action === 'auto' || action === 'retreat') confirmCommand(action);
+      else if (action === 'log') showLog();
+      else if (action === 'help') openSheet('战场说明', '<p>点选我营，再点可达之地行军。点敌营先看约折，再点同处即可出击。</p>' +
+        '<p>尚有待令诸营时，三秒内两按结束本回合。</p><p>Enter 结束本回合，Tab 择下一营，Esc 罢选，Z 悔一步。布阵时按 1 至 5 可换阵，敌军行动时按空格或点战场可快进。</p>');
+      else {
+        if (action === 'grid') { gridLines = UI.fieldGrid(!gridLines); terrainKey = ''; }
+        if (action === 'threat') showThreats = !showThreats;
+        dismissMenu(); redraw();
+      }
+    };
+    function confirmCommand(action) {
+      const auto = action === 'auto';
+      const text = auto ? '余下诸回合交由主将指挥，不能再收回。' :
+        (me ? '撤出战场，此战记败，败军退往可守之地。' : '撤出战场，此战记败，军队退回原格。') +
+        '已折兵马照计，士气受挫，阵中已擒之将仍从战果议定。';
+      openSheet(auto ? '全军自动' : '鸣金撤退', '<p class="story">' + text + '</p>', pad +
+        `<button class="btn red" type="button" id="field-confirm-command">${auto ? '交由主将' : '鸣金撤退'}</button>`);
+      $('#field-confirm-command').onclick = () => {
+        closeSheet(false); clearAim(); clearPreview();
+        if (auto) st.auto();
+        else st.retreat(me);
+        selected = null; update(); finished();
+      };
+    }
+    function formation(key) {
+      if (st.started) return;
+      shownForm = key;
+      st.deploy(me, key);
+      selected = null;
+      closeSheet();
+      update();
+    }
+    $('#field-forms').onclick = () => {
+      openSheet('阵形', '<div class="field-forms">' + Object.entries(FIELD.forms).map(([key, name]) =>
+        `<button class="btn" data-form="${key}" type="button" aria-pressed="${shownForm === key}">${name}</button>`).join('') + '</div>');
+      for (const button of $('#field-sheet-body').querySelectorAll('[data-form]')) button.onclick = () => formation(button.dataset.form);
+    };
+    $('#field-aid').onclick = () => {
+      const bearings = ['东', '东南', '西南', '西', '西北', '东北'];
+      const rows = st.forces.flatMap((forces, side) => forces.slice(1).map(f =>
+        `<li>${side === me ? '我方' : '敌方'} ${esc(f.title)}，第 ${f.arrival} 回自${bearings[f.direction]}入阵</li>`));
+      openSheet('援军', rows.length ? '<ul>' + rows.join('') + '</ul>' : '<p class="note">此战无援军入阵。</p>');
+    };
     function showDuel() {
       const dialog = $('#field-duel'), duel = st.duel;
       dialog.hidden = !duel;
@@ -1015,100 +1202,193 @@ var TACTIC = (function () {
     $('[data-duel="next"]').onclick = () => { st.duelRound(); update(); showDuel(); };
     $('[data-duel="leave"]').onclick = () => { st.duelRound(true); update(); showDuel(); };
     $('[data-duel="close"]').onclick = () => { st.dismissDuel(); showDuel(); update(); finished(); };
+    function pendingUnits() {
+      return st.alive(me).filter(u => !u.routed && (!u.done && (!u.moved || st.targets(u).length || st.works().some(i => st.gateable(u, i))) ||
+        u.done && st.reach(u).size));
+    }
+    function nextUnit(from = selected, pan = true) {
+      const units = pendingUnits();
+      selected = units.find(u => u.id > (from?.id ?? -1)) || units[0] || null;
+      threatFocus = null;
+      clearPreview(); clearAim();
+      if (selected && pan) look(px(selected.pos), py(selected.pos), Math.max(view.zoom, minZoom()));
+      update();
+    }
+    function restoreMove() {
+      if (!lastMover || replay || !st.undoMove(lastMover)) return;
+      selected = lastMover; lastMover = null;
+      clearPreview();
+      look(px(selected.pos), py(selected.pos), view.zoom);
+      update();
+    }
     function selectedOrders() {
       const pane = $('#field-selected-actions');
-      const list = st.duelTargets(selected), walls = st.ladderTargets(selected);
       pane.replaceChildren();
+      if (replay || st.phase !== me || st.over) return;
       const button = (name, id, action) => {
         const b = document.createElement('button');
         b.className = 'btn'; b.type = 'button'; b.textContent = name; b.dataset.fieldAction = id; b.onclick = action;
         pane.append(b);
       };
+      if (lastMover && st.canUndo(lastMover)) button('悔一步', 'undo', restoreMove);
+      if (!selected || selected.side !== me || selected.routed) return;
+      const list = st.duelTargets(selected), walls = st.ladderTargets(selected);
+      if (!selected.done || st.reach(selected).size) button('待命', 'wait', () => {
+        const u = selected;
+        if (st.wait(u)) { lastMover = null; afterAction(u); }
+      });
       if (list.length) button('挑战', 'duel', () => setAim('择敌将挑战', list.map(u => u.pos), i => {
         if (!st.challenge(selected, st.at(i))) return false;
         showDuel(); return true;
       }));
       if (walls.length) button('架梯', 'ladder', () => setAim('择城垣架梯', walls, i => st.ladder(selected, i)));
+      if (isMobileField() && st.flag(selected)) button('战技', 'skill', () => showOrders('skill'));
+    }
+    function roundLabel() {
+      return !st.started ? '布阵' : (replay?.enemy || st.phase !== me ? '敌军行动' : '我军行动');
     }
     function update(inspect = selected) {
-      reach = selected && st.started ? st.reach(selected) : new Map();
+      const ready = st.started && !replay && st.phase === me && !st.over;
+      reach = selected && ready ? st.reach(selected) : new Map();
       targets = new Set();
-      if (selected && st.started && !selected.done && !selected.wagon && !selected.routed) {
+      if (selected && ready && !selected.done && !selected.wagon && !selected.routed) {
         for (const u of st.targets(selected)) targets.add(u.pos);
         for (const i of st.works()) if (st.gateable(selected, i)) targets.add(i);
       }
+      if (!replay) threatCache.clear();
+      el.dataset.phase = !st.started ? 'formation' : st.over && !replay ? 'settled' : (ready || replay && !replay.enemy) ? 'player' : 'enemy';
+      el.dataset.round = st.round;
       $('#tround').textContent = !st.started ? '布阵' : '第 ' + st.round + ' 回 / ' + st.maxR;
-      const enemies = st.units.concat(st.decoys).filter(u => enemyUnit(u) && visible(u)).length;
-      $('#field-contact').textContent = st.over ? '' : (lastRound ? '第 ' + lastRound + ' 回已过 · ' : '') +
+      $('#field-phase').textContent = roundLabel();
+      const enemies = (replay ? replay.units : st.units.concat(st.decoys)).filter(u => enemyUnit(u) && visible(u)).length;
+      $('#field-contact').textContent = st.over && !replay ? '' : (lastRound ? '第 ' + lastRound + ' 回已过 · ' : '') +
         (enemies ? '敌军 ' + enemies + ' 营' : '阵中无敌营');
       $('#field-weather').textContent = DATA.FIELD_SKIES[st.weather] + ' · ' + DATA.FIELD_WINDS[st.wind] + '风';
       $('#field-weather').dataset.weather = st.weather;
-      for (const side of [0, 1]) $('#m' + side).style.width = Math.min(st.morale[side], 100) + '%';
+      for (const side of [0,1]) $('#m' + side).style.width = Math.min(st.morale[side], 100) + '%';
+      const brief = $('#field-brief');
+      brief.hidden = !st.started;
+      brief.disabled = !ready;
+      brief.textContent = latest || st.log[0] || '战况记录';
+      $('#field-more').disabled = !!replay || st.over;
+      $('.field-overview').disabled = !!replay;
+      $('.field-form').hidden = st.started;
+      $('.field-fight').hidden = !st.started;
+      $('#field-selected-actions').hidden = !ready;
+      $('#field-inline').hidden = !st.started;
+      $('#field-orders').disabled = !ready;
+      $('#field-next').disabled = !ready;
+      const count = ready ? pendingUnits().length : 0;
+      const end = $('#tend');
+      end.disabled = !ready;
+      end.classList.toggle('field-all-issued', ready && count === 0);
+      end.firstChild.nodeValue = endConfirm && count ? '尚有 ' + count + ' 营未动，再点结束 ' : '结束本回合 ';
+      end.querySelector('span').textContent = endConfirm || !count ? '' : count;
+      const order = st.orders[me];
+      $('#field-points').textContent = order.points + '/' + order.max;
       const info = $('#tinfo');
       if (typeof inspect === 'number') {
         const t = st.terrain[inspect], ft = DATA.FIELD_TERRAIN[t];
         info.textContent = ft.name + (st.gates[inspect] > 0 ? ' · 门固 ' + Math.ceil(st.gates[inspect]) : '') +
           (ft.crossing ? ' · 半渡可击' : ft.high ? ' · 居高临下' : t === 'pass' ? ' · 隘口易守' : '');
-      } else if (inspect) {
+      } else if (inspect && visible(inspect)) {
         const t = st.terrain[inspect.pos], ft = DATA.FIELD_TERRAIN[t], flag = st.flag(inspect);
-        info.textContent = (inspect.wagon ? '辎重' : unitName(inspect.f, inspect.t)) + ' · 兵 ' + Math.round(inspect.hp * 5) +
-          (inspect.wagon || inspect.decoy ? '' : ' · 行 ' + st.movement(inspect) + ' · 士气 ' + Math.round(inspect.morale) + (inspect.routed ? ' · 溃退' : '')) + ' · ' + ft.name +
-          (ft.crossing ? ' · 半渡' : ft.high ? ' · 居高' : '') + (flag ? ' · 将旗 ' + flag.name : '');
-      } else info.textContent = !st.started ? '选营后点空格移营，点友营对调' : '点选我军，下令行止';
-      $('#tlog').textContent = st.log.join('\n');
+        const defense = inspect.wagon ? 0 : Math.round((ft.units[DATA.TERRAIN_COMBAT.groups[inspect.t]]?.defense - 1) * 100);
+        info.textContent = unitLabel(inspect) + ' · 兵 ' + Math.round(inspect.hp * 5) +
+          (inspect.wagon || inspect.decoy ? '' : ' · 士气 ' + Math.round(inspect.morale) + (inspect.routed ? ' · 溃退' : '')) +
+          ' · ' + ft.name + (defense ? ' 守' + (defense > 0 ? '+' : '−') + Math.abs(defense) + '%' : '') +
+          (flag ? ' · 将旗 ' + flag.name : '') + (inspect.side !== me && st.holding(inspect) ? ' · 据守待战，敌未近不出' : '');
+      } else info.textContent = !st.started ? '点选我军一营，择地列阵' : '点选我军一营';
+      $('#tlog').textContent = [latest, ...st.log].filter(Boolean).join('\n');
       const flags = $('#field-flags');
       flags.replaceChildren();
       if (!st.started && selected && !selected.wagon) {
         for (const [id, general] of [[0, selected.force.chief], [1, selected.force.deputy]]) {
           if (!general) continue;
           const button = document.createElement('button');
-          button.className = 'btn text'; button.type = 'button';
-          button.textContent = (id ? '副将' : '主将') + general.name + '坐镇';
+          button.className = 'btn'; button.type = 'button';
+          button.textContent = '设为' + (id ? '副将' : '主将') + '坐镇';
           button.onclick = () => { st.assignFlag(selected, !!id); update(); };
           flags.appendChild(button);
         }
       }
-      if (st.started) { selectedOrders(); orderPanels(); }
+      selectedOrders();
+      if (ready && !isMobileField()) orderPanels($('#field-inline'));
+      if (!ready) for (const button of $('#field-inline').querySelectorAll('button')) button.disabled = true;
       redraw();
     }
+    function afterAction(u) {
+      latest = st.log[0] || latest;
+      if (finished()) return;
+      if (UI.fieldSettings().autoNext && !pendingUnits().includes(u)) nextUnit(u);
+      else update();
+    }
+    function showPreview(i, u) {
+      const estimate = u && u.side !== me ? st.previewStrike(selected, u) : null;
+      if (u && !estimate) return false;
+      preview = { i, u, attacker: selected };
+      const pane = $('#field-preview');
+      const range = values => values[0] === values[1] ? String(values[0]) : values.join('–');
+      const modifiers = estimate?.terrain.map(({ type, percent }) =>
+        (type === 'high' ? '居高' : DATA.FIELD_TERRAIN[type].crossing ? '半渡' : DATA.FIELD_TERRAIN[type].name + '守') +
+        ' ' + (percent < 0 ? '−' : '+') + Math.abs(percent) + '%') || [];
+      pane.innerHTML = estimate ? `<div><b>${esc(unitLabel(u))}</b>
+        <span>敌约折 ${range(estimate.enemy)} · 我约折 ${range(estimate.own)}</span>
+        <small>${[estimate.counter > 0 ? '克' : estimate.counter < 0 ? '畏' : '平', ...modifiers,
+          estimate.ambush ? '伏击首击' : '明阵交锋'].join(' · ')}</small></div><button class="btn" type="button">出击</button>` :
+        '<div><b>攻打城垣</b><span>可损城防</span></div><button class="btn" type="button">出击</button>';
+      pane.hidden = false;
+      pane.querySelector('button').onclick = strikePreview;
+      redraw();
+      return true;
+    }
+    function strikePreview() {
+      if (!preview || replay || st.phase !== me) return false;
+      const { i, u, attacker } = preview;
+      clearPreview();
+      const hit = u ? st.strike(attacker, u) : st.strikeGate(attacker, i);
+      if (hit) { lastMover = null; AUDIO.play('clash'); afterAction(attacker); }
+      return hit;
+    }
     function tapBoard(p) {
-      if (st.over || st.duel) return;
-      if (!aimed && view.zoom + 0.003 < minZoom()) {
-        look((p.x - view.x) / scale(), (p.y - view.y) / scale(), minZoom());
-        return;
-      }
+      if (st.over || st.duel || replay) return false;
       const i = cellAt(p);
-      if (i < 0) return;
+      if (i < 0) { clearPreview(); return false; }
       if (aimed) {
-        if (!aimed.cells.includes(i)) return;
+        if (!aimed.cells.includes(i)) { clearAim(); return false; }
         const { action } = aimed;
         clearAim();
-        if (action(i)) { update(i); if (!st.duel) finished(); }
-        return;
+        if (action(i)) { lastMover = null; update(i); if (!st.duel) finished(); }
+        return true;
       }
       const u = st.at(i) || st.decoys.find(v => v.pos === i && visible(v));
+      if (preview?.i === i) return strikePreview();
+      clearPreview();
       if (!st.started) {
-        if (selected && st.place(selected, i)) { selected = null; update(u && visible(u) ? u : i); return; }
-        selected = u?.side === me ? u : null;
-        if (selected && matchMedia('(orientation: portrait) and (max-width: 600px)').matches) drawer.setAttribute('aria-expanded', 'true');
-        update(selected || i); return;
+        if (selected && st.place(selected, i)) { update(selected); return true; }
+        selected = u?.side === me && !u.wagon ? u : null;
+        update(selected || i); return !!selected;
       }
       if (selected && st.phase === me) {
-        if (targets.has(i)) {
-          const struck = u && u.side !== me ? st.strike(selected, u) : st.strikeGate(selected, i);
-          if (struck) {
-            AUDIO.play('clash');
-            if (!st.reach(selected).size && selected.done) selected = null;
-            update(i); endIfDone(); return;
+        if (targets.has(i)) return showPreview(i, u);
+        if (reach.has(i)) {
+          const mover = selected;
+          const trace = st.recordActions(() => st.move(mover, i, true));
+          if (trace.value) {
+            lastMover = mover;
+            play(trace, false, () => afterAction(mover));
+            return true;
           }
         }
-        if (reach.has(i) && st.move(selected, i)) { update(); return; }
       }
-      selected = u?.side === me && !u.wagon && !u.decoy && !u.routed && (!u.done || st.reach(u).size) ? u : null;
+      selected = u?.side === me && !u.wagon && !u.decoy && !u.routed ? u : null;
+      threatFocus = u && enemyUnit(u) ? u : null;
+      if (selected && view.zoom < minZoom()) look(px(selected.pos), py(selected.pos), minZoom());
       update(u && visible(u) ? u : i);
+      return !!u;
     }
     function finished() {
-      if (!st.over || gameOver) return false;
+      if (!st.over || gameOver || replay) return false;
       gameOver = true;
       const { winner, reason } = st.result;
       const win = (me === 0 && winner === 'att') || (me === 1 && winner === 'def');
@@ -1122,46 +1402,211 @@ var TACTIC = (function () {
       });
       return true;
     }
-    function enemyTurn() {
-      while (!st.over && st.phase !== me) {
-        st.aiPhase(st.phase);
-        st.advance();
+    function banner(text) {
+      const label = $('#field-banner');
+      label.textContent = text;
+      label.classList.remove('field-banner-run');
+      void label.offsetWidth;
+      label.classList.add('field-banner-run');
+    }
+    function unitPoint(u) {
+      const step = replay?.step;
+      if (!step || step.id !== u.id) return [px(u.pos), py(u.pos)];
+      const p = replay.progress;
+      if (step.kind === 'move') {
+        const progress = p * (step.route.length - 1), index = Math.min(step.route.length - 2, Math.floor(progress));
+        const from = step.route[index], to = step.route[index + 1], f = progress - index;
+        return [px(from) + (px(to) - px(from)) * f, py(from) + (py(to) - py(from)) * f];
       }
+      if (step.shot) return [px(u.pos), py(u.pos)];
+      const f = Math.sin(Math.PI * p) * .52;
+      return [px(step.from) + (px(step.target) - px(step.from)) * f, py(step.from) + (py(step.target) - py(step.from)) * f];
+    }
+    function paintShot() {
+      const step = replay?.step;
+      if (step?.kind !== 'strike' || !step.shot) return;
+      const f = replay.progress, x = px(step.from), y = py(step.from), dx = px(step.target) - x, dy = py(step.target) - y;
+      INKART.brush(g, [[x + dx * Math.max(0, f - .26), y + dy * Math.max(0, f - .26)], [x + dx * f, y + dy * f]],
+        1, 1.6, paint.red);
+    }
+    function paintThreats() {
+      if (!st.started || (!showThreats && !threatFocus)) return;
+      const get = u => {
+        if (!threatCache.has(u)) threatCache.set(u, st.threat(u));
+        return threatCache.get(u);
+      };
+      if (showThreats) {
+        const all = new Set(st.units.filter(u => enemyUnit(u) && visible(u) && !u.routed).flatMap(u => [...get(u).attack]));
+        g.strokeStyle = 'rgba(168,48,42,.29)'; g.lineWidth = 1;
+        g.beginPath();
+        for (const i of all) { g.moveTo(px(i) - 7, py(i) + 7); g.lineTo(px(i) + 7, py(i) - 7); }
+        g.stroke();
+      }
+      if (!threatFocus || !visible(threatFocus)) return;
+      const { moves, attack } = get(threatFocus);
+      for (const i of moves) INKART.wash(g, px(i), py(i), 13, 14, '168,48,42', .28);
+      g.save(); g.setLineDash([3, 3]); g.lineWidth = 1; g.strokeStyle = 'rgba(168,48,42,.73)';
+      for (const i of attack) { g.beginPath(); g.arc(px(i), py(i), 10, 0, Math.PI * 2); g.stroke(); }
+      g.restore();
+    }
+    function finishReplay() {
+      if (!replay) return;
+      const animation = replay;
+      replay = null;
+      cancelAnimationFrame(animation.raf);
+      clearTimeout(animation.timer);
+      if (!cv.isConnected) return;
+      if (animation.enemy) {
+        el.dataset.playbackMs = (performance.now() - animation.start).toFixed(1);
+        el.dataset.animatedSteps = animation.index;
+      }
+      animation.done();
+    }
+    function play(trace, enemy, done) {
+      const speed = enemy ? UI.fieldSettings().speed : 1;
+      const start = performance.now();
+      const steps = trace.steps, shownEvents = new Set(steps.flatMap(step => step.events));
+      if (!speed || (!steps.length && !enemy)) {
+        el.dataset.playbackMs = '0';
+        el.dataset.animatedSteps = '0';
+        if (enemy) {
+          cv.classList.remove('field-snap');
+          void cv.offsetWidth;
+          cv.classList.add('field-snap');
+        }
+        done(); return;
+      }
+      const durations = steps.map((step, i) => ({
+        move: step.kind === 'move' ? Math.min(500, 120 * (step.route.length - 1)) : 320,
+        pause: steps[i + 1]?.id === step.id ? 0 : 150,
+      }));
+      const raw = durations.reduce((sum, row) => sum + row.move + row.pause, 0);
+      const rate = !enemy ? 250 / Math.max(1, raw) : Math.min(speed === 2 ? .5 : 1, (speed === 2 ? 1500 : 4000) / Math.max(1, raw));
+      let end = 0;
+      const timeline = steps.map((step, i) => {
+        const { move, pause } = durations[i];
+        const entry = { step, start: end, move: move * rate, end: end + (move + pause) * rate };
+        end = entry.end; return entry;
+      });
+      st.events = st.events.filter(event => !shownEvents.has(event));
+      const animation = replay = { enemy, start, done, index: 0, units: trace.before, events: [], step: null, progress: 0 };
+      el.dataset.recordedSteps = steps.length;
       update();
-      finished();
+      function tick(now) {
+        if (replay !== animation || !cv.isConnected) return;
+        const elapsed = now - start;
+        while (animation.index < timeline.length && elapsed >= timeline[animation.index].end) {
+          const entry = timeline[animation.index++];
+          if (!entry.sounded) animation.events.push(...entry.step.events);
+          animation.units = entry.step.after;
+        }
+        const row = timeline[animation.index];
+        if (!row && elapsed >= (enemy ? Math.max(end, speed === 2 ? 450 : 800) : end)) { finishReplay(); return; }
+        if (row) {
+          const { step } = row;
+          const p = clamp((elapsed - row.start) / row.move, 0, 1);
+          animation.step = step; animation.progress = p;
+          if (p >= .55 && !row.sounded) {
+            row.sounded = true;
+            animation.events.push(...step.events);
+            if (step.kind === 'strike') AUDIO.play('clash');
+          }
+          if (!row.camera && enemy) {
+            const a = step.route?.[0] ?? step.from, b = step.route?.at(-1) ?? step.target;
+            const x = (px(a) + px(b)) / 2, y = (py(a) + py(b)) / 2;
+            const screenX = view.x + x * scale(), screenY = view.y + y * scale();
+            row.camera = { x: view.x, y: view.y, tx: view.x, ty: view.y };
+            if (screenX < 35 || screenX > view.w - 35 || screenY < 32 || screenY > view.h - 32) {
+              row.camera.tx = view.w / 2 - x * scale();
+              row.camera.ty = view.h / 2 - y * scale();
+            }
+          }
+          if (row.camera) {
+            const camera = row.camera, q = Math.min(1, p * 2);
+            view.x = camera.x + (camera.tx - camera.x) * q;
+            view.y = camera.y + (camera.ty - camera.y) * q;
+            constrain();
+          }
+        }
+        redraw();
+        animation.raf = requestAnimationFrame(tick);
+      }
+      animation.raf = requestAnimationFrame(tick);
+      animation.timer = setTimeout(finishReplay, enemy ? speed === 2 ? 1500 : 4000 : 250);
+    }
+    function enemyTurn(transition) {
+      const since = performance.now();
+      const trace = st.recordActions(() => {
+        transition();
+        if (!st.over && st.phase !== me) { st.aiPhase(st.phase); return true; }
+        return false;
+      });
+      if (!trace.value) {
+        if (!finished()) { banner('第 ' + st.round + ' 回 · 我军行动'); update(); }
+        return;
+      }
+      banner('敌军行动');
+      play(trace, true, () => {
+        const moving = new Set(trace.steps.filter(step => step.side !== me && step.kind === 'move').map(step => step.id));
+        const strikes = trace.steps.filter(step => step.side !== me && step.kind === 'strike').length;
+        const hp = units => units.reduce((sum, u) => sum + (u.side === me && !u.wagon && !u.decoy ? u.hp : 0), 0);
+        const loss = Math.max(0, Math.round((hp(trace.before) - hp(st.units)) * 5));
+        latest = '敌军进 ' + moving.size + ' 营、攻 ' + strikes + ' 次，我折 ' + loss;
+        if (!st.over) st.advance();
+        if (!finished()) banner('第 ' + st.round + ' 回 · 我军行动');
+        update();
+        el.dataset.enemyTotalMs = (performance.now() - since).toFixed(1);
+      });
     }
     function start() {
-      if (!st.started) {
-        st.start(); selected = null;
-        $('.field-form').hidden = true;
-        $('.field-fight').hidden = $('#field-actions').hidden = false;
-        drawer.textContent = '军令';
-        enemyTurn();
-      }
-    }
-    function endIfDone() {
-      if (finished()) return;
-      if (st.alive(me).every(u => u.routed || u.done && !st.reach(u).size)) endRound();
+      if (st.started) return;
+      dismissMenu(); closeSheet(false);
+      selected = null;
+      enemyTurn(() => st.start());
     }
     function endRound() {
-      if (!st.started || st.over || st.duel || st.phase !== me) return;
-      clearAim();
-      selected = null;
+      if (!st.started || st.over || st.duel || st.phase !== me || replay) return;
+      const awaiting = pendingUnits();
+      if (awaiting.length && endConfirm <= performance.now()) {
+        endConfirm = performance.now() + 3000;
+        clearTimeout(endTimer);
+        endTimer = setTimeout(() => { endConfirm = 0; if (cv.isConnected) update(); }, 3000);
+        update(); return;
+      }
+      clearTimeout(endTimer);
+      endConfirm = 0;
+      clearAim(); clearPreview(); dismissMenu(); closeSheet(false);
+      selected = lastMover = threatFocus = null;
       lastRound = st.round;
-      st.advance(); enemyTurn();
+      enemyTurn(() => st.advance());
     }
-    drawer.onclick = () => drawer.setAttribute('aria-expanded', drawer.getAttribute('aria-expanded') !== 'true');
-    for (const button of el.querySelectorAll('[data-form]')) button.onclick = () => {
-      shownForm = button.dataset.form;
-      st.deploy(me, shownForm);
-      for (const b of el.querySelectorAll('[data-form]')) b.setAttribute('aria-pressed', b.dataset.form === shownForm);
-      selected = null; update();
-    };
-    $('[data-form="command"]').setAttribute('aria-pressed', 'true');
     $('#field-start').onclick = start;
     $('#tend').onclick = endRound;
-    $('#tauto').onclick = () => { if (st.duel) return; clearAim(); selected = null; st.auto(); update(); finished(); };
-    if ($('#tretreat')) $('#tretreat').onclick = () => { if (st.duel) return; clearAim(); st.retreat(me); update(); finished(); };
+    $('#field-orders').onclick = () => showOrders();
+    $('#field-next').onclick = () => nextUnit();
+    $('#field-brief').onclick = showLog;
+    boardKeys = e => {
+      if (!cv.isConnected || gameOver || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+      const key = e.key.toLowerCase();
+      if (key === ' ' && replay?.enemy) { e.preventDefault(); finishReplay(); return; }
+      if (st.duel || replay) return;
+      if (key === 'escape') {
+        e.preventDefault();
+        if (!$('#field-sheet').hidden) closeSheet();
+        else if (!$('#field-menu').hidden) dismissMenu();
+        else if (aimed || preview) { clearAim(); clearPreview(); }
+        else { selected = threatFocus = null; update(); }
+        return;
+      }
+      if (!$('#field-sheet').hidden) return;
+      const form = ['wedge','wings','circle','line','road'][Number(key) - 1];
+      if (!st.started && form) { e.preventDefault(); formation(form); }
+      if (!st.started || st.phase !== me) return;
+      if (key === 'enter') { e.preventDefault(); endRound(); }
+      if (key === 'tab' && !e.shiftKey) { e.preventDefault(); nextUnit(); }
+      if (key === 'z') { e.preventDefault(); restoreMove(); }
+    };
+    window.addEventListener('keydown', boardKeys);
     update();
   }
 

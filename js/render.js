@@ -1275,18 +1275,23 @@ var RENDER = (function () {
     const disp = new Map();
     for (const a of S.armies) disp.set(a.id, dispOf(a));
     const cityF = new Map(); for (const c of S.cities) cityF.set(c.id, c.f);
-    return { disp, cityF, vis: S.visible.slice() };
+    const foes = new Set(Object.keys(S.factions).filter(f => GAME.atWar(S.player, f)));
+    return { disp, cityF, vis: S.visible.slice(), foes };
   }
-  function play(snap, events, speed, onDone, follow) {
+  function play(snap, events, speed, onDone, follow, turnBudget = null) {
     const S = GAME.S;
+    const turn = turnBudget != null;
+    const vis = tile => tile >= 0 && (snap.vis[tile] || S.visible[tile]);
+    const related = f => f && (f === S.player || snap.foes.has(f) || GAME.atWar(S.player, f));
     const steps = [];
-    let batch = null, batchF = null;
-    const flush = () => { if (batch && batch.size) steps.push({ k: 'march', paths: batch, f: batchF }); batch = null; batchF = null; };
+    let batch = null;
+    const flush = () => { if (batch) steps.push(batch); batch = null; };
     for (const ev of events) {
       if (ev.k === 'mv' || ev.k === 'mvp') {
-        if (batch && batchF !== ev.f) flush();
-        if (!batch) { batch = new Map(); batchF = ev.f; }
-        let p = batch.get(ev.id); if (!p) { p = [{ tile: ev.from }]; batch.set(ev.id, p); }
+        const replay = !turn || related(ev.f) || vis(ev.from) || vis(ev.to);
+        if (batch && (batch.f !== ev.f || batch.replay !== replay)) flush();
+        if (!batch) batch = { k: 'march', paths: new Map(), f: ev.f, replay };
+        let p = batch.paths.get(ev.id); if (!p) { p = [{ tile: ev.from }]; batch.paths.set(ev.id, p); }
         if (ev.k === 'mv') p.push({ tile: ev.to, x: tx(ev.to), y: ty(ev.to) });
         else { const k = Math.min(0.62, ev.f1 * 0.75); p.push({ tile: ev.from, x: tx(ev.from) + (tx(ev.to) - tx(ev.from)) * k, y: ty(ev.from) + (ty(ev.to) - ty(ev.from)) * k, partial: true, to: ev.to }); }
       } else { flush(); steps.push({ k: ev.k, ev }); }
@@ -1297,31 +1302,29 @@ var RENDER = (function () {
       const change = steps.findLast(st => st.k === 'cap' && (st.ev.from === S.player || st.ev.to === S.player));
       if (change) AUDIO.play(change.ev.to === S.player ? 'capture' : 'lost', true);
     }
-    anim = { disp: snap.disp, cityF: snap.cityF, vis: snap.vis, steps, i: 0, cur: null, speed: speed || 0, onDone, total: 0, follow: !!follow, label: '' };
-    const vis = t => t >= 0 && (anim.vis[t] || S.visible[t]);
+    const start = performance.now();
+    anim = { disp: snap.disp, cityF: snap.cityF, vis: snap.vis, steps, i: 0, cur: null, speed: speed || 0, onDone, follow: !!follow, label: '', start, turn };
     const onscr = t => { const [x, y] = w2s(tx(t), ty(t)); return onScreen(x, y, 80); };
     // 预估时长
-    let total = 0; const fxs = [], fys = [];
+    let total = 0, pans = 0;
     for (const st of steps) {
       st.dur = 0;
-      if (!speed) continue;
+      if (!speed || (turn && !turnBudget)) continue;
       if (st.k === 'march') {
-        let m = 0;
+        if (!st.replay) continue;
         for (const [id, p] of st.paths) {
           const d = anim.disp.get(id);
-          const mine = d && d.f === S.player;
           const ts = p.map(q => q.tile).concat(p.filter(q => q.to != null).map(q => q.to));
-          if ((mine || ts.some(vis)) && (follow || ts.some(onscr))) {
-            m = Math.max(m, Math.min(1000, 170 * Math.max(1, p.length - 1)));
-            const q = p[p.length - 1]; fxs.push(q.x); fys.push(q.y);
+          if ((turn || d?.f === S.player || ts.some(vis)) && (follow || ts.some(onscr))) {
+            st.dur = Math.max(st.dur, Math.min(1000, 170 * Math.max(1, p.length - 1)));
+            const q = p[p.length - 1]; st.focus ||= [q.x, q.y];
           }
         }
-        st.dur = m;
-        if (fxs.length) { st.focus = [fxs[0], fys[0]]; }
-        fxs.length = 0; fys.length = 0;
       } else if (st.k === 'bt') {
         const e = st.ev;
-        if ((vis(e.tile) || vis(e.from)) && (follow || onscr(e.tile) || onscr(e.from))) { st.dur = 1350; st.focus = [tx(e.tile), ty(e.tile)]; st.f = e.af; }
+        if ((vis(e.tile) || vis(e.from) || (turn && (related(e.af) || related(e.df)))) && (follow || onscr(e.tile) || onscr(e.from))) {
+          st.dur = 1350; st.focus = [tx(e.tile), ty(e.tile)]; st.f = e.af;
+        }
       } else if (st.k === 'gain' && !st.ev.quiet) {
         if (vis(st.ev.tile) && (follow || onscr(st.ev.tile))) { st.dur = 450; st.focus = [tx(st.ev.tile), ty(st.ev.tile)]; st.f = st.ev.f; }
       } else if (st.k === 'die') {
@@ -1329,10 +1332,16 @@ var RENDER = (function () {
         if (d && !st.ev.quiet && vis(d.tile) && onscr(d.tile)) st.dur = 450;
       }
       total += st.dur;
+      if (follow && st.focus) pans++;
     }
-    const k = (speed === 2 ? 0.5 : 1) * Math.min(1, 20000 / Math.max(1, total * (speed === 2 ? 0.5 : 1)));
+    const rate = speed === 2 ? 0.5 : 1;
+    const k = turn ? Math.min(rate, turnBudget / Math.max(1, total + 570 * pans)) : Math.min(rate, 20000 / Math.max(1, total));
     anim.k = k;
     for (const st of steps) st.dur *= k;
+    if (turn && total) {
+      const replay = anim;
+      replay.timer = setTimeout(() => { if (anim === replay) skipAnim(); }, turnBudget);
+    }
     markDirty();
     if (!steps.length) finishAnim();
   }
@@ -1354,7 +1363,7 @@ var RENDER = (function () {
         const st0 = anim.cur;
         if (st0.dur > 0 && st0.f) { const F = GAME.fac(st0.f); anim.label = st0.f === GAME.S.player ? '' : `【${F.name}】行动中`; anim.labelColor = F.color; }
         if (anim.follow && st0.dur > 0 && st0.focus && !inView(st0.focus[0], st0.focus[1])) {
-          const pd = 450 * (anim.k || 1) + 120;
+          const pd = anim.turn ? 570 * anim.k : 450 * (anim.k || 1) + 120;
           st0.pan = { x0: cam.x, y0: cam.y, x1: st0.focus[0] - replayWidth() / 2 / cam.z, y1: st0.focus[1] - innerHeight / 2 / cam.z, t0: now, d: pd };
           st0.t0 = now + pd;
         }
@@ -1442,11 +1451,13 @@ var RENDER = (function () {
   }
   function finishAnim() {
     if (!anim) return;
-    const done = anim.onDone;
+    const { onDone, timer, start, turn } = anim;
+    clearTimeout(timer);
     anim = null;
-    fx.floats = fx.floats.filter(f => performance.now() - f.t0 < f.dur);
+    fx.floats = turn ? [] : fx.floats.filter(f => performance.now() - f.t0 < f.dur);
+    if (turn) { fx.bursts = []; fx.stamps = []; }
     markDirty();
-    if (done) done();
+    if (onDone) onDone(performance.now() - start);
   }
   function skipAnim() {
     if (!anim) return;
