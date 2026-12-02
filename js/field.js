@@ -430,7 +430,7 @@ var FIELD = (function () {
       G.sumStr(q.units) / GEO.dist(q.tile, tile) - G.sumStr(p.units) / GEO.dist(p.tile, tile) || p.id - q.id).slice(0, 2);
   }
   function create(G, army, tile, options = {}) {
-    const { mods = {}, seed = 0, reinforcements = [[], []] } = options;
+    const { mods = {}, seed = 0, reinforcements = [[], []], commandSide = null } = options;
     const B = G.battleSides(army, tile), city = B.c?.f === B.defF ? B.c : null;
     const grid = map(G, tile, !!city), dir = direction(tile, army.tile);
     const mountainField = !city && GEO.terrain[tile] === GEO.T.MTN;
@@ -533,7 +533,6 @@ var FIELD = (function () {
         addForce(side, a, a, GEO.dist(a.tile, tile) === 1 ? 3 : 5, direction(tile, a.tile));
       }
     }
-    st.total0 = st.forces.map(f => f.flatMap(a => a.roster).reduce((n, u) => n + u.hp, 0));
     function wagon(side) {
       const force = st.forces[side][0], hp = Math.max(1, ...force.roster.map(u => u.hp));
       const w = { id: st.units.length, side, f: force.f, force, hp, hp0: hp, pos: -1, wagon: true };
@@ -704,7 +703,7 @@ var FIELD = (function () {
     }
     function visibleTo(side, u) {
       if (!valid(u)) return false;
-      if (u.side === side) return true;
+      if (u.side === side || side === commandSide) return true;
       if (!st.started) return false;
       const nearby = () => NBR[u.pos].some(i => at(i)?.side === side && !at(i)?.wagon);
       if (u.revealed === st.round || (terrain[u.pos] === 'forest' ? nearby() : seesCell(side, u.pos))) {
@@ -861,7 +860,7 @@ var FIELD = (function () {
           note(deputy && !u.force.lost.has(deputy) ? g.name + '旗落，' + deputy.name + '接掌' : g.name + '将旗陨落');
         }
         const roll = random(), captor = enemy ? foe.f : null;
-        if (roll < 0.175 && captor && captor !== 'rebel') st.outcome.push({ id: g.id, captor });
+        if (roll < 0.175 && captor && captor !== 'rebel') st.outcome.push({ id: g.id, captor, captorSide: foe.side });
         else if (roll < 0.375 && !g.wound) st.outcome.push({ id: g.id, wound: 2 + Math.floor(random() * 3) });
       }
       note((DATA.CULTURE_UNIT_NAME[G.fac(u.f).culture]?.[u.t] || U[u.t].name) + '一营溃灭');
@@ -884,11 +883,20 @@ var FIELD = (function () {
       return 24 * Math.pow(ratio * match, 0.8) * (0.4 + 0.6 * a.hp / 100) * (1 + 0.12 * Math.min(2, flank)) *
         (shot && close ? 0.7 : 1) * (shot && (b.side === 0 || !mods.noTerrain) ? FT[terrain[b.pos]].shot || 1 : 1);
     }
-    function finish(winner, reason) {
+    const lasting = u => !u.wagon && u.hp >= 9.5;
+    function battleStrength() {
+      const initial = [0, 0], remaining = [0, 0];
+      for (const u of st.units) {
+        if (u.wagon || (!u.entered && u.pos < 0 && u.force.arrival > st.maxR)) continue;
+        initial[u.side] += u.hp0;
+        if (lasting(u)) remaining[u.side] += u.hp;
+      }
+      return { initial, remaining };
+    }
+    function finish(winner, reason, strength = battleStrength()) {
       if (st.over) return;
       st.over = true;
-      const totals = [0, 1].map(side => st.units.filter(u => u.side === side && !u.wagon).reduce((n, u) => n + u.hp, 0));
-      const frac = totals.map((n, side) => n / Math.max(st.total0[side], 1));
+      const frac = strength.remaining.map((n, side) => n / Math.max(strength.initial[side], 1));
       const r = winner === 'att' ? 0.62 + 0.3 * frac[0] : winner === 'def' ? 0.38 - 0.25 * frac[1] : 0.5;
       const forceRows = st.forces.map(forces => forces.map(force => ({
         army: force.army, f: force.f, name: force.title, gen: force.chief?.id, deputy: force.deputy?.id,
@@ -901,12 +909,18 @@ var FIELD = (function () {
     }
     function check() {
       updateMorale();
+      const strength = battleStrength(), { initial, remaining } = strength;
+      if (!remaining[0] || !remaining[1]) {
+        finish(remaining[0] ? 'att' : remaining[1] ? 'def' : 'none', 'annihilation', strength);
+        return true;
+      }
       for (const side of [0, 1]) {
-        const units = st.units.filter(u => u.side === side && !u.wagon && u.hp > 0);
+        // 尚有未入阵的部队时，空阵平均士气为零，须待其入阵方可判溃。
+        if (!alive(side).some(lasting)) continue;
         const main = st.forces[side][0];
         const noFlags = main.flags.size === 2 && [...main.flags.keys()].every(g => main.lost.has(g));
-        if (!units.length || units.reduce((n, u) => n + u.hp, 0) < st.total0[side] * 0.28 || st.morale[side] < 12 || noFlags) {
-          finish(side ? 'att' : 'def', 'rout'); break;
+        if (remaining[side] < initial[side] * 0.28 || st.morale[side] < 12 || noFlags) {
+          finish(side ? 'att' : 'def', 'rout', strength); break;
         }
       }
       return st.over;
@@ -925,7 +939,7 @@ var FIELD = (function () {
       const a = COMBAT.index[u.t], b = COMBAT.index[foe.t], matrix = close ? COMBAT.closeMatches : COMBAT.matches;
       if (!foe.wagon) st.firstContact ??= st.round;
       const hitAt = foe.pos, shelling = u.side === 0 && terrain[hitAt] === 'wall' && U[u.t].siege;
-      const ambush = !(u.seen & (1 << foe.side)) && !visibleTo(foe.side, u);
+      const ambush = commandSide == null && !(u.seen & (1 << foe.side)) && !visibleTo(foe.side, u);
       const flank = NBR[hitAt].some(i => able(at(i)) && at(i) !== u && at(i).side === u.side);
       const crossing = FT[terrain[hitAt]].crossing;
       const shock = (ambush ? 10 : 0) + (flank ? 5 : 0) + (crossing ? (effect(foe, 'water') ? 4 : 8) : 0);
@@ -1261,7 +1275,7 @@ var FIELD = (function () {
         st.outcome.push({ id: b.id, killed: true }); outcome = '阵斩';
       } else if (roll < .15 && winner.f !== 'rebel') {
         loser.force.lost.add(b);
-        st.outcome.push({ id: b.id, captor: winner.f }); outcome = '被擒';
+        st.outcome.push({ id: b.id, captor: winner.f, captorSide: winner.side }); outcome = '被擒';
       } else st.outcome.push({ id: b.id, wound: 2 + floor(random() * 3) });
       duel.conclusion = duelLine(duel, outcome, a, b);
       dispatch(duel.conclusion, loser.pos);
@@ -1433,7 +1447,7 @@ var FIELD = (function () {
     }
     return Object.assign(st, { at, alive, deploy, place, flag, assignFlag, marker, moveCost, range, reach,
       movePoints, movement, targets, gateable, works, move, strike, strikeGate, start, advance, retreat, aiPhase, auto,
-      visibleTo, seesCell, tacticTargets, tacticChance, cast, skills, useSkill, duelTargets, challenge, duelRound, dismissDuel,
+      onField: valid, visibleTo, seesCell, tacticTargets, tacticChance, cast, skills, useSkill, duelTargets, challenge, duelRound, dismissDuel,
       ladderTargets, ladder });
   }
 

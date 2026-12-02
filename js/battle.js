@@ -524,7 +524,7 @@ var TACTIC = (function () {
   }
   function field(a, tile, mods, planText, done, me = 0, reinforcement = [[], []], seed = Math.floor(Math.random() * 4294967296)) {
     AUDIO.play('battle');
-    const st = FIELD.create(GAME, a, tile, { seed, mods, reinforcements: reinforcement });
+    const st = FIELD.create(GAME, a, tile, { seed, mods, reinforcements: reinforcement, commandSide: me });
     const armyTitles = st.forces.map(list => list[0].title);
     const lineSetting = UI.fieldGrid();
     const el = overlay(`<header class="thead"><div class="tg">${seal(st.facs[0])}<div><b>${esc(armyTitles[0])}</b><div class="mbar"><i id="m0"></i></div></div></div>
@@ -533,6 +533,7 @@ var TACTIC = (function () {
       <div class="tboard"><canvas id="tcv" aria-label="六角战场"></canvas><span class="field-north" aria-label="上北下南">北</span>
         <canvas id="field-mini" aria-label="战场小图"></canvas>
         <div id="field-aim" hidden><span></span><button class="btn sm" type="button">取消</button></div>
+        <div id="field-contact" role="status"></div>
         <button class="btn text field-overview" type="button">全图</button>
       </div>
       <div class="field-controls"><button type="button" class="btn" id="field-drawer" aria-controls="field-orders" aria-expanded="false">阵令</button>
@@ -562,12 +563,13 @@ var TACTIC = (function () {
     const drawer = $('#field-drawer');
     const view = { w: 0, h: 0, fit: 1, zoom: 1, x: 0, y: 0, dpr: 1 };
     const floats = [];
-    let selected = null, reach = new Map(), targets = new Set(), frame = 0, gameOver = false;
+    let selected = null, reach = new Map(), targets = new Set(), frame = 0, gameOver = false, lastRound = 0;
     let touch = null, tap = null, pendingTap = 0, terrainKey = '', shownForm = 'command', aimed = null;
     const pointers = new Map();
     const scale = () => view.fit * view.zoom;
     const minZoom = () => 44 / (FR * Math.sqrt(3) * view.fit);
-    const visible = u => st.visibleTo(me, u);
+    const visible = st.onField;
+    const enemyUnit = u => u.side !== me && !u.wagon;
     const look = (x, y, zoom) => {
       view.zoom = clamp(zoom, 1, Math.max(9, minZoom() * 1.8));
       view.x = view.w / 2 - x * scale();
@@ -796,7 +798,7 @@ var TACTIC = (function () {
         g.fillStyle = 'rgba(166,65,57,.15)'; g.fill();
         g.strokeStyle = 'rgba(166,65,57,.77)'; g.lineWidth = Math.max(1.25 / s, .85); g.stroke();
       }
-      for (const force of st.forces[me].slice(1).concat(st.started ? st.forces[1 - me].slice(1) : [])) {
+      for (const force of st.forces[me].slice(1).concat(st.forces[1 - me].slice(1))) {
         if (force.announced) continue;
         const i = st.marker(force);
         if (i == null) continue;
@@ -1029,13 +1031,16 @@ var TACTIC = (function () {
       if (walls.length) button('架梯', 'ladder', () => setAim('择城垣架梯', walls, i => st.ladder(selected, i)));
     }
     function update(inspect = selected) {
-      reach = selected && st.started ? st.reach(selected, false, true) : new Map();
+      reach = selected && st.started ? st.reach(selected) : new Map();
       targets = new Set();
       if (selected && st.started && !selected.done && !selected.wagon && !selected.routed) {
         for (const u of st.targets(selected)) targets.add(u.pos);
         for (const i of st.works()) if (st.gateable(selected, i)) targets.add(i);
       }
       $('#tround').textContent = !st.started ? '布阵' : '第 ' + st.round + ' 回 / ' + st.maxR;
+      const enemies = st.units.concat(st.decoys).filter(u => enemyUnit(u) && visible(u)).length;
+      $('#field-contact').textContent = st.over ? '' : (lastRound ? '第 ' + lastRound + ' 回已过 · ' : '') +
+        (enemies ? '敌军 ' + enemies + ' 营' : '阵中无敌营');
       $('#field-weather').textContent = DATA.FIELD_SKIES[st.weather] + ' · ' + DATA.FIELD_WINDS[st.wind] + '风';
       $('#field-weather').dataset.weather = st.weather;
       for (const side of [0, 1]) $('#m' + side).style.width = Math.min(st.morale[side], 100) + '%';
@@ -1049,7 +1054,7 @@ var TACTIC = (function () {
         info.textContent = (inspect.wagon ? '辎重' : unitName(inspect.f, inspect.t)) + ' · 兵 ' + Math.round(inspect.hp * 5) +
           (inspect.wagon || inspect.decoy ? '' : ' · 行 ' + st.movement(inspect) + ' · 士气 ' + Math.round(inspect.morale) + (inspect.routed ? ' · 溃退' : '')) + ' · ' + ft.name +
           (ft.crossing ? ' · 半渡' : ft.high ? ' · 居高' : '') + (flag ? ' · 将旗 ' + flag.name : '');
-      } else info.textContent = st.started ? '点选我军，下令行止' : '选营后点空格移营，点友营对调';
+      } else info.textContent = !st.started ? '选营后点空格移营，点友营对调' : '点选我军，下令行止';
       $('#tlog').textContent = st.log.join('\n');
       const flags = $('#field-flags');
       flags.replaceChildren();
@@ -1107,7 +1112,9 @@ var TACTIC = (function () {
       gameOver = true;
       const { winner, reason } = st.result;
       const win = (me === 0 && winner === 'att') || (me === 1 && winner === 'def');
-      const text = reason === 'hall' ? '府衙已定，城池遂下。' : winner === 'none' ? '两军相持，各自收兵。' :
+      const text = reason === 'hall' ? '府衙已定，城池遂下。' :
+        reason === 'annihilation' ? winner === 'none' ? '两军俱覆。' : win ? '敌阵兵尽，此战告捷。' : '我军阵中兵尽。' :
+        winner === 'none' ? '两军相持，各自收兵。' :
         reason === 'supplies' ? '攻势已尽，守军固城。' :
         win ? '敌军阵脚大乱，鸣金退走。' : '我军阵线不支，鸣金收兵。';
       overlayEnd(text, win ? 'win' : winner === 'none' ? 'draw' : 'lose', () => {
@@ -1140,6 +1147,7 @@ var TACTIC = (function () {
       if (!st.started || st.over || st.duel || st.phase !== me) return;
       clearAim();
       selected = null;
+      lastRound = st.round;
       st.advance(); enemyTurn();
     }
     drawer.onclick = () => drawer.setAttribute('aria-expanded', drawer.getAttribute('aria-expanded') !== 'true');

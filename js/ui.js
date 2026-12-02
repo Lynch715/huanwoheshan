@@ -1,6 +1,6 @@
 // 界面与交互
 var UI = (function () {
-  const VERSION = '0.25.0';
+  const VERSION = '0.25.1';
   const CREATOR = '大老师', WECHAT = 'lynchrrr';
   const $ = id => document.getElementById(id);
   const U = DATA.UNITS, B = DATA.BUILDINGS, TECH = DATA.TECHS;
@@ -3485,14 +3485,31 @@ var UI = (function () {
   }
   function battleReinforcements(r) {
     return ['a', 'd'].flatMap((key, i) => (r.allies?.[key] || []).map(force =>
-      (i ? '守方' : '攻方') + `援军 · ${force.name}　兵 ${fmt(force.before)} → ${fmt(force.after)}`));
+      (i ? '守方' : '攻方') + `援军 · ${force.name}${force.entered === false ? '（未入阵）' : ''}　兵 ${fmt(force.before)} → ${fmt(force.after)}`));
+  }
+  function battleLoss(r, key) {
+    let before = r.before[key], after = r.after[key];
+    for (const force of r.allies?.[key] || []) if (force.entered !== false) {
+      before += force.before; after += force.after;
+    }
+    return { before, lost: Math.max(0, before - after) };
+  }
+  function battleCaptives(r) {
+    const notes = (r.fieldCaptives || []).map(c => c.by === P() ? '生擒敌将' + c.name :
+      (c.from === P() ? '我将' : '') + `${c.name}为【${facName(c.by)}】所俘`);
+    if (r.capturedGenerals?.length) notes.push('被俘：' + r.capturedGenerals.join('、'));
+    for (const id of r.fieldRescued || []) {
+      const g = GAME.gen(id);
+      if (g) notes.push((g.f === P() ? '我将' : '') + g.name + '脱险');
+    }
+    return notes;
   }
   function battleRow(r) {
     const mine = r.att === P();
     const win = mine ? r.win : !r.win;
     const loot = battleLoot(r), wounded = battleWounds(r);
     const deputyLine = id => GAME.gen(id) ? `<br><span class="note">副将 ${esc(GAME.gen(id).name)}</span>` : '';
-    return `<tr><td>${facSeal(r.att)} ${esc(r.attName)}${deputyLine(r.attDeputy)}</td><td>${fmt(r.before.a)} → ${fmt(r.after.a)}</td><td>攻</td><td>${facSeal(r.def)} ${esc(r.defName)}${r.city ? '（' + esc(r.city) + '）' : ''}${deputyLine(r.defDeputy)}</td><td class="${r.draw ? '' : win ? 'pos' : 'neg'}"><b>${esc(myResult(r))}</b>${r.captured ? '<br>' + esc(r.captured) : ''}${r.deputyCaptured ? '<br>' + esc(r.deputyCaptured) + '被俘' : ''}${wounded ? '<br>负伤：' + esc(wounded) : ''}${loot ? '<br>' + esc(loot) : ''}${battleReinforcements(r).map(note => '<br>' + esc(note)).join('')}</td></tr>`;
+    return `<tr><td>${facSeal(r.att)} ${esc(r.attName)}${deputyLine(r.attDeputy)}</td><td>${fmt(r.before.a)} → ${fmt(r.after.a)}</td><td>攻</td><td>${facSeal(r.def)} ${esc(r.defName)}${r.city ? '（' + esc(r.city) + '）' : ''}${deputyLine(r.defDeputy)}</td><td class="${r.draw ? '' : win ? 'pos' : 'neg'}"><b>${esc(myResult(r))}</b>${r.captured ? '<br>' + esc(r.captured) : ''}${r.deputyCaptured ? '<br>' + esc(r.deputyCaptured) + '被俘' : ''}${wounded ? '<br>负伤：' + esc(wounded) : ''}${loot ? '<br>' + esc(loot) : ''}${[...battleReinforcements(r), ...battleCaptives(r)].map(note => '<br>' + esc(note)).join('')}</td></tr>`;
   }
   function battleLoot(r) {
     const items = Object.values(r.loot || {}).flat();
@@ -3515,11 +3532,11 @@ var UI = (function () {
       const card = (key, g, faction, name) => `<div class="side">${g ? PORTRAIT.img(g, 72) : facSeal(faction, '')}
         <h3>${esc(name)}</h3><div>${g ? `统 ${g.tong}　武 ${g.wu}　智 ${g.zhi}` : '无主将'}</div>
         ${GAME.gen(key === 'a' ? r.attDeputy : r.defDeputy) ? '<div class="note">副将 ' + esc(GAME.gen(key === 'a' ? r.attDeputy : r.defDeputy).name) + '</div>' : ''}
-        <div>兵 ${fmt(r.before[key])} → <b>${fmt(r.after[key])}</b></div>
+        <div>本部兵 ${fmt(r.before[key])} → <b>${fmt(r.after[key])}</b></div>
         ${r.city ? `<div class="report-wall">${key === 'd' ? '城防 ' + Math.round(r.before.wall) + ' → ' + Math.round(r.after.wall) : ''}</div>` : ''}</div>`;
       const loss = key => {
-        const before = r.before[key], count = Math.max(0, before - r.after[key]);
-        return fmt(count) + ' 人（' + (before ? Math.round(count / before * 100) : 0) + '%）';
+        const { before, lost } = battleLoss(r, key);
+        return fmt(lost) + ' 人（' + (before ? Math.round(lost / before * 100) : 0) + '%）';
       };
       const units = (key, faction, name) => {
         const before = r.unitStrength.before[key], after = r.unitStrength.after[key];
@@ -3534,8 +3551,8 @@ var UI = (function () {
       openModal(`<h1>${r.att === P() ? '战报' : '守御战报'}</h1><div class="battle report-battle">
         ${card('a', ga, r.att, r.attName)}<div class="vs">战</div>${card('d', gd, r.def, r.defName)}</div>
         <p class="report-loss"><span>攻方折损 ${loss('a')}</span><span>守方折损 ${loss('d')}</span></p>
-        ${r.unitStrength ? `<div class="report-forces">${units('a', r.att, '攻方各营')}${units('d', r.def, '守方各营')}</div>` : ''}
-        ${battleReinforcements(r).map(note => `<p class="note">${esc(note)}</p>`).join('')}${r.capturedGenerals?.length ? `<p class="note">生擒 ${esc(r.capturedGenerals.join('、'))}</p>` : ''}
+        ${r.unitStrength ? `<div class="report-forces">${units('a', r.att, '攻方本部各营')}${units('d', r.def, '守方本部各营')}</div>` : ''}
+        ${[...battleReinforcements(r), ...battleCaptives(r)].map(note => `<p class="note">${esc(note)}</p>`).join('')}
         <div class="bres ${r.draw ? '' : win ? 'win' : 'lose'}">${r.draw ? '和' : win ? '捷' : '挫'}　${esc(myResult(r))}</div>${r.plan ? `<p class="note" style="text-align:center">${esc(r.plan)}</p>` : ''}${r.captured ? `<p style="text-align:center">${esc(r.captured)}</p>` : ''}${r.deputyCaptured ? `<p style="text-align:center">${esc(r.deputyCaptured)}被俘</p>` : ''}${wounded ? `<p class="note report-wounds">负伤：${esc(wounded)}</p>` : ''}
         ${r.killedGenerals?.length ? `<p class="note">阵亡 ${esc(r.killedGenerals.join('、'))}</p>` : ''}
         ${battleLoot(r) ? `<p class="note">${esc(battleLoot(r))}</p>` : ''}
@@ -3545,11 +3562,11 @@ var UI = (function () {
       return;
     }
     const rows = list.map(r => {
-      const loss = side => fmt(Math.max(0, r.before[side] - r.after[side]));
+      const loss = side => fmt(battleLoss(r, side).lost);
       const result = esc(myResult(r)), win = r.att === P() ? r.win : !r.win;
       const deputy = id => GAME.gen(id) ? ' · 副将 ' + esc(GAME.gen(id).name) : '';
       const wounded = battleWounds(r);
-      const notes = [...battleReinforcements(r), r.captured, r.deputyCaptured && r.deputyCaptured + '被俘', wounded && '负伤：' + wounded, battleLoot(r)].filter(Boolean);
+      const notes = [...battleReinforcements(r), ...battleCaptives(r), r.captured, r.deputyCaptured && r.deputyCaptured + '被俘', wounded && '负伤：' + wounded, battleLoot(r)].filter(Boolean);
       return `<details class="ledger-entry ledger-fold"><summary>
         <span class="ledger-head"><strong class="${r.draw ? '' : win ? 'pos' : 'neg'}">${result}</strong><span class="ledger-state">${esc(r.city || '野战')}</span></span>
         <span class="report-match"><span>${esc(r.attName)}</span><span>攻</span><span>${esc(r.defName)}</span></span>
