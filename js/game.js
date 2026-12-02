@@ -2553,6 +2553,13 @@ var GAME = (function () {
     const camp = defArmy?.frontier != null;
     const draw = manual?.winner === 'none' && (!!forces || camp && a.units.length > 0 && defArmy.units.length > 0);
     const attWin = forces ? manual.winner === 'att' : camp ? a.units.length > 0 && (!defArmy.units.length || !draw && r > 0.5) : r > 0.5;
+    const fieldSurvivors = forces?.map(side => side.filter(force => force.units.some(row => row.attended && row.strength >= 10)));
+    const captorFor = (side, preferred) => {
+      if (!forces) return preferred;
+      if (!draw && attWin !== (side === 0)) return null;
+      const survivors = fieldSurvivors[side] || [];
+      return survivors.some(force => force.f === preferred) ? preferred : survivors[0]?.f ?? null;
+    };
     const bt = rec({ k: 'bt', aid: a.id, af: a.f, from: a.tile, tile, did: defArmy ? defArmy.id : null, df: defF, city: c ? c.id : null });
     const defTile0 = defArmy ? defArmy.tile : -1;
     const rep = {
@@ -2561,6 +2568,7 @@ var GAME = (function () {
     };
     rep.attDeputy = A.deputy ?? null;
     rep.defDeputy = D.deputy ?? null;
+    if (forces) rep.fieldCaptives = [];
     if (unitBefore) rep.unitStrength = { before: unitBefore, after: { a: strengthByType(A.units), d: strengthByType(D.units, 10) } };
     a.mp = 0;
     const F_a = fac(a.f), F_d = fac(defF);
@@ -2583,8 +2591,8 @@ var GAME = (function () {
       const g = gen(outcome.id);
       if (!g || !['idle', 'army', 'gov', 'court'].includes(g.status)) continue;
       if (outcome.captor) {
-        takeCaptive(g, outcome.captor, tile, rep);
-        (rep.capturedGenerals ||= []).push(g.name);
+        if (captorFor(outcome.captorSide, outcome.captor) === outcome.captor) fieldCapture(g, outcome.captor, rep);
+        else (rep.fieldRescued ||= []).push(g.id);
       } else if (outcome.killed) {
         killGeneral(g, '阵亡');
         (rep.killedGenerals ||= []).push(g.name);
@@ -2617,7 +2625,7 @@ var GAME = (function () {
       for (const force of side) {
         const other = force.army;
         prune(other.units);
-        if (!other.units.length) destroyArmy(other, i === 0 ? defF : a.f, { tile, result: '', loot: rep.loot ||= {} });
+        if (!other.units.length) destroyArmy(other, captorFor(1 - i, i === 0 ? defF : a.f), rep);
         else {
           for (const row of force.units) if (row.attended && other.units.includes(row.unit)) {
             row.unit.xp = measureXP((row.unit.xp || 0) + 1 + Number(winning && row.counterWin));
@@ -2626,7 +2634,7 @@ var GAME = (function () {
           recordUnits(other);
         }
         rep.allies[i === 0 ? 'a' : 'd'].push({ id: other.id, f: force.f, name: force.name,
-          gen: force.gen, before: force.before, after: sumStr(other.units) });
+          gen: force.gen, before: force.before, after: sumStr(other.units), entered: force.units.some(row => row.attended) });
       }
     });
     // 处理守方野战军
@@ -2639,14 +2647,22 @@ var GAME = (function () {
           clearCamp(defArmy, attWin ? a.f : null);
         } else rep.result = draw ? '两军相持，寨未攻下' : '攻寨失利';
       }
-      else if (defArmy.units.length === 0) { rep.result = '守军全军覆没'; destroyArmy(defArmy, a.f, rep); }
+      else if (defArmy.units.length === 0) {
+        rep.result = c?.garrison.length ? '守方野战军覆没' :
+          rep.allies.d.some(force => force.after > 0) ? '守方本部覆没，援军尚在' : '守军全军覆没';
+        destroyArmy(defArmy, captorFor(0, a.f), rep);
+      }
       else if (attWin && !c) {
         const back = retreatTile(defArmy, a.tile);
         if (back >= 0 && (forces || r < 0.8)) { defArmy.tile = back; defArmy.path = []; clearSentry(defArmy); rep.result = '敌军败退'; }
-        else { rep.result = '敌军溃散'; destroyArmy(defArmy, a.f, rep); }
+        else { rep.result = '敌军溃散'; destroyArmy(defArmy, captorFor(0, a.f), rep); }
       }
     }
-    if (a.units.length === 0) { rep.result = (rep.result ? rep.result + '；' : '') + '我军攻势受挫，全军覆没'; destroyArmy(a, defF, rep); }
+    if (a.units.length === 0) {
+      const loss = rep.allies.a.some(force => force.after > 0) ? '攻方本部覆没，援军尚在' : '攻方全军覆没';
+      rep.result = (rep.result ? rep.result + '；' : '') + loss;
+      destroyArmy(a, captorFor(1, defF), rep);
+    }
     // 攻城
     if (c && c.f === defF && (a.units.length || manual?.capturesCity)) {
       const stillDef = (armyAt(tile) && armyAt(tile).f === defF) || c.garrison.length > 0;
@@ -2659,9 +2675,12 @@ var GAME = (function () {
           rep.after.d = 0;
           if (rep.unitStrength) rep.unitStrength.after.d = {};
         }
-      } else if (!stillDef) rep.result = '守军尽没，城墙尚坚';
-      else rep.result = rep.result || (attWin ? '攻城小胜' : '攻城不利');
+      } else if (!stillDef) {
+        rep.result = rep.allies.d.some(force => force.entered && force.after > 0)
+          ? '守方本部覆没，援军守住城池' : '守军尽没，城墙尚坚';
+      } else rep.result = rep.result || (attWin ? '攻城小胜' : '攻城不利');
     }
+    if (draw && manual?.reason === 'annihilation') rep.result = '两军俱覆';
     if (!rep.result) rep.result = draw ? '两军相持，各自收兵' : attWin ? '获胜' : '失利';
     rep.win = attWin;
     if (draw) rep.draw = true;
@@ -3223,19 +3242,28 @@ var GAME = (function () {
     }
     return best;
   }
+  function fieldCapture(g, byF, rep) {
+    const seized = takeCaptive(g, byF, rep.tile, rep);
+    rep.fieldCaptives.push({ name: g.name, from: g.f, by: byF });
+    return seized;
+  }
   function destroyArmy(a, byF, rep) {
     const g = gen(a.gen);
     releaseCommand(a);
-    if (g) {
+    if (g && !rep?.fieldRescued?.includes(g.id)) {
       const roll = Math.random();
       const famous = g.hist && g.tong >= 90;
       if (roll < 0.35 && byF && byF !== 'rebel') {
-        const seized = takeCaptive(g, byF, rep?.tile ?? a.tile, rep);
-        if (rep) rep.captured = (rep.captured ? rep.captured + '，' : '') + '俘获' + g.name;
+        const seized = rep?.fieldCaptives ? fieldCapture(g, byF, rep) : takeCaptive(g, byF, rep?.tile ?? a.tile, rep);
+        if (rep && !rep.fieldCaptives) rep.captured = (rep.captured ? rep.captured + '，' : '') + '俘获' + g.name;
         if (byF === S.player && !seized) log(`生擒敌将${g.name}！`, 'war');
         else if (g.f === S.player) log(`${g.name}兵败，为【${fac(byF).name}】所俘！`, 'war');
       }
-      else if (roll < 0.45 && !famous) { killGeneral(g, '阵亡'); if (rep) rep.result += `，${g.name}阵亡`; }
+      else if (roll < 0.45 && !famous) {
+        killGeneral(g, '阵亡');
+        if (rep?.fieldCaptives) (rep.killedGenerals ||= []).push(g.name);
+        else if (rep) rep.result += `，${g.name}阵亡`;
+      }
       else { g.status = 'idle'; g.loc = null; }
     }
     S.armies = S.armies.filter(x => x !== a);
