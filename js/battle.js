@@ -216,7 +216,7 @@ var TACTIC = (function () {
     }
     return groups;
   }
-  function contours(cells, reachesEdge = false) {
+  function contours(cells, reachesEdge = false, straight = false) {
     // 相邻格的内边相抵，只留下整片的岸线和内洲。
     const edges = new Map(), key = ([x, y]) => Math.round(x * 100) + ',' + Math.round(y * 100);
     for (const i of cells) {
@@ -236,6 +236,12 @@ var TACTIC = (function () {
         next.delete(at); pts.push(e.a); at = e.kb;
       }
       if (pts.length < 3) continue;
+      if (straight) {
+        shape.moveTo(...pts[0]);
+        for (const p of pts.slice(1)) shape.lineTo(...p);
+        shape.closePath();
+        continue;
+      }
       const midpoint = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
       const bank = pts.map((p, i) => {
         const [x, y] = midpoint(p, midpoint(pts[(i + pts.length - 1) % pts.length], pts[(i + 1) % pts.length]));
@@ -537,7 +543,9 @@ var TACTIC = (function () {
         <button type="button" class="btn text" id="field-more" aria-label="更多" aria-expanded="false">⋯ 更多</button>
         <div class="field-menu" id="field-menu" hidden></div>
       </div>
-      <button type="button" id="field-brief" class="btn text" hidden>战况记录</button>
+      <div id="field-dispatch" hidden><button type="button" id="field-brief" class="btn text">战况记录</button>
+        <span id="field-fast" aria-label="敌军回放已提速" hidden>速</span>
+        <button type="button" id="field-skip" class="btn text" hidden>快进</button></div>
       </header>
       <div class="tboard"><canvas id="tcv" aria-label="六角战场"></canvas><span class="field-north" aria-label="上北下南">北</span>
         <canvas id="field-mini" aria-label="战场小图"></canvas>
@@ -579,7 +587,7 @@ var TACTIC = (function () {
     let gridLines = lineSetting;
     const view = { w: 0, h: 0, fit: 1, zoom: 1, x: 0, y: 0, dpr: 1 };
     const floats = [];
-    let selected = null, reach = new Map(), targets = new Set(), frame = 0, gameOver = false, lastRound = 0;
+    let selected = null, reach = new Map(), reachOutline = null, targets = new Set(), frame = 0, gameOver = false, lastRound = 0;
     let touch = null, tap = null, press = 0, terrainKey = '', shownForm = 'command', aimed = null;
     let replay = null, preview = null, endConfirm = 0, endTimer = 0, lastMover = null, latest = '';
     let threatFocus = null, showThreats = false, orderTab = 'tactic', sheetOrigin = null;
@@ -624,7 +632,7 @@ var TACTIC = (function () {
       } else {
         const acted = st.started && u.side === me && u.done;
         g.save();
-        if (acted) g.globalAlpha = .60;
+        if (acted) g.globalAlpha *= .60;
         UNITART.token(g, u.f, u.t, x, y, FR * 0.64, { flip: u.side === 1, sel: u.id === selected?.id });
         g.restore();
         if (st.started && u.side === me && (u.done || u.moved)) {
@@ -777,13 +785,14 @@ var TACTIC = (function () {
           const previous = floats.findIndex(f => f.order && f.pos === item.pos);
           if (previous >= 0) floats.splice(previous, 1);
         }
-        floats.push({ ...item, since: now, duration: item.order ? 1350 : 650 });
+        floats.push({ ...item, since: now, duration: item.order ? 1350 : item.replayDuration || 1200 });
       }
       for (let i = floats.length - 1; i >= 0; i--) {
         if (now - floats[i].since >= floats[i].duration) floats.splice(i, 1);
       }
       const visibleOrder = floats.findLast(item => item.order);
       cv.dataset.orderFloat = visibleOrder?.amount || '';
+      cv.dataset.damageFloats = floats.filter(item => !item.order).map(item => item.amount).join(',');
       g.save();
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
       g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.fillStyle = paint.red; g.strokeStyle = paint.paper;
@@ -791,7 +800,7 @@ var TACTIC = (function () {
       for (const item of floats) {
         const p = (now - item.since) / item.duration;
         const x = px(item.pos) * s + view.x, y = py(item.pos) * s + view.y;
-        const fontSize = item.order ? 15 : 13, lines = [''];
+        const fontSize = 15, lines = [''];
         g.font = 'bold ' + fontSize + 'px "WenKai", serif';
         for (const ch of String(item.amount)) {
           const line = lines.length - 1;
@@ -841,9 +850,12 @@ var TACTIC = (function () {
         g.strokeStyle = side === me ? paint.red : paint.faint; g.globalAlpha = 0.28;
         g.beginPath(); g.moveTo(x - 7, y + 5); g.lineTo(x + 7, y - 5); g.stroke(); g.globalAlpha = 1;
       }
-      if (!replay && !aimed && selected) for (const i of reach.keys()) INKART.wash(g, px(i), py(i), 13, 14, '63,102,54', 0.43);
+      if (!replay && !aimed && reachOutline) {
+        for (const i of reach.keys()) INKART.wash(g, px(i), py(i), 13, 14, '63,102,54', .60);
+        g.strokeStyle = paint.pine; g.lineWidth = 1.5 / s; g.stroke(reachOutline);
+      }
       if (!replay && !aimed) for (const i of targets) {
-        g.strokeStyle = paint.red; g.lineWidth = 1.4;
+        g.strokeStyle = paint.red; g.lineWidth = Math.max(1.4, 2 / s);
         g.beginPath(); g.arc(px(i), py(i), 12, 0, 2 * Math.PI); g.stroke();
       }
       if (aimed) for (const i of aimed.cells) {
@@ -878,9 +890,20 @@ var TACTIC = (function () {
         }
       }
       const visibleUnits = replay ? replay.units : st.units.concat(st.decoys).filter(visible);
-      for (const u of visibleUnits) paintUnit(u, s < 1);
+      for (const u of visibleUnits) {
+        const effect = replay?.effects.get(u.id);
+        if (effect?.opacity === 0) continue;
+        g.save();
+        if (effect?.opacity != null) g.globalAlpha = effect.opacity;
+        paintUnit(u, s < 1);
+        if (effect?.flash) {
+          const [x, y] = unitPoint(u);
+          INKART.wash(g, x, y, 16, 16, '251,239,195', effect.flash);
+        }
+        g.restore();
+      }
       paintShot();
-      paintNumbers(visibleUnits, s, dpr);
+      paintNumbers(visibleUnits.filter(u => replay?.effects.get(u.id)?.opacity == null), s, dpr);
       paintFloats(now, s, dpr, visibleUnits);
       mg.setTransform(1, 0, 0, 1, 0, 0);
       mg.drawImage(miniLayer, 0, 0);
@@ -962,8 +985,7 @@ var TACTIC = (function () {
     cv.addEventListener('contextmenu', e => e.preventDefault());
     cv.onpointerdown = e => {
       if (e.button > 0 || gameOver) return;
-      if (replay?.enemy) { finishReplay(); return; }
-      if (replay) return;
+      if (replay) { finishReplay(); return; }
       cv.focus({ preventScroll: true });
       dismissMenu();
       cv.setPointerCapture(e.pointerId);
@@ -1022,8 +1044,7 @@ var TACTIC = (function () {
       if (!replay) { const p = onMap(e); zoom(p.x, p.y, Math.exp(-e.deltaY * .002)); }
     }, { passive: false });
     mini.onclick = e => {
-      if (replay?.enemy) { finishReplay(); return; }
-      if (replay) return;
+      if (replay) { finishReplay(); return; }
       const r = mini.getBoundingClientRect();
       look((e.clientX - r.left) / r.width * FW, (e.clientY - r.top) / r.height * FH, Math.max(minZoom(), view.zoom));
     };
@@ -1131,12 +1152,19 @@ var TACTIC = (function () {
         (me === 1 && st.city ? '' : action('retreat', '鸣金撤退')) + action('log', '战况记录') +
         `<button class="btn text" type="button" data-field-more="threat" aria-pressed="${showThreats}">敌威 ${showThreats ? '显' : '隐'}</button>` : '') +
         `<button class="btn text" type="button" data-field-more="grid" aria-pressed="${gridLines}">显格线 ${gridLines ? '已显' : '已隐'}</button>` +
-        action('help', '战场说明');
+        action('help', '战场说明') + `<span class="field-speed-label">临阵动画</span><div class="field-speeds" role="group" aria-label="临阵动画">${
+          UI.fieldSpeeds.map(([speed, label]) => `<button class="btn text" type="button" data-field-speed="${speed}" aria-pressed="${speed === UI.fieldSpeed()}">${label}</button>`).join('')}</div>`;
       menu.hidden = false;
       $('#field-more').setAttribute('aria-expanded', 'true');
     }
     $('#field-more').onclick = moreMenu;
     $('#field-menu').onclick = e => {
+      const speed = e.target.closest('[data-field-speed]');
+      if (speed && !replay) {
+        UI.fieldSpeed(+speed.dataset.fieldSpeed);
+        for (const option of $('#field-menu').querySelectorAll('[data-field-speed]')) option.setAttribute('aria-pressed', option === speed);
+        return;
+      }
       const action = e.target.closest('[data-field-more]')?.dataset.fieldMore;
       if (!action || replay) return;
       if (action === 'auto' || action === 'retreat') confirmCommand(action);
@@ -1250,6 +1278,7 @@ var TACTIC = (function () {
     function update(inspect = selected) {
       const ready = st.started && !replay && st.phase === me && !st.over;
       reach = selected && ready ? st.reach(selected) : new Map();
+      reachOutline = reach.size ? contours(reach.keys(), false, true) : null;
       targets = new Set();
       if (selected && ready && !selected.done && !selected.wagon && !selected.routed) {
         for (const u of st.targets(selected)) targets.add(u.pos);
@@ -1267,7 +1296,9 @@ var TACTIC = (function () {
       $('#field-weather').dataset.weather = st.weather;
       for (const side of [0,1]) $('#m' + side).style.width = Math.min(st.morale[side], 100) + '%';
       const brief = $('#field-brief');
-      brief.hidden = !st.started;
+      $('#field-dispatch').hidden = !st.started;
+      $('#field-skip').hidden = !replay;
+      $('#field-fast').hidden = !replay?.accelerated;
       brief.disabled = !ready;
       brief.textContent = latest || st.log[0] || '战况记录';
       $('#field-more').disabled = !!replay || st.over;
@@ -1297,7 +1328,13 @@ var TACTIC = (function () {
         info.textContent = unitLabel(inspect) + ' · 兵 ' + Math.round(inspect.hp * 5) +
           (inspect.wagon || inspect.decoy ? '' : ' · 士气 ' + Math.round(inspect.morale) + (inspect.routed ? ' · 溃退' : '')) +
           ' · ' + ft.name + (defense ? ' 守' + (defense > 0 ? '+' : '−') + Math.abs(defense) + '%' : '') +
-          (flag ? ' · 将旗 ' + flag.name : '') + (inspect.side !== me && st.holding(inspect) ? ' · 据守待战，敌未近不出' : '');
+          (flag ? ' · 将旗 ' + flag.name : '');
+        if (inspect.side !== me && st.holding(inspect)) {
+          const ours = st.alive(me);
+          const guard = ours.some(u => FIELD.dist(u.pos, inspect.pos) === 1) ? '短兵相接，固守不退' :
+            ours.some(u => guardRange(inspect).attack.has(u.pos)) ? '据阵固守' : '据守待战，敌未近不出';
+          info.textContent += ' · ' + guard;
+        }
       } else info.textContent = !st.started ? '点选我军一营，择地列阵' : '点选我军一营';
       $('#tlog').textContent = [latest, ...st.log].filter(Boolean).join('\n');
       const flags = $('#field-flags');
@@ -1346,9 +1383,9 @@ var TACTIC = (function () {
       if (!preview || replay || st.phase !== me) return false;
       const { i, u, attacker } = preview;
       clearPreview();
-      const hit = u ? st.strike(attacker, u) : st.strikeGate(attacker, i);
-      if (hit) { lastMover = null; AUDIO.play('clash'); afterAction(attacker); }
-      return hit;
+      const trace = st.recordActions(() => u ? st.strike(attacker, u) : st.strikeGate(attacker, i));
+      if (trace.value) { lastMover = null; play(trace, false, () => afterAction(attacker)); }
+      return trace.value;
     }
     function tapBoard(p) {
       if (st.over || st.duel || replay) return false;
@@ -1408,42 +1445,33 @@ var TACTIC = (function () {
       label.classList.remove('field-banner-run');
       void label.offsetWidth;
       label.classList.add('field-banner-run');
+      return label;
     }
     function unitPoint(u) {
-      const step = replay?.step;
-      if (!step || step.id !== u.id) return [px(u.pos), py(u.pos)];
-      const p = replay.progress;
-      if (step.kind === 'move') {
-        const progress = p * (step.route.length - 1), index = Math.min(step.route.length - 2, Math.floor(progress));
-        const from = step.route[index], to = step.route[index + 1], f = progress - index;
-        return [px(from) + (px(to) - px(from)) * f, py(from) + (py(to) - py(from)) * f];
-      }
-      if (step.shot) return [px(u.pos), py(u.pos)];
-      const f = Math.sin(Math.PI * p) * .52;
-      return [px(step.from) + (px(step.target) - px(step.from)) * f, py(step.from) + (py(step.target) - py(step.from)) * f];
+      const offset = replay?.effects.get(u.id);
+      return [px(u.pos) + (offset?.x || 0), py(u.pos) + (offset?.y || 0)];
     }
     function paintShot() {
-      const step = replay?.step;
-      if (step?.kind !== 'strike' || !step.shot) return;
-      const f = replay.progress, x = px(step.from), y = py(step.from), dx = px(step.target) - x, dy = py(step.target) - y;
+      if (!replay?.arrow) return;
+      const { step, progress: f } = replay.arrow, x = px(step.from), y = py(step.from), dx = px(step.target) - x, dy = py(step.target) - y;
       INKART.brush(g, [[x + dx * Math.max(0, f - .26), y + dy * Math.max(0, f - .26)], [x + dx * f, y + dy * f]],
         1, 1.6, paint.red);
     }
+    function guardRange(u) {
+      if (!threatCache.has(u)) threatCache.set(u, st.threat(u));
+      return threatCache.get(u);
+    }
     function paintThreats() {
       if (!st.started || (!showThreats && !threatFocus)) return;
-      const get = u => {
-        if (!threatCache.has(u)) threatCache.set(u, st.threat(u));
-        return threatCache.get(u);
-      };
       if (showThreats) {
-        const all = new Set(st.units.filter(u => enemyUnit(u) && visible(u) && !u.routed).flatMap(u => [...get(u).attack]));
+        const all = new Set(st.units.filter(u => enemyUnit(u) && visible(u) && !u.routed).flatMap(u => [...guardRange(u).attack]));
         g.strokeStyle = 'rgba(168,48,42,.29)'; g.lineWidth = 1;
         g.beginPath();
         for (const i of all) { g.moveTo(px(i) - 7, py(i) + 7); g.lineTo(px(i) + 7, py(i) - 7); }
         g.stroke();
       }
       if (!threatFocus || !visible(threatFocus)) return;
-      const { moves, attack } = get(threatFocus);
+      const { moves, attack } = guardRange(threatFocus);
       for (const i of moves) INKART.wash(g, px(i), py(i), 13, 14, '168,48,42', .28);
       g.save(); g.setLineDash([3, 3]); g.lineWidth = 1; g.strokeStyle = 'rgba(168,48,42,.73)';
       for (const i of attack) { g.beginPath(); g.arc(px(i), py(i), 10, 0, Math.PI * 2); g.stroke(); }
@@ -1454,19 +1482,89 @@ var TACTIC = (function () {
       const animation = replay;
       replay = null;
       cancelAnimationFrame(animation.raf);
-      clearTimeout(animation.timer);
       if (!cv.isConnected) return;
+      st.events.unshift(...animation.events, ...animation.unplayed);
+      el.dataset.actionPlaybackMs = (performance.now() - animation.start).toFixed(1);
       if (animation.enemy) {
-        el.dataset.playbackMs = (performance.now() - animation.start).toFixed(1);
-        el.dataset.animatedSteps = animation.index;
+        el.dataset.playbackMs = el.dataset.actionPlaybackMs;
+        el.dataset.animatedSteps = animation.played;
       }
       animation.done();
     }
-    function play(trace, enemy, done) {
-      const speed = enemy ? UI.fieldSettings().speed : 1;
+    function playbackWaves(trace, enemy) {
+      const engaged = new Set(trace.steps.filter(step => step.kind === 'strike').map(step => step.id));
+      const waves = [];
+      for (const step of trace.steps) {
+        const distant = enemy && step.kind === 'move' && step.side !== me && !engaged.has(step.id) &&
+          !step.after.some(u => u.side === me && !u.wagon && !u.decoy && FIELD.dist(u.pos, step.pos) === 1);
+        const current = waves.at(-1);
+        if (distant && current?.distant && current.steps.every(other => other.id !== step.id)) current.steps.push(step);
+        else waves.push({ steps: [step], distant });
+      }
+      return waves;
+    }
+    function replayEntry(step, before) {
+      if (step.kind === 'move') return { step, duration: clamp(180 * (step.route.length - 1), 360, 900) };
+      const impact = step.shot ? 400 : 220, recover = 600;
+      const counter = step.counterAt != null, returned = recover + 120;
+      const survives = new Set(step.after.map(u => u.id));
+      const fallen = before.filter(u => !survives.has(u.id));
+      const duration = fallen.reduce((end, u) => Math.max(end, (u.id === step.id && counter ? returned : impact) + 400),
+        recover + (counter ? 350 : 0));
+      return { step, duration, impact, recover, counter, returned, fallen };
+    }
+    function paintReplayEntry(animation, entry, time) {
+      const { step, duration, impact, recover, counter, returned, fallen } = entry;
+      const emit = (key, events) => {
+        if (entry[key]) return;
+        entry[key] = true;
+        for (const event of events) {
+          animation.unplayed.delete(event);
+          animation.events.push({ ...event, replayDuration: 1200 * animation.speed });
+        }
+        if (step.kind === 'strike') AUDIO.play('clash');
+      };
+      if (step.kind === 'move') {
+        const progress = clamp(time / duration, 0, 1) * (step.route.length - 1);
+        const i = Math.min(step.route.length - 2, Math.floor(progress));
+        const [a, b] = [step.route[i], step.route[i + 1]], f = progress - i;
+        animation.effects.set(step.id, { x: px(a) - px(step.route[0]) + (px(b) - px(a)) * f,
+          y: py(a) - py(step.route[0]) + (py(b) - py(a)) * f });
+        if (time >= duration) emit('hit', step.events);
+        return;
+      }
+      const dx = px(step.target) - px(step.from), dy = py(step.target) - py(step.from);
+      const write = (id, effect) => { if (id != null) animation.effects.set(id, { ...animation.effects.get(id), ...effect }); };
+      const lunge = (id, p) => write(id, { x: dx * p, y: dy * p });
+      const flash = (id, elapsed, span) => {
+        if (elapsed < 0 || elapsed >= span) return;
+        const f = 1 - elapsed / span;
+        write(id, { x: Math.sin(elapsed / 12) * 3.4 * f, flash: f });
+      };
+      if (step.shot && time < impact) animation.arrow = { step, progress: clamp(time / impact, 0, 1) };
+      if (!step.shot && time < recover) lunge(step.id, .5 * Math.min(1, time / impact, (recover - time) / 180));
+      if (time >= impact) emit('hit', counter ? step.events.slice(0, step.counterAt) : step.events);
+      flash(step.targetId, time - impact, 200);
+      if (counter && time >= recover) {
+        lunge(step.targetId, -.25 * Math.max(0, Math.min(1, (time - recover) / 120, (recover + 350 - time) / 150)));
+        if (time >= returned) emit('reply', step.events.slice(step.counterAt));
+        flash(step.id, time - returned, 140);
+      }
+      for (const u of fallen) {
+        const since = u.id === step.id && counter ? returned : impact;
+        if (time >= since) write(u.id, { opacity: clamp(1 - (time - since) / 400, 0, 1) });
+      }
+    }
+    function play(trace, enemy, done, phaseBanner) {
+      const speed = UI.fieldSettings().speed;
       const start = performance.now();
-      const steps = trace.steps, shownEvents = new Set(steps.flatMap(step => step.events));
-      if (!speed || (!steps.length && !enemy)) {
+      const steps = trace.steps, waves = playbackWaves(trace, enemy);
+      el.dataset.recordedSteps = steps.length;
+      el.dataset.playbackWaves = waves.length;
+      el.dataset.parallelMoves = Math.max(0, ...waves.map(wave => wave.distant ? wave.steps.length : 0));
+      el.dataset.actionPlaybackMs = '0';
+      delete el.dataset.fastAfterMs;
+      if (!speed || !steps.length) {
         el.dataset.playbackMs = '0';
         el.dataset.animatedSteps = '0';
         if (enemy) {
@@ -1476,76 +1574,97 @@ var TACTIC = (function () {
         }
         done(); return;
       }
-      const durations = steps.map((step, i) => ({
-        move: step.kind === 'move' ? Math.min(500, 120 * (step.route.length - 1)) : 320,
-        pause: steps[i + 1]?.id === step.id ? 0 : 150,
-      }));
-      const raw = durations.reduce((sum, row) => sum + row.move + row.pause, 0);
-      const rate = !enemy ? 250 / Math.max(1, raw) : Math.min(speed === 2 ? .5 : 1, (speed === 2 ? 1500 : 4000) / Math.max(1, raw));
-      let end = 0;
-      const timeline = steps.map((step, i) => {
-        const { move, pause } = durations[i];
-        const entry = { step, start: end, move: move * rate, end: end + (move + pause) * rate };
-        end = entry.end; return entry;
-      });
+      const shownEvents = new Set(steps.flatMap(step => step.events));
       st.events = st.events.filter(event => !shownEvents.has(event));
-      const animation = replay = { enemy, start, done, index: 0, units: trace.before, events: [], step: null, progress: 0 };
-      el.dataset.recordedSteps = steps.length;
+      const animation = replay = { enemy, start, done, speed, units: trace.before, events: [],
+        unplayed: enemy ? new Set() : shownEvents, effects: new Map(), played: 0, arrow: null };
+      let index = 0, waveStart = 0, current = null;
+      let clockStart = start, timelineOffset = 0, bannerEnd = Infinity;
+      if (enemy && speed > .5) {
+        const arm = () => { if (replay === animation) bannerEnd = performance.now(); };
+        const fade = phaseBanner.getAnimations()[0];
+        if (fade) fade.finished.then(arm, () => {});
+        else arm();
+      }
+      function beginWave() {
+        const wave = waves[index], step = wave.steps[0];
+        const a = step.route?.[0] ?? step.from, b = step.route?.at(-1) ?? step.target;
+        const [x, y] = centre([a, b]), s = scale();
+        const inFrame = i => {
+          const sx = view.x + px(i) * s, sy = view.y + py(i) * s;
+          return sx >= 30 && sx <= view.w - 30 && sy >= 30 && sy <= view.h - 30;
+        };
+        const pan = wave.distant ? !wave.steps.some(move => inFrame(move.route[0]) || inFrame(move.pos)) : !inFrame(a) || !inFrame(b);
+        const entries = wave.steps.map(item => replayEntry(item, animation.units));
+        const sameCamp = wave.steps.length === 1 && waves[index + 1]?.steps[0].id === step.id;
+        const duration = Math.max(...entries.map(e => e.duration));
+        let pause = index + 1 < waves.length && !sameCamp ? 250 : 0;
+        // 战果印章盖住战场前，末次交锋的折损仍按原长显示。
+        if (st.over && index + 1 === waves.length && step.kind === 'strike' && step.events.some(event => event.amount < 0)) {
+          const lastHit = entries[0].counter ? entries[0].returned : entries[0].impact;
+          pause = Math.max(0, lastHit + 1200 - duration);
+        }
+        return { entries, pan, x: view.x, y: view.y, tx: view.w / 2 - x * s, ty: view.h / 2 - y * s,
+          duration, pause };
+      }
       update();
       function tick(now) {
         if (replay !== animation || !cv.isConnected) return;
-        const elapsed = now - start;
-        while (animation.index < timeline.length && elapsed >= timeline[animation.index].end) {
-          const entry = timeline[animation.index++];
-          if (!entry.sounded) animation.events.push(...entry.step.events);
-          animation.units = entry.step.after;
-        }
-        const row = timeline[animation.index];
-        if (!row && elapsed >= (enemy ? Math.max(end, speed === 2 ? 450 : 800) : end)) { finishReplay(); return; }
-        if (row) {
-          const { step } = row;
-          const p = clamp((elapsed - row.start) / row.move, 0, 1);
-          animation.step = step; animation.progress = p;
-          if (p >= .55 && !row.sounded) {
-            row.sounded = true;
-            animation.events.push(...step.events);
-            if (step.kind === 'strike') AUDIO.play('clash');
+        const threshold = bannerEnd + 8000;
+        if (!animation.accelerated && now >= threshold) {
+          const row = current ||= beginWave();
+          const cutoff = (threshold - start) / speed;
+          const actionEnd = waveStart + (row.pan ? 300 : 0) + row.duration;
+          if (index + 1 < waves.length || cutoff < actionEnd) {
+            // 保留越过八秒时的播放进度，镜头转场和进行中的动作不重来。
+            timelineOffset = cutoff;
+            clockStart = threshold;
+            animation.speed = .5;
+            animation.accelerated = true;
+            el.dataset.fastAfterMs = (now - bannerEnd).toFixed(1);
+            $('#field-fast').hidden = false;
           }
-          if (!row.camera && enemy) {
-            const a = step.route?.[0] ?? step.from, b = step.route?.at(-1) ?? step.target;
-            const x = (px(a) + px(b)) / 2, y = (py(a) + py(b)) / 2;
-            const screenX = view.x + x * scale(), screenY = view.y + y * scale();
-            row.camera = { x: view.x, y: view.y, tx: view.x, ty: view.y };
-            if (screenX < 35 || screenX > view.w - 35 || screenY < 32 || screenY > view.h - 32) {
-              row.camera.tx = view.w / 2 - x * scale();
-              row.camera.ty = view.h / 2 - y * scale();
+        }
+        const elapsedTotal = timelineOffset + (now - clockStart) / animation.speed;
+        animation.effects.clear(); animation.arrow = null;
+        while (index < waves.length) {
+          const row = current ||= beginWave(), cameraMs = row.pan ? 300 : 0, elapsed = elapsedTotal - waveStart;
+          if (row.pan && !row.arrived) {
+            const f = clamp(elapsed / cameraMs, 0, 1), q = f * f * (3 - 2 * f);
+            view.x = row.x + (row.tx - row.x) * q;
+            view.y = row.y + (row.ty - row.y) * q;
+            constrain();
+            row.arrived = f === 1;
+          }
+          const time = elapsed - cameraMs;
+          if (time >= 0 && !row.complete) {
+            for (const entry of row.entries) paintReplayEntry(animation, entry, time);
+            if (time >= row.duration) {
+              animation.units = waves[index].steps.at(-1).after;
+              animation.played += row.entries.length;
+              row.complete = true;
+              animation.effects.clear(); animation.arrow = null;
             }
           }
-          if (row.camera) {
-            const camera = row.camera, q = Math.min(1, p * 2);
-            view.x = camera.x + (camera.tx - camera.x) * q;
-            view.y = camera.y + (camera.ty - camera.y) * q;
-            constrain();
-          }
+          if (time < row.duration + row.pause) break;
+          waveStart += cameraMs + row.duration + row.pause;
+          index++; current = null;
         }
+        if (index === waves.length) { finishReplay(); return; }
         redraw();
         animation.raf = requestAnimationFrame(tick);
       }
       animation.raf = requestAnimationFrame(tick);
-      animation.timer = setTimeout(finishReplay, enemy ? speed === 2 ? 1500 : 4000 : 250);
     }
     function enemyTurn(transition) {
       const since = performance.now();
-      const trace = st.recordActions(() => {
-        transition();
-        if (!st.over && st.phase !== me) { st.aiPhase(st.phase); return true; }
-        return false;
-      });
-      if (!trace.value) {
+      transition();
+      if (st.over || st.phase === me) {
         if (!finished()) { banner('第 ' + st.round + ' 回 · 我军行动'); update(); }
         return;
       }
-      banner('敌军行动');
+      const trace = st.recordActions(() => st.aiPhase(st.phase));
+      const phaseBanner = banner('敌军行动');
       play(trace, true, () => {
         const moving = new Set(trace.steps.filter(step => step.side !== me && step.kind === 'move').map(step => step.id));
         const strikes = trace.steps.filter(step => step.side !== me && step.kind === 'strike').length;
@@ -1556,7 +1675,7 @@ var TACTIC = (function () {
         if (!finished()) banner('第 ' + st.round + ' 回 · 我军行动');
         update();
         el.dataset.enemyTotalMs = (performance.now() - since).toFixed(1);
-      });
+      }, phaseBanner);
     }
     function start() {
       if (st.started) return;
@@ -1585,6 +1704,7 @@ var TACTIC = (function () {
     $('#field-orders').onclick = () => showOrders();
     $('#field-next').onclick = () => nextUnit();
     $('#field-brief').onclick = showLog;
+    $('#field-skip').onclick = finishReplay;
     boardKeys = e => {
       if (!cv.isConnected || gameOver || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
       const key = e.key.toLowerCase();

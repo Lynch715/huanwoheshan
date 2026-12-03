@@ -1,6 +1,6 @@
 // 界面与交互
 var UI = (function () {
-  const VERSION = '0.26.0';
+  const VERSION = '0.26.1';
   const CREATOR = '大老师', WECHAT = 'lynchrrr';
   const $ = id => document.getElementById(id);
   const U = DATA.UNITS, B = DATA.BUILDINGS, TECH = DATA.TECHS;
@@ -25,11 +25,23 @@ var UI = (function () {
   const REINFORCEMENT_DIFFICULTY_NOTE = DIFFICULTY_NAMES.slice(2).join('、') + '之下丁口常不敷补员，宜善用合营与急募。';
   let difficulty = 1, timeScale = 7;
   let animSpeed = +(localStorage.getItem('hwhs_anim') || 1);
+  const fieldSpeeds = [[1.5, '慢'], [1, '常'], [.5, '快'], [0, '关']];
   const phone = matchMedia('(max-width: 600px), (max-height: 500px)');
   // 触屏：不显示键盘快捷键提示
   const TOUCH = matchMedia('(pointer: coarse)');
   const kb = key => TOUCH.matches ? '' : ' ' + key;
-  const SET = Object.assign({ defend: 'all', follow: true, autosave: 'turn', promotion: 'historic', ui: 1, showRes: true, showSites: true, showNames: true, fieldGrid: true, fieldAutoNext: true }, (() => { try { return JSON.parse(localStorage.getItem('hwhs_settings') || '{}'); } catch (e) { return {}; } })());
+  const SET = Object.assign({ defend: 'all', follow: true, autosave: 'turn', promotion: 'historic', ui: 1, showRes: true, showSites: true, showNames: true, fieldGrid: true, fieldAutoNext: true, fieldSpeed: 1 }, (() => { try { return JSON.parse(localStorage.getItem('hwhs_settings') || '{}'); } catch (e) { return {}; } })());
+  if (!fieldSpeeds.some(([speed]) => speed === SET.fieldSpeed)) SET.fieldSpeed = 1;
+  function saveSettings() {
+    try { localStorage.setItem('hwhs_settings', JSON.stringify(SET)); } catch (e) {}
+  }
+  function fieldSpeed(value) {
+    if (fieldSpeeds.some(([speed]) => speed === value)) {
+      SET.fieldSpeed = value;
+      saveSettings();
+    }
+    return SET.fieldSpeed;
+  }
   function applyUISize() {
     const zoom = phone.matches ? '' : SET.ui;
     for (const id of ['side', 'endturn', 'modal', 'tip', 'toasts']) $(id).style.zoom = zoom;
@@ -41,7 +53,7 @@ var UI = (function () {
   function applySettings() {
     RENDER.opts.showRes = SET.showRes; RENDER.opts.showSites = SET.showSites; RENDER.opts.showNames = SET.showNames;
     applyUISize();
-    try { localStorage.setItem('hwhs_settings', JSON.stringify(SET)); } catch (e) {}
+    saveSettings();
   }
   let deferredToasts = [];
   const TU = () => GAME.unitName();
@@ -2726,6 +2738,7 @@ var UI = (function () {
     const group = (title, contents) => `<section class="settings-group"><h2 class="ledger-heading">${title}</h2>${contents}</section>`;
     const h = `<h1>设置</h1><div class="settings-body ${phone.matches ? 'ledger' : ''}">
       ${group('战斗与回合', row('回合动画', [0, 1, 2].map(v => `<button type="button" class="btn sm ${animSpeed === v ? 'red' : ''}" aria-pressed="${animSpeed === v}" data-anim="${v}">${['关闭', '常速', '快速'][v]}</button>`).join('')) +
+        row('临阵动画', fieldSpeeds.map(([speed, label]) => opt('fieldSpeed', speed, label)).join('')) +
         row('敌军来犯', opt('defend', 'all', '逐战过问') + opt('defend', 'city', '仅守城时过问') + opt('defend', 'off', '皆交守将')) +
         row('敌方回合镜头', opt('follow', true, '跟随') + opt('follow', false, '不跟随')) +
         row('行动后自动选下一营', opt('fieldAutoNext', true, '开启') + opt('fieldAutoNext', false, '关闭')) +
@@ -3730,6 +3743,7 @@ var UI = (function () {
     if (typeof value === 'boolean') { SET.fieldGrid = value; applySettings(); }
     return SET.fieldGrid;
   }
-  return { boot, select, toast, fieldGrid, fieldSettings: () => ({ speed: animSpeed, autoNext: SET.fieldAutoNext }), processPending, engage, showSettlement, layoutText };
+  return { boot, select, toast, fieldGrid, fieldSpeed, fieldSpeeds,
+    fieldSettings: () => ({ speed: fieldSpeed(), autoNext: SET.fieldAutoNext }), processPending, engage, showSettlement, layoutText };
 })();
 window.addEventListener('DOMContentLoaded', () => UI.boot(), { once: true });

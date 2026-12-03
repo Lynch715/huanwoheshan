@@ -1105,36 +1105,49 @@ var GAME = (function () {
     if (cache.has(key)) return cache.get(key);
     const range = DATA.NOMAD[fac(f)?.culture] ? 7 : 4;
     const land = new Uint8Array(GEO.terrain.length), sea = new Uint8Array(GEO.terrain.length);
-    const blocked = new Map(), foes = new Set(Object.keys(S.factions).filter(o => atWar(f, o)));
+    const blocked = new Map(), blockedTiles = new Uint8Array(GEO.terrain.length);
+    const foes = new Set(Object.keys(S.factions).filter(o => atWar(f, o)));
     const landCost = tile => !ignoreDistance && foes.has(tileOwner(tile)) ? 2 : 1;
     const owned = S.cities.filter(c => c.f === f);
     if (!ignoreBlockade) {
       for (const a of S.armies) if (foes.has(a.f)) {
-        blocked.set(a.tile, a.f);
-        for (const i of GEO.NBR[a.tile]) if (!blocked.has(i)) blocked.set(i, a.f);
+        blocked.set(a.tile, a.f); blockedTiles[a.tile] = 1;
+        for (const i of GEO.NBR[a.tile]) if (!blockedTiles[i]) {
+          blocked.set(i, a.f); blockedTiles[i] = 1;
+        }
       }
-      for (const c of S.cities) if (foes.has(c.f) && c.garrison.some(u => u.s > 0)) blocked.set(c.tile, c.f);
+      for (const c of S.cities) if (foes.has(c.f) && c.garrison.some(u => u.s > 0)) {
+        blocked.set(c.tile, c.f); blockedTiles[c.tile] = 1;
+      }
     }
-    function spread(steps, distance, homes, cost) {
+    const landCosts = new Uint8Array(GEO.terrain.length);
+    function spread(steps, distance, bySea) {
       // 按余程由多至少展开，使较长的安全绕道可以胜过较近的敌境路。
       const queues = Array.from({ length: steps + 2 }, () => []);
-      for (const c of homes) if (!blocked.has(c.tile)) {
+      for (const c of owned) if (!blockedTiles[c.tile] && (!bySea || c.port)) {
         distance[c.tile] = steps + 1;
         queues[steps + 1].push(c.tile);
       }
       for (let remaining = steps + 1; remaining > 1; remaining--) for (const tile of queues[remaining]) {
         if (distance[tile] !== remaining) continue;
         for (const i of GEO.NBR[tile]) {
-          if (blocked.has(i)) continue;
-          const next = remaining - cost(i);
+          // 每步至少用一程，先略过即使取最低耗粮也不能改善的格。
+          if (remaining - 1 <= distance[i] || blockedTiles[i]) continue;
+          let cost = 1;
+          if (bySea) {
+            if (GEO.terrain[i] !== T.SEA) continue;
+          } else {
+            cost = landCosts[i] || (landCosts[i] = !GEO.isWater(i) && (ignoreRidge || !GEO.passRidge(i)) ? landCost(i) : 255);
+          }
+          const next = remaining - cost;
           if (next <= distance[i]) continue;
           distance[i] = next;
           queues[next].push(i);
         }
       }
     }
-    spread(range, land, owned, i => !GEO.isWater(i) && (ignoreRidge || !GEO.passRidge(i)) ? landCost(i) : Infinity);
-    spread(6, sea, owned.filter(c => c.port), i => GEO.terrain[i] === T.SEA ? 1 : Infinity);
+    spread(range, land, false);
+    spread(6, sea, true);
     const map = { land, sea, blocked, range, landCost };
     cache.set(key, map);
     return map;
@@ -2000,6 +2013,7 @@ var GAME = (function () {
   const pathTileCount = GEO.W * GEO.H;
   const pathMarks = new Uint8Array(pathTileCount), pathPass = new Uint8Array(pathTileCount);
   const pathOccupants = new Uint8Array(pathTileCount), pathScores = new Float64Array(pathTileCount);
+  const pathSupplyCosts = new Uint8Array(pathTileCount);
   const pathParents = new Int16Array(pathTileCount), pathTransit = new Array(pathTileCount);
   function findPath(a, goal, maxIter, supplied) {
     if (a.tile === goal) return [];
@@ -2008,6 +2022,7 @@ var GAME = (function () {
     const f = a.f;
     // 单次同步搜索复用定长地图缓存，读写顺序沿用原有候选顺序。
     pathMarks.fill(0); pathPass.fill(0); pathOccupants.fill(0);
+    if (supplied) pathSupplyCosts.fill(0);
     let target = null;
     for (const o of S.armies) {
       if (o.tile === goal) target = o;
@@ -2084,8 +2099,15 @@ var GAME = (function () {
           branch(n, nextCost, via ? [...via, n] : [n]);
         } else {
           const wait = passing && nextCost > maxMarch + 1e-9 ? GEO.NBR.length : 0;
+          const baseCost = nextCost + wait + count * 0.001;
           // 等长时优先空地，以免队列变动后耽搁行军。
-          offer(n, nextCost + wait + count * 0.001 + (supplied && n !== goal && !supplied(n) ? 1.5 : 0), via);
+          if (pathMarks[n] && gc + baseCost >= pathScores[n]) continue;
+          let supplyCost = 0;
+          if (supplied && n !== goal) {
+            const status = pathSupplyCosts[n] || (pathSupplyCosts[n] = supplied(n) ? 1 : 2);
+            if (status === 2) supplyCost = 1.5;
+          }
+          offer(n, baseCost + supplyCost, via);
         }
       }
     };

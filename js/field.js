@@ -1020,7 +1020,7 @@ var FIELD = (function () {
     function strike(u, foe, volley = false) {
       if (!st.started || st.over || !able(u) || !volley && u.done || u.side !== st.phase || !targetable(u, foe)) return false;
       undo = null;
-      const hit = { from: u.pos, target: foe.pos, shot: !!ranged(u.t) }, eventStart = st.events.length;
+      const hit = { from: u.pos, target: foe.pos, targetId: foe.id, shot: !!ranged(u.t) }, eventStart = st.events.length;
       if (foe.decoy) {
         if (dist(u.pos, foe.pos) === 1) {
           st.decoys = st.decoys.filter(flag => flag !== foe);
@@ -1046,6 +1046,7 @@ var FIELD = (function () {
       if (foe.hp <= 0 && !foe.wagon && matrix[a][b] > 0) u.counterWin = true;
       let returned = 0;
       if (!volley && close && !shot && able(foe) && !FT[terrain[foe.pos]].crossing) {
+        hit.counterAt = st.events.length - eventStart;
         returned = impact(u, estimate(foe, u, false) * (0.85 + random() * 0.3) * (ranged(foe.t) ? 0.30 : 0.55), foe);
         if (u.hp <= 0 && matrix[b][a] > 0) foe.counterWin = true;
       }
