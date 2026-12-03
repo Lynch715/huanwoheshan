@@ -221,7 +221,7 @@ var SANDTABLE = (function () {
             [[vx[k],vy[k]],[vx[j],vy[j]],[vx[j],vy[j]+height],[vx[k],vy[k]+height]]);
         }
         hex(g,0,0); g.fillStyle=top; g.fill();
-        if (showGrid) { g.strokeStyle='#392c2059'; g.lineWidth=.6; g.stroke(); }
+        if (showGrid) { g.strokeStyle='#6b5f4f59'; g.lineWidth=.6; g.stroke(); }
         if (variant % 2 === 0) {
           stroke(g,'#f7e9bd3a',.55,[[vx[5]+.9,vy[5]+1],[0,vy[0]+1],[vx[1]-.9,vy[1]+1]]);
         }

@@ -119,11 +119,18 @@ var TACTIC = (function () {
 
   // 计策列表：只列可施之策，不合形势者收起
   let showAllPlans = false;
+  function orderButton(attrs, body, key, reason = '') {
+    const id = esc(key + '-reason');
+    const button = `<button type="button" ${attrs}${reason ? ` disabled aria-describedby="${id}"` : ''}>${body}</button>`;
+    return reason ? `<div class="disabled-field">${button}<small id="${id}" class="disabled-reason">${esc(reason)}</small></div>` : button;
+  }
   function planGrid(list, pick) {
     const ok = list.filter(x => x.ok), no = list.filter(x => !x.ok);
-    const btn = x => `<button class="plan ${pick === x.id ? 'on' : ''}" data-p="${x.id}" ${x.ok ? (x.hist ? 'title="' + esc(x.hist) + '"' : '') : 'disabled title="' + esc(x.hist || '') + '"'}><span class="plan-head"><b>${x.name}</b><span class="cost ${x.ok ? '' : 'plan-condition note'}">${x.ok ? Math.round(x.chance * 100) + '%' : x.why}</span></span><span class="note">${x.desc}</span></button>`;
+    const btn = x => orderButton(`class="btn plan" data-p="${x.id}" aria-pressed="${pick === x.id}"${x.hist ? ` title="${esc(x.hist)}"` : ''}`,
+      `<span class="plan-head"><b>${x.name}</b>${x.ok ? `<span class="cost">${Math.round(x.chance * 100)}%</span>` : ''}</span><span class="note">${x.desc}</span>`,
+      'plan-' + x.id, x.ok ? '' : x.why);
     return `<div class="plans">${ok.length ? ok.map(btn).join('') : '<span class="note">眼下形势，无计可施。</span>'}</div>` +
-      (no.length ? `<button type="button" class="note plan-more" data-more="1" aria-expanded="${showAllPlans}">${showAllPlans ? '收起' : '展开'} 不合形势之策 ${no.length} 条</button>` + (showAllPlans ? `<div class="plans">${no.map(btn).join('')}</div>` : '') : '');
+      (no.length ? `<button type="button" class="btn text-action plan-more" data-more="1" aria-expanded="${showAllPlans}">${showAllPlans ? '收起' : '展开'} 不合形势之策 ${no.length} 条</button>` + (showAllPlans ? `<div class="plans">${no.map(btn).join('')}</div>` : '') : '');
   }
   // ---------- 战前军议 ----------
   function terrainRowsHTML(rows) {
@@ -164,9 +171,9 @@ var TACTIC = (function () {
         <div class="sec">计策 <span class="r note">${P.note || (eg ? `我将智 ${g.zhi} 对敌将智 ${eg.zhi}` : '敌无主将，计策易成')}</span></div>
         ${planGrid(P.list, pick)}</div>
         <div class="choices tac-actions">
-          <button class="choice" data-go="auto">${plan ? '施' + plan.name + '，' : ''}自动决战<small>由主将临机指挥，即刻分晓</small></button>
-          ${canManual ? `<button class="choice" data-go="manual">${plan ? '施' + plan.name + '，' : ''}临阵指挥<small>亲自布阵调度，于六角战场上逐营交锋</small></button>` : ''}
-          <button class="choice" data-go="cancel">按兵不动<small>暂不交战，军队留在原地</small></button>
+          <button class="btn choice${canManual ? '' : ' red'}" data-go="auto">${plan ? '施' + plan.name + '，' : ''}自动决战<small>由主将临机指挥，即刻分晓</small></button>
+          ${canManual ? `<button class="btn choice red" data-go="manual">${plan ? '施' + plan.name + '，' : ''}临阵指挥<small>亲自布阵调度，于六角战场上逐营交锋</small></button>` : ''}
+          <button class="btn choice text-action" data-go="cancel">按兵不动<small>暂不交战，军队留在原地</small></button>
         </div>`;
       const el = overlay(h);
       el.onclick = e => {
@@ -229,12 +236,12 @@ var TACTIC = (function () {
       <b class="tround" id="tround">布阵</b>
       <div class="tg r"><div><b>${esc(armyTitles[1])}</b><div class="mbar red"><i id="m1"></i></div></div>${seal(st.facs[1])}</div></div>
       <div class="field-status"><span id="field-weather"></span><span id="field-phase"></span>
-        <button type="button" class="btn text" id="field-more" aria-label="更多" aria-expanded="false">⋯ 更多</button>
+        <button type="button" class="btn text-action" id="field-more" aria-label="更多" aria-expanded="false">⋯ 更多</button>
         <div class="field-menu" id="field-menu" hidden></div>
       </div>
-      <div id="field-dispatch" hidden><button type="button" id="field-brief" class="btn text">战况记录</button>
+      <div id="field-dispatch" hidden><button type="button" id="field-brief" class="btn text-action">战况记录</button>
         <span id="field-fast" aria-label="敌军回放已提速" hidden>速</span>
-        <button type="button" id="field-skip" class="btn text" hidden>快进</button></div>
+        <button type="button" id="field-skip" class="btn text-action" hidden>快进</button></div>
       </header>
       <div class="tboard"><canvas id="tcv" aria-label="六角战场"></canvas><span class="field-north" aria-label="上北下南">北</span>
         <canvas id="field-mini" aria-label="战场小图"></canvas>
@@ -242,13 +249,13 @@ var TACTIC = (function () {
         <div id="field-preview" hidden></div>
         <div id="field-contact" role="status"></div>
         <div id="field-banner" aria-hidden="true"></div>
-        <button class="btn text field-overview" type="button">全图</button>
+        <button class="btn field-overview" type="button">全图</button>
       </div>
       <div class="field-controls">
         <div id="field-main"><div id="tinfo" class="note"></div>
           <div id="field-flags" class="field-unit-actions"></div>
           <div id="field-selected-actions" class="field-unit-actions" hidden></div>
-          <div id="field-inline" hidden><div class="field-order-tabs"></div><div class="field-action-list"></div><h3>战况</h3><div id="tlog" class="note"></div></div>
+          <div id="field-inline" hidden><div class="filter-tabs field-order-tabs" role="group" aria-label="临阵方略"></div><div class="field-action-list"></div><h3>战况</h3><div id="tlog" class="note"></div></div>
         </div>
         <div class="field-form field-commands">
           <button class="btn" id="field-forms" type="button">阵形</button><button class="btn" id="field-aid" type="button">援军</button>
@@ -259,9 +266,10 @@ var TACTIC = (function () {
           <button class="btn" id="field-next" type="button">下一营</button>
           <button class="btn red" id="tend" type="button">结束本回合 <span></span></button>
         </div>
+        <small class="disabled-reason" id="field-wait-reason" hidden></small>
       </div>
       <div id="field-sheet" class="field-sheet-back" hidden><section role="dialog" aria-modal="true" aria-labelledby="field-sheet-title">
-        <header><h2 id="field-sheet-title"></h2><button class="btn text" type="button" data-sheet-close>返回</button></header>
+        <header><h2 id="field-sheet-title"></h2><button class="btn text-action" type="button" data-sheet-close>返回</button></header>
         <div id="field-sheet-body"></div><footer id="field-sheet-actions" hidden></footer>
       </section></div>
       <div id="field-duel" class="field-duel" role="dialog" aria-modal="true" aria-label="斗将" hidden>
@@ -272,6 +280,7 @@ var TACTIC = (function () {
     el.classList.add('large-field');
     const $ = selector => el.querySelector(selector);
     const cv = $('#tcv'), g = cv.getContext('2d'), mini = $('#field-mini'), mg = mini.getContext('2d');
+    const controlRegions = el.querySelectorAll(':scope > .field-header, :scope > .tboard, :scope > .field-controls');
     const board = SANDTABLE.create(st), miniLayer = SANDTABLE.canvas(1,1), wood = SANDTABLE.canvas(1,1);
     const weatherLayer = SANDTABLE.canvas(1,1), signArt = new Map();
     let weatherKey = '';
@@ -360,7 +369,7 @@ var TACTIC = (function () {
       };
       g.save();
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
-      g.font = '11.5px "WenKai", serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.font = '12px "WenKai", serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
       let numbers = 0, wagons = 0;
       for (const { u, x, y } of order) {
         const value = u.wagon ? '辎重' : String(Math.round(u.hp * 5)), h = 14;
@@ -781,8 +790,13 @@ var TACTIC = (function () {
       $('#field-menu').hidden = true;
       $('#field-more').setAttribute('aria-expanded', 'false');
     }
+    function syncControlLayer() {
+      const blocked = gameOver || !$('#field-sheet').hidden || !$('#field-duel').hidden;
+      for (const region of controlRegions) region.inert = blocked;
+    }
     function closeSheet(focus = true) {
       $('#field-sheet').hidden = true;
+      syncControlLayer();
       if (focus) (sheetOrigin?.isConnected ? sheetOrigin : cv).focus({ preventScroll: true });
     }
     function openSheet(title, body, actions = '') {
@@ -794,8 +808,11 @@ var TACTIC = (function () {
       footer.innerHTML = actions;
       footer.hidden = !actions;
       $('#field-sheet').hidden = false;
-      for (const button of $('#field-sheet').querySelectorAll('[data-sheet-close]')) button.onclick = () => closeSheet();
-      $('#field-sheet').querySelector('[data-sheet-close]').focus();
+      $('#field-sheet header [data-sheet-close]').hidden = !!actions;
+      syncControlLayer();
+      const close = $('#field-sheet [data-sheet-close]:not([hidden])');
+      close.onclick = () => closeSheet();
+      close.focus();
     }
     $('#field-sheet').onclick = e => { if (e.target.id === 'field-sheet') closeSheet(); };
     function clearAim() { aimed = null; $('#field-aim').hidden = true; redraw(); }
@@ -819,10 +836,14 @@ var TACTIC = (function () {
     function orderPanels(panel) {
       const tabs = panel.querySelector('.field-order-tabs'), pane = panel.querySelector('.field-action-list');
       tabs.innerHTML = [['tactic','计策'], ['skill','战技']].map(([id, label]) =>
-        `<button class="btn text" type="button" data-field-tab="${id}" aria-pressed="${orderTab === id}">${label}</button>`).join('');
+        `<button class="btn" type="button" data-field-tab="${id}" aria-pressed="${orderTab === id}">${label}</button>`).join('');
       tabs.onclick = e => {
         const tab = e.target.closest('[data-field-tab]');
-        if (tab) { orderTab = tab.dataset.fieldTab; orderPanels(panel); }
+        if (tab) {
+          orderTab = tab.dataset.fieldTab;
+          orderPanels(panel);
+          tabs.querySelector('[aria-pressed="true"]').focus({ preventScroll: true });
+        }
       };
       const own = st.orders[me];
       if (orderTab === 'tactic') {
@@ -831,9 +852,9 @@ var TACTIC = (function () {
         pane.innerHTML = actions.map(({ id, spec, cells }) => {
           const why = own.points < 1 ? '计点不足' : own.used >= 2 ? '本回用计已足' :
             spec.once && own.once.has(id) ? '本战已用' : '此时无可施计之处';
-          return `<button class="btn" type="button" data-field-tactic="${id}" ${cells.length ? '' : 'disabled'}>
-            <b>${esc(spec.name)}</b><span>${esc(spec.text)}</span>
-            <small>${cells.length ? '约 ' + Math.round(st.tacticChance(me, id) * 100) + '% 可成' : why}</small></button>`;
+          const chance = cells.length ? `<small>约 ${Math.round(st.tacticChance(me, id) * 100)}% 可成</small>` : '';
+          return orderButton(`class="btn" data-field-tactic="${id}"`, `<b>${esc(spec.name)}</b><span>${esc(spec.text)}</span>${chance}`,
+            panel.id + '-tactic-' + id, cells.length ? '' : why);
         }).join('');
         pane.onclick = e => {
           const chose = e.target.closest('[data-field-tactic]');
@@ -846,9 +867,8 @@ var TACTIC = (function () {
       } else {
         const skills = st.skills(me);
         pane.innerHTML = skills.length ? skills.map(({ id, name, text, g, used, available }) =>
-          `<button class="btn" type="button" data-field-skill="${esc(id)}" ${available ? '' : 'disabled'}>
-          <b>${esc(name)} · ${esc(g.name)}</b><span>${esc(text)}</span>${available ? '' : '<small>' +
-          (used ? '本战已用' : '将旗未近，或缺可用之地') + '</small>'}</button>`).join('') :
+          orderButton(`class="btn" data-field-skill="${esc(id)}"`, `<b>${esc(name)} · ${esc(g.name)}</b><span>${esc(text)}</span>`,
+            panel.id + '-skill-' + id, available ? '' : used ? '本战已用' : '将旗未近，或缺可用之地')).join('') :
           '<p class="note">阵中暂无可发战技的将领。</p>';
         pane.onclick = e => {
           const choice = e.target.closest('[data-field-skill]');
@@ -861,7 +881,7 @@ var TACTIC = (function () {
     }
     function showOrders(tab = 'tactic') {
       orderTab = tab;
-      openSheet('计策与战技', '<div class="field-order-tabs"></div><div class="field-action-list"></div>');
+      openSheet('计策与战技', '<div class="filter-tabs field-order-tabs" role="group" aria-label="临阵方略"></div><div class="field-action-list"></div>');
       orderPanels($('#field-sheet-body'));
     }
     function showLog() {
@@ -872,13 +892,13 @@ var TACTIC = (function () {
     function moreMenu() {
       const menu = $('#field-menu'), show = menu.hidden;
       if (!show) { dismissMenu(); return; }
-      const action = (id, title) => `<button class="btn text" type="button" data-field-more="${id}">${title}</button>`;
+      const action = (id, title) => `<button class="btn text-action" type="button" data-field-more="${id}">${title}</button>`;
       menu.innerHTML = (st.started ? action('auto', '全军自动') +
         (me === 1 && st.city ? '' : action('retreat', '鸣金撤退')) + action('log', '战况记录') +
-        `<button class="btn text" type="button" data-field-more="threat" aria-pressed="${showThreats}">敌威 ${showThreats ? '显' : '隐'}</button>` : '') +
-        `<button class="btn text" type="button" data-field-more="grid" aria-pressed="${gridLines}">显格线 ${gridLines ? '已显' : '已隐'}</button>` +
-        action('help', '战场说明') + `<span class="field-speed-label">临阵动画</span><div class="field-speeds" role="group" aria-label="临阵动画">${
-          UI.fieldSpeeds.map(([speed, label]) => `<button class="btn text" type="button" data-field-speed="${speed}" aria-pressed="${speed === UI.fieldSpeed()}">${label}</button>`).join('')}</div>`;
+        `<button class="btn text-action" type="button" data-field-more="threat" aria-pressed="${showThreats}">敌威 ${showThreats ? '显' : '隐'}</button>` : '') +
+        `<button class="btn text-action" type="button" data-field-more="grid" aria-pressed="${gridLines}">显格线 ${gridLines ? '已显' : '已隐'}</button>` +
+        action('help', '战场说明') + `<span class="field-speed-label">临阵动画</span><div class="filter-tabs field-speeds" role="group" aria-label="临阵动画">${
+          UI.fieldSpeeds.map(([speed, label]) => `<button class="btn" type="button" data-field-speed="${speed}" aria-pressed="${speed === UI.fieldSpeed()}">${label}</button>`).join('')}</div>`;
       menu.hidden = false;
       $('#field-more').setAttribute('aria-expanded', 'true');
     }
@@ -938,6 +958,7 @@ var TACTIC = (function () {
     function showDuel() {
       const dialog = $('#field-duel'), duel = st.duel;
       dialog.hidden = !duel;
+      syncControlLayer();
       if (!duel) return;
       const officers = duel.generals.map(g => {
         const gear = slot => (g.items || []).map(id => DATA.ITEMS[id]).find(item => item?.slot === slot)?.name || '无';
@@ -1036,6 +1057,13 @@ var TACTIC = (function () {
       const count = ready ? pendingUnits().length : 0;
       const end = $('#tend');
       end.disabled = !ready;
+      const waitReason = $('#field-wait-reason');
+      waitReason.hidden = !st.started || ready || st.over;
+      waitReason.textContent = waitReason.hidden ? '' : roundLabel() + '，暂缓发令';
+      for (const button of [brief, $('#field-more'), $('.field-overview'), $('#field-orders'), $('#field-next'), end]) {
+        if (button.disabled && !waitReason.hidden) button.setAttribute('aria-describedby', waitReason.id);
+        else button.removeAttribute('aria-describedby');
+      }
       end.classList.toggle('field-all-issued', ready && count === 0);
       end.firstChild.nodeValue = endConfirm && count ? '尚有 ' + count + ' 营未动，再点结束 ' : '结束本回合 ';
       end.querySelector('span').textContent = endConfirm || !count ? '' : count;
@@ -1077,7 +1105,10 @@ var TACTIC = (function () {
       }
       selectedOrders();
       if (ready && !isMobileField()) orderPanels($('#field-inline'));
-      if (!ready) for (const button of $('#field-inline').querySelectorAll('button')) button.disabled = true;
+      if (!ready) for (const button of $('#field-inline').querySelectorAll('button:enabled')) {
+        button.disabled = true;
+        if (!waitReason.hidden) button.setAttribute('aria-describedby', waitReason.id);
+      }
       redraw();
     }
     function afterAction(u) {
@@ -1153,6 +1184,7 @@ var TACTIC = (function () {
     function finished() {
       if (!st.over || gameOver || replay) return false;
       gameOver = true;
+      syncControlLayer();
       const { winner, reason } = st.result;
       const win = (me === 0 && winner === 'att') || (me === 1 && winner === 'def');
       const text = reason === 'hall' ? '府衙已定，城池遂下。' :
@@ -1445,6 +1477,7 @@ var TACTIC = (function () {
       const form = ['wedge','wings','circle','line','road'][Number(key) - 1];
       if (!st.started && form) { e.preventDefault(); formation(form); }
       if (!st.started || st.phase !== me) return;
+      if ((key === 'enter' || key === 'tab') && e.target.closest?.('button, a, input, select, textarea')) return;
       if (key === 'enter') { e.preventDefault(); endRound(); }
       if (key === 'tab' && !e.shiftKey) { e.preventDefault(); nextUnit(); }
       if (key === 'z') { e.preventDefault(); restoreMove(); }
@@ -1465,6 +1498,7 @@ var TACTIC = (function () {
     const unitsHTML = (units, f) => { const m = {}; for (const u of units) m[u.t] = (m[u.t] || 0) + 1; return Object.entries(m).map(([t, n]) => `<span class="chip uchip">${UNITART.img(f, t, 22)}${unitName(f, t)}×${n}</span>`).join(' '); };
     const fmt = n => n >= 10000 ? (n / 10000).toFixed(1) + '万' : Math.round(n);
     const defName = B.defArmy ? GAME.armyName(B.defArmy) : c.name + '守军';
+    const canManual = FIELD.canCommand(B);
     const render = () => {
       const plan = pick ? P.list.find(x => x.id === pick) : null;
       const pv = GAME.previewBattle(a, tile, plan ? plan.mods : {});
@@ -1485,9 +1519,9 @@ var TACTIC = (function () {
         <div class="sec">守策 <span class="r note">${!g ? '守军无主将，计策难成' : eg ? `我将智 ${g.zhi} 对敌将智 ${eg.zhi}` : '敌无主将，计策易成'}</span></div>
         ${planGrid(P.list, pick)}</div>
         <div class="choices tac-actions">
-          ${FIELD.canCommand(B) ? `<button class="choice" data-go="manual">${plan ? '施' + plan.name + '，' : ''}亲自${c ? '守城' : '迎战'}<small>于六角战场上调度各营，敌军先攻</small></button>` : ''}
-          <button class="choice" data-go="auto">${plan ? '施' + plan.name + '，' : ''}交由守将<small>自动结算，即刻分晓</small></button>
-          ${left > 0 ? `<button class="choice" data-go="all">本回合其余 ${left + 1} 战皆交守将<small>不再逐一过问</small></button>` : ''}
+          ${canManual ? `<button class="btn choice red" data-go="manual">${plan ? '施' + plan.name + '，' : ''}亲自${c ? '守城' : '迎战'}<small>于六角战场上调度各营，敌军先攻</small></button>` : ''}
+          <button class="btn choice${canManual ? '' : ' red'}" data-go="auto">${plan ? '施' + plan.name + '，' : ''}交由守将<small>自动结算，即刻分晓</small></button>
+          ${left > 0 ? `<button class="btn choice" data-go="all">本回合其余 ${left + 1} 战皆交守将<small>不再逐一过问</small></button>` : ''}
         </div>`;
       const el = overlay(h);
       el.onclick = e => {
@@ -1518,7 +1552,9 @@ var TACTIC = (function () {
     box.innerHTML = `<div class="stamp">${winner === 'win' ? '捷' : winner === 'lose' ? '败' : '和'}</div><div>${esc(text)}</div><button class="btn red">收兵回营</button>`;
     UI.layoutText(box);
     document.getElementById('tac').appendChild(box);
-    box.querySelector('button').onclick = cb;
+    const button = box.querySelector('button');
+    button.onclick = cb;
+    button.focus({ preventScroll: true });
   }
   return { prebattle, defend, field, plansFor, close, terrainRowsHTML };
 })();
