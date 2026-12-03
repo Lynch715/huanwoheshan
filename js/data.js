@@ -364,26 +364,37 @@ var DATA = (function () {
     return { name, units, ...traits };
   }
   const FOOT = { inf: 3, bow: 3 }, SHIP = { navy: 1 };
+  // 沙盘材质独立于行军、攻守参数。抬高量以十六像素的格半径计。
   const FIELD_TERRAIN = {
-    plain: fieldTerrain('平地', 1, 1, 1, { offense: { cav: 1.10 } }),
-    grass: fieldTerrain('草原', 1, 1, 1, { offense: { cav: 1.10 } }),
-    road: fieldTerrain('道路', 1, 1, 1, { movement: { cav: 0.5, siege: 0.5 } }),
-    hill: fieldTerrain('丘陵', 2, 1, 1.15, { high: true, offense: { cav: 0.90 } }),
-    mountain: fieldTerrain('山岭', null, 1, 1.30, { high: true, cover: true, movement: FOOT }),
-    forest: fieldTerrain('林地', 2, 1, 1, { cover: true, shot: 0.80, movement: { cav: 3 }, offense: { cav: 0.75 }, guard: { inf: 1.15 } }),
-    swamp: fieldTerrain('沼泽', 3, 1, 0.85, { movement: { siege: null, elephant: null }, offense: { cav: 0.70 } }),
-    river: fieldTerrain('河道', null, 1, 1, { movement: SHIP }),
-    water: fieldTerrain('水面', null, 1, 1, { movement: SHIP }),
-    ice: fieldTerrain('冰河', 2, 1, 0.90, { movement: { navy: null } }),
-    ford: fieldTerrain('浅滩', 3, 1, 0.70, { crossing: true, movement: SHIP }),
-    ferry: fieldTerrain('渡口', 3, 1, 0.70, { crossing: true, movement: SHIP }),
-    bridge: fieldTerrain('桥', 1, 1, 0.85),
-    village: fieldTerrain('村庄', 1, 1, 1.10),
-    pass: fieldTerrain('隘口', 2, 1, 1.25),
-    wall: fieldTerrain('城墙', 1, 1, 1, { elevated: true }),
-    gate: fieldTerrain('城门', 1, 1, 1),
-    hall: fieldTerrain('府衙', 1, 1, 1),
-    camp: fieldTerrain('营寨', 1, 1, 1.20),
+    plain: fieldTerrain('平地', 1, 1, 1, { sand: { lift: 0, top: '#d9c79c' }, offense: { cav: 1.10 } }),
+    grass: fieldTerrain('草原', 1, 1, 1, { sand: { lift: 0, top: '#cdbd8d' }, offense: { cav: 1.10 } }),
+    road: fieldTerrain('道路', 1, 1, 1, { sand: { lift: 0, top: '#d9c79c' }, movement: { cav: 0.5, siege: 0.5 } }),
+    hill: fieldTerrain('丘陵', 2, 1, 1.15, { sand: { lift: 5, top: '#c9b17d' }, high: true, offense: { cav: 0.90 } }),
+    mountain: fieldTerrain('山岭', null, 1, 1.30, { sand: { lift: 12, top: '#a9936b' }, high: true, cover: true, movement: FOOT }),
+    forest: fieldTerrain('林地', 2, 1, 1, { sand: { lift: 1, top: '#a3ad78' }, cover: true, shot: 0.80, movement: { cav: 3 }, offense: { cav: 0.75 }, guard: { inf: 1.15 } }),
+    swamp: fieldTerrain('沼泽', 3, 1, 0.85, { sand: { lift: -1, top: '#a9ad86' }, movement: { siege: null, elephant: null }, offense: { cav: 0.70 } }),
+    river: fieldTerrain('河道', null, 1, 1, { sand: { lift: -4, top: '#7fa3a0' }, movement: SHIP }),
+    water: fieldTerrain('水面', null, 1, 1, { sand: { lift: -5, top: '#729896' }, movement: SHIP }),
+    ice: fieldTerrain('冰河', 2, 1, 0.90, { sand: { lift: -3, top: '#c5d9d0' }, movement: { navy: null } }),
+    ford: fieldTerrain('浅滩', 3, 1, 0.70, { sand: { lift: -2, top: '#9cb5ad' }, crossing: true, movement: SHIP }),
+    ferry: fieldTerrain('渡口', 3, 1, 0.70, { sand: { lift: -2, top: '#9cb5ad' }, crossing: true, movement: SHIP }),
+    bridge: fieldTerrain('桥', 1, 1, 0.85, { sand: { lift: -4, top: '#7fa3a0' } }),
+    village: fieldTerrain('村庄', 1, 1, 1.10, { sand: { lift: 1, top: '#d6c091' } }),
+    pass: fieldTerrain('隘口', 2, 1, 1.25, { sand: { lift: 5, top: '#c6ad7c' } }),
+    wall: fieldTerrain('城墙', 1, 1, 1, { sand: { lift: 7, top: '#929b93' }, elevated: true }),
+    gate: fieldTerrain('城门', 1, 1, 1, { sand: { lift: 5, top: '#929b93' } }),
+    hall: fieldTerrain('府衙', 1, 1, 1, { sand: { lift: 2, top: '#d6c091' } }),
+    camp: fieldTerrain('营寨', 1, 1, 1.20, { sand: { lift: 1, top: '#d9c79c' } }),
+  };
+  const FIELD_MODEL_CULTURES = {
+    han: 'east', bai: 'east', korean: 'east', japanese: 'east', viet: 'east',
+    cham: 'east', khmer: 'east', burmese: 'east', filipino: 'east',
+    jurchen: 'steppe', tangut: 'steppe', khitan: 'steppe', mongol: 'steppe', tibetan: 'steppe', cuman: 'steppe',
+  };
+  const FIELD_SAND_PALETTE = {
+    table: '#4a3626', tableEdge: '#3a2a1c', wood: '#8a5a36', darkWood: '#503924',
+    pine: '#476137', lightPine: '#789059', stone: '#707c77', lightStone: '#bdc3ad',
+    clay: '#86583d', plaster: '#eddfbf', snow: '#f4edda', rim: '#3c2e20',
   };
   const FIELD_SKIES = { clear: '晴', rain: '雨', snow: '雪', fog: '雾' };
   const FIELD_WINDS = ['北', '东北', '东', '东南', '南', '西南', '西', '西北'];
@@ -1732,7 +1743,7 @@ var DATA = (function () {
   const HAN_NAME_INITIALS = [...NAMES.han.g].filter(ch => !NAME_INITIAL_EXCLUSIONS.has(ch)).join('');
 
   return { HAN_NAME_INITIALS, HAN_SURNAMES, HAN_COMPOUND_SURNAMES, ITEMS, ITEM_SLOTS, FRONTIER, SITES, LANDMARKS, CAPTIVITY, SKILL_POOL, FACTIONS, FACTION_INFO, DIFFICULTY, SONG_RECLAIM, RANKS, OVERMIGHTY, VASSAL, MARRIAGE, PACT_PRIORITY, UNIT_RECOVERY,
-    CITIES, CITY_TIERS, CITY_ROLES, CITY_ROLE_CHANGE, GREAT_WORKS, STATE_ECONOMY, MONGOL_RISE, UNITS, UPGRADES, unitBase, TERRAIN_COMBAT, FIELD_GEN, FIELD_TERRAIN, FIELD_CLASSES,
+    CITIES, CITY_TIERS, CITY_ROLES, CITY_ROLE_CHANGE, GREAT_WORKS, STATE_ECONOMY, MONGOL_RISE, UNITS, UPGRADES, unitBase, TERRAIN_COMBAT, FIELD_GEN, FIELD_TERRAIN, FIELD_CLASSES, FIELD_MODEL_CULTURES, FIELD_SAND_PALETTE,
     FIELD_SKIES, FIELD_WINDS, FIELD_WEATHER, FIELD_STRATAGEMS, FIELD_SKILLS, FIELD_DUEL_LINES, FIELD_TROPHIES, BEATS, UNIT_GRADES, TRIANGLE, COUNTER_MULT, counter, counterFactor, COMBAT, matchup, BATTALION_WINS, CULTURE_UNIT_NAME, NOMAD, BUILDINGS, ERAS, TECHS, START_TECH, GEN, GEN_ADDITIONS, SEEK, SEEK_AUTO, RECOMMEND, FEMALE, YUE_GUARD, SKILLS, NAMES };
 })();
 if (typeof module !== 'undefined') module.exports = DATA;

@@ -301,14 +301,14 @@ var FIELD = (function () {
         const j = zone.find(i => terrain[i] !== 'water');
         if (j != null) { makeRoad(j, hall); land = linked(); }
       }
-      return { tile, city, terrain, riverInfo, riverBands, res: cx, land, hall, gates,
+      return { tile, city, terrain, surface: riversBeforeRoads, riverInfo, riverBands, res: cx, land, hall, gates,
         zones: STARTS.map(zone => zone.some(i => land.has(i) && openLand(terrain[i])) ? zone :
           [...land].filter(i => EDGE.includes(i)).length ? [...land].filter(i => EDGE.includes(i)) : [...land]),
         defense: city ? castle : DEFENSE, pass };
     }
     const wetCells = flood(CENTER, i => water(terrain[i]));
     const banks = STARTS.map(zone => zone.some(i => wetCells.has(i)) ? zone : [...wetCells].filter(i => EDGE.includes(i)));
-    return { tile, city, terrain, riverInfo, riverBands, res: cx, zones: banks, defense: DEFENSE, hall, gates, land: null };
+    return { tile, city, terrain, surface: riversBeforeRoads, riverInfo, riverBands, res: cx, zones: banks, defense: DEFENSE, hall, gates, land: null };
   }
   function flood(start, test, parent) {
     const q = [start], visited = new Set(q);
