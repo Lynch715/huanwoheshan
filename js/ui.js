@@ -1,6 +1,6 @@
 // 界面与交互
 var UI = (function () {
-  const VERSION = '0.27.0';
+  const VERSION = '0.27.1';
   const CREATOR = '大老师', WECHAT = 'lynchrrr';
   const $ = id => document.getElementById(id);
   const U = DATA.UNITS, B = DATA.BUILDINGS, TECH = DATA.TECHS;
@@ -238,14 +238,14 @@ var UI = (function () {
     $('loading').classList.remove('hidden');
     setTimeout(() => {
       try { fn(); }
-      catch (e) { console.error(e); noticeBox('此事未成', '请稍候重试。'); }
+      catch (e) { console.error(e); noticeBox('此事未成', '稍候可再试。'); }
       finally { $('loading').classList.add('hidden'); }
     }, 30);
   }
   let baseBuilt = false;
   function ensureBase() { if (!baseBuilt) { RENDER.buildBase(); baseBuilt = true; } }
   function startNew(custom = []) {
-    withLoading('排兵布阵，诸国就位……', () => {
+    withLoading('山河待定，诸军列阵……', () => {
       GAME.newGame({ difficulty, scale: timeScale, custom });
       ensureBase();
       enterGame();
@@ -264,8 +264,8 @@ var UI = (function () {
     const limit = EVENTS.customSlots();
     openModal(`<h1>自创将领</h1><p>已录 ${drafts.length} / ${limit} 员</p>
       ${drafts.map(g => `<div class="row"><b>${esc(g.name)}</b><span>${customRoles[g.role]}</span></div>`).join('')}
-      <div class="btns"><button class="btn" data-new-custom ${disabledBecause(drafts.length >= limit ? '已满自创名额' : '')}>添一员</button>
-      <button class="btn red" data-new-start>${drafts.length ? '开局' : '跳过并开局'}</button></div>`, { width: '500px' });
+      <div class="btns"><button class="btn" data-new-custom ${disabledBecause(drafts.length >= limit ? '所录将领已足额' : '')}>添一员</button>
+      <button class="btn red" data-new-start>${drafts.length ? '开局' : '径行开局'}</button></div>`, { width: '500px' });
     $('modal').onclick = e => {
       if (e.target.closest('[data-new-start]')) { closeModal(); startNew(drafts); }
       if (e.target.closest('[data-new-custom]')) editCustom({
@@ -758,7 +758,7 @@ var UI = (function () {
     $('importfile').onchange = e => {
       const f = e.target.files[0]; if (!f) return;
       const rd = new FileReader();
-      const failed = () => noticeBox('展卷未成', '此卷无法读取，请另择存档。');
+      const failed = () => noticeBox('展卷未成', '此卷未能展读，请另择一卷。');
       rd.onerror = failed;
       rd.onload = async () => {
         let txt;
@@ -767,7 +767,7 @@ var UI = (function () {
         withLoading('展读旧卷……', () => {
           try { GAME.deserialize(txt); }
           catch (err) { failed(); return; }
-          ensureBase(); enterGame(); centerCapital(); toast('存档已导入');
+          ensureBase(); enterGame(); centerCapital(); toast('旧卷已启');
         });
       };
       rd.readAsText(f); e.target.value = '';
@@ -884,7 +884,7 @@ var UI = (function () {
       const full = [myA.tile, ...p];
       RENDER.state.path = full; RENDER.state.pathTurns = pathTurns(myA, full);
       setPendingTarget(t);
-      if (!phone.matches) toast(`路线已定 · ${arrivalText(t, RENDER.state.pathTurns)}。再点一次出发，${touch ? '可点「取消预览」撤回' : 'Esc 取消'}`);
+      if (!phone.matches) toast(`行路已定 · ${arrivalText(t, RENDER.state.pathTurns)}。再点一回即出发，${touch ? '点「取消预览」可改途' : '按 Esc 可罢此路'}`);
       RENDER.markDirty();
       return;
     }
@@ -938,7 +938,7 @@ var UI = (function () {
       }
     }
     moveMode = false; $('map').style.cursor = 'default';
-    if (!res.ok) { GAME.takeAnim(); toast(res.msg || '无法抵达'); return; }
+    if (!res.ok) { GAME.takeAnim(); toast(res.msg || '此路不通'); return; }
     RENDER.state.path = null;
     const battles = res.battles || [];
     marchEngagements.push(...battles.filter(b => b.engage));
@@ -1212,17 +1212,17 @@ var UI = (function () {
     const up = GAME.tierUpgrade(c), role = DATA.CITY_ROLES[c.role];
     const pending = GAME.roleTime(c, DATA.CITY_ROLE_CHANGE.delay);
     const wait = GAME.roleTime(c, DATA.CITY_ROLE_CHANGE.cooldown);
-    let h = '<div class="sec">城池等级与定位</div>';
+    let h = '<div class="sec">州县升等与择业</div>';
     if (up) {
       const missing = up.needs.filter(([met]) => !met);
-      h += `<div class="row"><span class="grow">${up.queued ? '升等已入营造队列' : `升为${up.name}需工 ${up.cost}`}</span><button class="btn sm" data-act="city-upgrade" ${disabledBecause(up.queued ? '升等已在营造之中' : missing.length ? '尚缺升等条件' : '')}>升为${up.name}</button></div>`;
+      h += `<div class="row"><span class="grow">${up.queued ? '升等已列入营造簿' : `升为${up.name}需工 ${up.cost}`}</span><button class="btn sm" data-act="city-upgrade" ${disabledBecause(up.queued ? '升等已在营造之中' : missing.length ? '尚缺升等条件' : '')}>升为${up.name}</button></div>`;
       if (missing.length && !up.queued) h += '<ul class="note city-upgrade-needs">' + missing.map(([, text]) => `<li>须${text}</li>`).join('') + '</ul>';
     }
     if (c.tier === 0) return h + '<div class="note">升为州后，方可择定一业。</div>';
-    h += `<div class="row"><span class="grow">定位 ${role?.name || '未定'}${pending ? ` <span class="chip red">改制中</span><br><span class="note">再历 ${pending.toFixed(2)} 季施行</span>` : role ? `<br><span class="note">${role.desc}</span>` : ''}</span>
-      <button class="btn sm" data-act="city-role-menu" ${disabledBecause(wait ? `尚须 ${wait.toFixed(2)} 季方可再改` : role ? fundsShortfall(GAME.fac(c.f).gold, DATA.CITY_ROLE_CHANGE.gold) : '')}>${role ? '改定位' : '选定位'}</button></div>`;
+    h += `<div class="row"><span class="grow">所业 ${role?.name || '未定'}${pending ? ` <span class="chip red">改制中</span><br><span class="note">再历 ${pending.toFixed(2)} 季施行</span>` : role ? `<br><span class="note">${role.desc}</span>` : ''}</span>
+      <button class="btn sm" data-act="city-role-menu" ${disabledBecause(wait ? `尚须 ${wait.toFixed(2)} 季方可再改` : role ? fundsShortfall(GAME.fac(c.f).gold, DATA.CITY_ROLE_CHANGE.gold) : '')}>${role ? '改业' : '择业'}</button></div>`;
     if (wait) h += `<div class="note">尚须 ${wait.toFixed(2)} 季方可再改。</div>`;
-    else if (role) h += `<div class="note">改定位需钱 ${DATA.CITY_ROLE_CHANGE.gold} 贯。</div>`;
+    else if (role) h += `<div class="note">改制需钱 ${DATA.CITY_ROLE_CHANGE.gold} 贯。</div>`;
     return h;
   }
   function showCityRoles(c) {
@@ -1247,14 +1247,14 @@ var UI = (function () {
       <div class="tabs">${tabs.map(([k, n]) => `<button data-act="ctab" data-arg="${k}" class="${cityTab === k ? 'on' : ''}">${n}</button>`).join('')}</div>`;
     if (cityTab === 'gov') {
       h += cityDevelopment(c);
-      h += `<div class="sec">营造队列 ${c.queue.length ? `<span class="r"><button class="btn sm" data-act="hurry" ${disabledBecause(fundsShortfall(GAME.fac(P()).gold, GAME.hurryCost(c)))}>加急 ${GAME.hurryCost(c)} 贯</button></span>` : ''}</div>`;
+      h += `<div class="sec">营造簿 ${c.queue.length ? `<span class="r"><button class="btn sm" data-act="hurry" ${disabledBecause(fundsShortfall(GAME.fac(P()).gold, GAME.hurryCost(c)))}>加急 ${GAME.hurryCost(c)} 贯</button></span>` : ''}</div>`;
       let rounds = 0;
       h += c.queue.length ? c.queue.map((q, k) => {
         const work = Math.max(0, q.cost - q.prog);
         if (y.prod > 0) rounds += Math.max(1, Math.ceil(work / (y.prod * GAME.E())));
         const duration = y.prod > 0 ? '约需 ' + +(rounds * GAME.E()).toFixed(2) + ' 季' : '工事暂滞';
         return `<div class="row"><span class="grow">${cityQueueName(c, q)}<br>${meter(q.prog, q.cost, 'gold')}</span><span class="cost">${duration}</span><button class="btn sm" data-act="deq" data-arg="${k}">撤</button></div>`;
-      }).join('') : '<div class="note">空闲——请择一项营建或征兵。</div>';
+      }).join('') : '<div class="note">本城工事未起，可择一项营建或征兵。</div>';
       {
         const gold = GAME.fac(P()).gold, rk = GAME.reliefCost(c), mk = GAME.migrateCost(c);
         const rOk = GAME.reliefReady(c), mOk = GAME.migrateOk(c);
@@ -1307,7 +1307,7 @@ var UI = (function () {
       if (c.buildings.quechang) h += '<div class="sec">榷场</div><p class="note">' + (GAME.borderMarketOpen(c)
         ? `通市如常，每季得钱 ${DATA.STATE_ECONOMY.borderMarketGold} 贯。` : '边境未有休战之约，暂歇互市。') + '</p>';
       const slots = GAME.tradeSlots(c);
-      if (!c.port) h += '<div class="note">此城不临海，无法开设海路。</div>';
+      if (!c.port) h += '<div class="note">此城不滨海，无由开辟海路。</div>';
       else if (!slots) h += '<div class="note">需建<b>市舶司</b>方可开辟海贸航线。</div>';
       else {
         h += `<div class="sec">航线 ${Math.min(c.trade.length, slots)}/${slots}</div>`;
@@ -1404,7 +1404,7 @@ var UI = (function () {
     h += `<div class="row"><span>士气 ${Math.round(a.morale)}</span><div class="grow">${meter(a.morale, GAME.moraleCap(a.f), a.morale < 40 ? 'red' : '')}</div><span class="cost">行军力 ${Math.round(a.mp * 10) / 10}/${Math.round(GAME.armyMP(a) * 10) / 10}</span></div>`;
     h += `<div class="btns"><button class="btn ${moveMode ? 'red' : ''}" data-act="movemode" ${trainingLock}>行军${kb('M')}</button>${a.path && a.path.length ? `<button class="btn red" data-act="cont" ${disabledBecause(a.mp > 0 ? '' : '本回合行军力已尽')}>继续行军${kb('C')}</button><button class="btn" data-act="stop">取消路线</button>` : ''}<button class="btn" data-act="sentry" aria-pressed="${!!a.sentry}" title="${fortHint}">驻守（筑垒）${kb('␣')}</button><button class="btn" data-act="reward" ${disabledBecause(GAME.rewardReady(a) ? fundsShortfall(GAME.fac(P()).gold, GAME.rewardCost(a)) : '两季内已犒军')} title="士气 +30，主将经验 +15；两季一次">犒军 ${GAME.rewardCost(a)} 贯</button><button class="btn" data-act="genpick">${a.gen != null ? '换将' : '任将'}</button>${a.gen != null ? '<button class="btn" data-act="deputy-pick">副将</button>' : ''}${inOwn ? `<button class="btn" data-act="disband" ${trainingLock} title="诸营并入守军，每营每季军饷编内 0.8 贯、超编 1.6 贯">解散入城</button>` : ''}<button class="btn" data-act="dismiss-army" ${trainingLock || locked}>遣散全军</button></div>`;
     if (inOwn && a.f === 'song') h += eliteCard(a);
-    if (training) h += '<p class="neg">有营换装，军团须驻原城。换装可在城池营造队列撤销。</p>';
+    if (training) h += '<p class="neg">军中有营换装，须驻此城。若欲罢之，可在「营造簿」撤令。</p>';
     h += `<p class="note">${a.fortT != null ? (GAME.fortified(a) ? '已筑垒。' : '筑垒中。') : ''}${fortHint}</p>`;
     const exposure = GAME.expeditionRate(a);
     if (exposure) h += `<p class="neg">水土不服，每季损员 ${Math.round(exposure * 100)}%${GEO.terrain[a.tile] === GEO.T.TUNDRA ? '（仅计冬日）' : ''}。</p>`;
@@ -1507,7 +1507,7 @@ var UI = (function () {
         const work = DATA.GREAT_WORKS[arg];
         if (!work || c?.f !== P()) { toast('此城无可修造的此项工程'); break; }
         confirmBox(`于${c.name}修造${work.name}，费钱 ${work.gold} 贯。竣工后${work.desc}。`, () => {
-          if (c.f === P() && GAME.queueWork(c.id, arg)) { toast(`${work.name}已入营造队列。`); refreshSide(); refreshTop(); }
+          if (c.f === P() && GAME.queueWork(c.id, arg)) { toast(`${work.name}已列入营造簿。`); refreshSide(); refreshTop(); }
           else toast(c.f === P() && F.gold < work.gold ? '府库不足，工程暂缓' : '城池等第或工程在册情形有变');
         });
         break;
@@ -2529,7 +2529,7 @@ var UI = (function () {
         <td>${relation}${accords.map(a => `<div class="note">${esc(a)}</div>`).join('')}</td><td>${tribute}</td><td><div class="record-actions">${diplomacyButtons(f, myPower, true)}</div></td></tr>`;
     }).join('');
     const listHTML = !rows ? '<p class="note">此列暂无邦国。</p>' : phone.matches ? `<div class="ledger nation-ledger">${rows}</div>` :
-      `<table class="t dip-table"><tr><th></th><th>国</th><th>城</th><th>国力</th><th>好感</th><th>关系</th><th>岁币</th><th>操作</th></tr>${rows}</table>`;
+      `<table class="t dip-table"><tr><th></th><th>国</th><th>城</th><th>国力</th><th>好感</th><th>关系</th><th>岁币</th><th>交涉</th></tr>${rows}</table>`;
     openModal(`<h1>鸿胪寺</h1><div class="scroll dip-page ${phone.matches ? 'ledger' : ''}" style="max-height:70vh">${threatSummary()}
       ${filterTabs('dipfilter', '外交筛选', choices, dipFilter)}${listHTML}
       <p class="note">列已结识之邦，邻国以陆地接壤为准。好感随遣使、通商而升。无名出师、背弃和约，近邦及敌之盟国多有非议。</p></div>`, { width: '980px' });
@@ -2744,19 +2744,19 @@ var UI = (function () {
       ${group('战斗与回合', row('回合动画', [0, 1, 2].map(v => `<button type="button" class="btn sm ${animSpeed === v ? 'red' : ''}" aria-pressed="${animSpeed === v}" data-anim="${v}">${['关闭', '常速', '快速'][v]}</button>`).join('')) +
         row('临阵动画', fieldSpeeds.map(([speed, label]) => opt('fieldSpeed', speed, label)).join('')) +
         row('敌军来犯', opt('defend', 'all', '逐战过问') + opt('defend', 'city', '仅守城时过问') + opt('defend', 'off', '皆交守将')) +
-        row('敌方回合镜头', opt('follow', true, '跟随') + opt('follow', false, '不跟随')) +
-        row('行动后自动选下一营', opt('fieldAutoNext', true, '开启') + opt('fieldAutoNext', false, '关闭')) +
+        row('观敌军行止', opt('follow', true, '跟随') + opt('follow', false, '不跟随')) +
+        row('行毕续选下一营', opt('fieldAutoNext', true, '开启') + opt('fieldAutoNext', false, '关闭')) +
         row('战场格线', opt('fieldGrid', true, '显示') + opt('fieldGrid', false, '隐藏')))}
       ${group('存档与委政', row('自动存档', opt('autosave', 'turn', '每回合') + opt('autosave', 'season', '每季') + opt('autosave', 'off', '关闭')) +
         row('晋升令', opt('promotion', 'all', '逐一过问') + opt('promotion', 'historic', '史实名将过问，余者依所长') + opt('promotion', 'auto', '全部依所长')) +
         row('委政府库留底', [0, 200, 500, 1000, 2000].map(n => `<button type="button" class="btn sm ${S().delegationReserve === n ? 'red' : ''}" aria-pressed="${S().delegationReserve === n}" data-reserve="${n}">${n} 贯</button>`).join('')))}
-      ${group('画面与指引', row('界面字号', opt('ui', 0.9, '小') + opt('ui', 1, '中') + opt('ui', 1.15, '大') + opt('ui', 1.3, '特大')) +
+      ${group('画面与指引', row('字号', opt('ui', 0.9, '小') + opt('ui', 1, '中') + opt('ui', 1.15, '大') + opt('ui', 1.3, '特大')) +
         (phone.matches ? switchRows.join('') : row('地图显示', switchRows.join(''))) +
-        row('新手引导', `<button class="btn sm" data-guide="1">${S()?.guide?.off ? '重新显示' : '隐藏'}</button>`))}
+        row('初政指引', `<button class="btn sm" data-guide="1">${S()?.guide?.off ? '重新显示' : '隐藏'}</button>`))}
       ${group('声音', volume('master', '总音量') + volume('music', '音乐') + volume('effects', '音效') +
         row('静音', `<button type="button" class="btn sm" data-act="sound" data-sound-switch aria-label="静音" aria-pressed="${audio.muted}">${audio.muted ? '已静音' : '静音'}</button>`))}
       ${group('终局', `<button class="btn" data-act="retire" ${disabledBecause(S().settlement ? '此卷已封存' : '')}>禅位·盖棺定论</button>`)}
-      <p class="note">设置保存在本浏览器中。</p>
+      <p class="note">此间设定随本浏览器保留。</p>
       <section class="settings-about" aria-labelledby="about-title">
         <h2 id="about-title" class="sec">关于</h2>
         <p><strong>还我河山</strong></p>
@@ -2764,7 +2764,7 @@ var UI = (function () {
         <div class="row"><span>制作人</span><strong>${CREATOR}</strong></div>
         <div class="row"><span>微信</span><strong id="about-wechat">${WECHAT}</strong>
           <button type="button" class="btn sm" data-copy-wechat>复制</button></div>
-        <p class="note">试玩中，欢迎加微信反馈问题与建议。</p>
+        <p class="note">游玩若有疑难或建言，可由微信告知。</p>
       </section></div>`;
     openModal(h, { width: '620px' });
     const redraw = () => {
@@ -2803,9 +2803,9 @@ var UI = (function () {
       RENDER.markDirty(); redraw();
     };
   }
-  // ---------- 新手引导 ----------
-  const GUIDE = [['research', '在「科技」中选定研究方向'], ['build', '在城池「内政」页营建一座建筑'], ['recruit', '在城池「军务」页征募一营兵'], ['form', '点选守军，择将组建军团'],
-    ['move', '选中军队，点目标格两次出发'], ['battle', '打赢一场战斗'], ['gov', '任命一位知州'], ['office', '在「朝堂」任命一位朝臣'], ['reward', '在「将领」中赏赐一位将领'], ['turns', '结束三个回合']];
+  // ---------- 初政指引 ----------
+  const GUIDE = [['research', '在「科技」中择一门研习'], ['build', '在城中「内政」营建一处'], ['recruit', '在城中「军务」募兵一营'], ['form', '择城守与主将，组建一军'],
+    ['move', '择一军，两次点选所往之地以出发'], ['battle', '交兵得捷一阵'], ['gov', '任命一员知州'], ['office', '于「朝堂」授一臣官职'], ['reward', '于「将领」赏赐一人'], ['turns', '结束三个回合']];
   function guide(k) { const s = S(); if (!s) return; s.guide = s.guide || {}; if (k === 'turns') { s.guide.nT = (s.guide.nT || 0) + 1; if (s.guide.nT < 3) return; } if (!s.guide[k]) { s.guide[k] = 1; if (!s.guide.off) toast('已成：' + GUIDE.find(x => x[0] === k)[1]); } }
   function guideHTML() {
     const g = S().guide || {};
@@ -2942,8 +2942,8 @@ var UI = (function () {
       if (!quiet) toast('已存档');
       return true;
     } catch (e) {
-      if (!quiet) noticeBox('存档未成', '请清理存档栏，或改用「导出存档文件」。', () => showSave(false));
-      else toast('自动存档未成，请清理存档栏或导出存档', 'war');
+      if (!quiet) noticeBox('存档未成', '可腾出存档栏，或另选「导出存档文件」。', () => showSave(false));
+      else toast('自动存档未成，可腾出存档栏或另行导出', 'war');
       return false;
     } finally { saving = false; }
   }
@@ -2951,8 +2951,8 @@ var UI = (function () {
     const raw = localStorage.getItem(SAVE_PREFIX + k);
     if (!raw) { toast('此栏无存档'); return; }
     let d;
-    try { d = await unpackSave(raw); } catch (e) { noticeBox('展卷未成', '此卷无法读取，请另择存档。'); return; }
-    withLoading('展读旧卷……', () => { closeModalQuiet(); GAME.deserialize(d); ensureBase(); enterGame(); select(null); centerCapital(); toast('读档完成：' + GAME.dateStr()); processPending(); });
+    try { d = await unpackSave(raw); } catch (e) { noticeBox('展卷未成', '此卷未能展读，请另择一卷。'); return; }
+    withLoading('展读旧卷……', () => { closeModalQuiet(); GAME.deserialize(d); ensureBase(); enterGame(); select(null); centerCapital(); toast('重展旧卷 · ' + GAME.dateStr()); processPending(); });
   }
   function closeModalQuiet() { $('modal-bg').classList.add('hidden'); modalOnClose = null; modalLocked = false; }
   function returnToTitle() {
@@ -2987,7 +2987,7 @@ var UI = (function () {
         ${!fromTitle && k !== 'auto' ? `<button class="btn sm" data-s="save" data-k="${k}">存入</button>` : ''}${m ? `<button class="btn sm" data-s="load" data-k="${k}">读取</button> <button class="btn sm" data-s="del" data-k="${k}">删</button>` : ''}</div>`;
     }
     h += `</div><div class="btns" style="justify-content:center;margin-top:12px">${fromTitle ? '' : '<button class="btn red" data-s="export">导出存档文件</button>'}<button class="btn" data-s="import">导入存档文件</button>${fromTitle ? '' : '<button class="btn" data-s="title">返回标题</button>'}</div>
-      <p class="note" style="text-align:center">每季自动存于「自」栏。本地存档可能随浏览器资料一并清除，久局宜定期另存一卷。</p>`;
+      <p class="note" style="text-align:center">可在「设置」定下何时存入「自」栏。清除浏览器资料可能遗失存档，久局宜另存一卷。</p>`;
     openModal(h, { width: '640px' });
     $('modal').onclick = e => {
       const b = e.target.closest('[data-s]'); if (!b) return;
@@ -3071,25 +3071,27 @@ var UI = (function () {
   function showHelp() {
     const prefecture = DATA.CITY_TIERS[1].upgrade, superior = DATA.CITY_TIERS[2].upgrade;
     openModal(`<h1>玩法说明</h1><div class="scroll help" style="max-height:72vh;max-width:760px">
-      <h3>大势</h3><p>绍兴十年（1140）七月，岳飞郾城大捷。你是大宋天子（开局为宋高宗赵构），岳飞、韩世忠诸将皆为你麾下之臣。经营江南，北伐中原，进而西出玉门、南下天竺、远征大食与拂菻。<b>占领所有有主城池</b>即为一统天下。开局可选每回合推进一周、一旬、一月或一季；城池产出以「每季」计，按回合折算。</p>
-      <h3>难度</h3><p>难度越高，邻国越易起兵，共讨之敌越众，新附城越难治理。弱城与新附城易遭敌军窥伺，委任知州、赈济可缓和新附之患。</p>
+      <h3>大势</h3><p>绍兴十年（1140）七月，岳飞捷于郾城。陛下初为宋高宗赵构，岳飞、韩世忠皆听军令。可治江南、复中原，继而西出玉门，南下天竺，远征大食与拂菻。尽得天下有主之城，方为一统。</p>
+      <p>开局可定每回合为一周、一旬、一月或一季。各城所出皆以一季为准，依日数折给。</p>
+      <h3>难度</h3><p>所择愈难，则邻邦愈易起兵，从合纵者愈众，新附之地亦难绥定。城弱或新附，敌军易乘其虚，可遣知州、开仓赈济以安之。</p>
       <ul class="difficulty-help">${DATA.DIFFICULTY.map((d, i) => `<li><b>${d.name}</b>　${difficultyDescription(d, i)}</li>`).join('')}</ul>
-      <h3>回合动画</h3><p>结束回合后，视野内的行军、交战会依次演示：兵锋推进、刀兵相交、伤亡跳字与胜负印章。${TOUCH.matches ? '轻点地图跳过' : '点按地图或按空格可跳过'}。可于「设置」的「回合动画」切换常速、快速或关闭。</p>
-      ${TOUCH.matches ? '<h3>手机操作</h3><ul><li>单指拖动平移，双指捏合缩放，轻点选取城池或军队。</li><li>选中我军后，底部出现<b>军令条</b>：轻点地图上的目的地，军令条显示路程与胜面，点<b>「出发」</b>（或再点一次该格）即行军；点「取消」重选。</li><li>「详情」可展开军团或城池的全部信息；右下「下一周」结束回合。</li></ul>' : ''}
-      <h3>${TOUCH.matches ? '键盘鼠标操作' : '操作'}</h3><ul><li>左键选城池/军队；拖动平移地图；滚轮缩放；点小地图跳转。</li><li>选中军队后<b>右键</b>目标格即行军，目标为交战之敌则发起进攻；或按 <kbd>M</kbd> 后左键。</li>
-      <li>选中军队后<b>左键点目标格</b>先显示路线与抵达时间，<b>再点一次</b>即出发（右键可直接出发）。远途路线会保留，下回合按 <kbd>C</kbd> 或点「继续行军」接着走，<kbd>Shift+C</kbd>／「全军继续」令所有有路线的军团一齐前进。</li>
-      <li>本回合行军力足以穿过本国军团并落在空格时，可由友军所在格经过。若行军力不足，驻足于友军之前，下回合可继续。</li>
-      <li><kbd>Enter</kbd> 下一回合，<kbd>Tab</kbd> 下一支待命军，<kbd>空格</kbd> 令其驻守，<kbd>Esc</kbd> 取消。</li></ul>
-      <h3>内政</h3><ul><li>城池按户口耕作周边地块，产出粮、工、钱、文。余粮使户口增长；工用于营建与征兵；钱用于军饷、加急；文推动科技。</li>
-      <li>民心低于 25 易生民变。寺观、常平仓、知州、奢侈物产（茶丝瓷香料）可安民；战事日久则厌战。</li>
-      <li>委任<b>政</b>高之臣为知州，可大增一城产出。</li></ul>
+      <h3>阅军情</h3><p>一回合既毕，可阅所见诸军的行止、交锋与胜负。${TOUCH.matches ? '点舆图可略过' : '点舆图或按空格可略过'}。在「设置」的「回合动画」可择常速、快速或关闭。</p>
+      ${TOUCH.matches ? '<h3>掌中阅图</h3><ul><li>单指拖动舆图，双指缩放。轻点一城或一军即可查阅。</li><li>择我军，轻点所往之地，军令条便列路程与胜面。点<b>「出发」</b>或再点原处即行，点「取消」可改途。</li><li>点「详情」可尽览城事与军情。右下可推进一回合。</li></ul>' : ''}
+      <h3>案前阅图</h3><ul><li>左键择城或择军，拖动舆图，滚轮可缩放。点小图可移至该处。</li><li>择军后<b>右键</b>点所往之地即可出发，若此处有交战之敌，便发兵相攻。亦可按 <kbd>M</kbd> 后用左键下令。</li>
+      <li>左键先点所往之地，可察行路与到期，<b>再点一回</b>便出发。远途可留待下回合，按 <kbd>C</kbd> 续行，按 <kbd>Shift+C</kbd> 或选「全军继续」可令有路之诸军一同进发。</li>
+      <li>本回合行军力足以越过本国军队并落在空地，便可穿行。若行军力不足，先止于其前，下回合再行。</li>
+      <li><kbd>Enter</kbd> 进一回合，<kbd>Tab</kbd> 择下一支待命军，<kbd>空格</kbd> 令其驻守，<kbd>Esc</kbd> 取消当前选择。</li></ul>
+      <h3>内政</h3><ul><li>城中编户耕作四郊，出粮、工、钱、文。粮有余则户口增，钱可支军饷、急工，文得以研学。</li>
+      <li>各城之工用于营建与募兵，每回合交给「营造簿」中首项。择建时可见所需工数，既下令，则可从簿中察进度与完工之期。</li>
+      <li>民心低于 25，易生民变。寺观、常平仓、知州及茶、丝、瓷、香料皆可安民。兵事久延，则民厌战。</li>
+      <li>择<b>政</b>才出众者出知一城，可增一城所出。</li></ul>
       <h3>边地筑城与讨伐</h3><ul>
       <li>舆图以「基」标出可筑之地。遣军抵达，在军团详情中「占领地基」，再拨付钱粮丁口下令筑城。营筑两季可立一县，受外军或邻国所制时暂缓。</li>
       <li>「寨」为山匪、流寇与边寨守军所据。遣军进攻，破寨得钱粮，再择招降入籍、收缴寨藏其一。宝物所得可在府库查看。</li></ul>
-      <h3>城池等级与定位</h3><ul>
+      <h3>州县升等与择业</h3><ul>
       <li>城分县、州、府、京。舆图以方印示县、圆角方印示州、外加一道框示府、内外双框示京。户口上限依次为 ${DATA.CITY_TIERS.map(t => t.pop).join('、')} 万，建筑限 ${DATA.CITY_TIERS.slice(0, 3).map(t => t.buildings).join('、')} 处，京城不限。营造中的建筑预占一处，拆除可腾地，旧费不返。</li>
       <li>县具 ${prefecture.pop} 万户口、${prefecture.buildings} 处建筑及知州，费工 ${prefecture.prod} 可升州。州须有 ${superior.pop} 万户口、${superior.buildings} 处建筑及政务 ${superior.governor} 的知州，城墙与草市、书院、市舶司、军营之一须建成，费工 ${superior.prod} 可升府。府无亲民之官，产出减一成。</li>
-      <li>都城径授京级。迁都则旧京降府。易主降一等并清去旧定位。逾上限之户暂止增长。</li>
+      <li>都城居京等。若迁都，旧京降府。城池易主则降一等，前主所定之业亦罢。户口逾本等上限，暂止增长。</li>
       <li>州以上可定为${Object.values(DATA.CITY_ROLES).map(r => r.name).join('、')}。初定免钱，即日施行。改制费钱八十贯，两季后施行，隔八季方可再改。</li></ul>
       <h3>军事</h3><ul><li>在城中「军务」页征兵，募成后为守军；点选守军并择将即可<b>组建军团</b>。主将<b>统</b>越高，可统营数越多（最多十营）。</li>
       <li>满营五百人。${recoveryText()}城中守军未受围时，每季回复 ${DATA.UNIT_RECOVERY.garrison} 点兵力，亦耗丁口。</li>
@@ -3105,10 +3107,12 @@ var UI = (function () {
       <h3>科举与将领</h3><ul><li>每三年春殿试放榜，可从候选中择优录用；史上名臣（朱熹、虞允文、陆游、范成大……）会在其登第之年出现。</li>
       <li>武将多会在其出仕之年「慕义来投」。战败的敌将可能被俘，可招降、释放或处斩。</li>
       <li>我朝将领陷敌，可由「文武百官 · 陷敌诸将」遣使赎回、以俘易俘，亦可克其羁押之城救人。和议既成，双方互归所俘将领；若欲招降，须先处置再议和。</li></ul>
-      <h3>战前军议与临阵指挥</h3><ul><li>我军进攻时先开<b>战前军议</b>：可见双方将领、兵种、地形与胜面；可择一<b>计策</b>（火攻、夜袭、水淹、诱敌、激将、疑兵），成败取决于双方主将之智与地形时令。</li>
-      <li>可选「自动决战」，也可于六角战场亲自调度。两种战法皆按军议所列地形调整各营战力。临阵每营每回合可移动后攻击一次，弓弩、火器、砲车可远射，砲车尤善破墙，包夹敌营可增伤。十回合内击溃敌军（兵力不足三成或士气崩溃）即胜。</li>
-      <li><b>敌军来犯</b>：敌方回合结束后，凡敌军攻我城池或军团，逐一请示方略：可施守策（劫营、火攻、坚壁、疑兵），再选「亲自守城/迎战」或「交由守将」。亲自守御时敌军先攻，守满十回合即算守住。可在「设置」中改为仅守城时过问或全部交由守将。</li></ul>
-      <h3>奇遇与将领成长</h3><ul><li>地图上的菱形标记为奇遇点：古战场（经验）、名山古刹（士气兵员）、隐士草庐（特技）、遗迹（宝物）、义军营寨（兵员）、牧马场、商队、屯粮所、藏书楼。带兵经过即可触发。</li>
+      <h3>军议与临阵</h3><ul><li>我军将战，先议敌我将领、兵种、地势与胜面。可择火攻、夜袭、水淹、诱敌、激将或疑兵。计成与否，视主将之智及地势时令而定。</li>
+      <li>可委将决战，亦可亲临沙盘。地势皆关战力，临阵更须看各营所据之地。弓弩、火器、砲车可远攻，砲车尤善破墙，从两翼夹击亦可重挫敌营。</li>
+      <li>一方兵力不足战前的 28%、士气低于 12，或两面将旗俱失，军阵即溃。攻城时，同一营连守府衙至两回合之末，且府衙近旁无敌营，亦可取城。</li>
+      <li>野战通常以二十回合为限，攻城以二十四回合为限，粮乏则战期缩短。限满而城未下，则守军保有此城。野战相持至限，则两军收兵。</li>
+      <li>敌军攻我城或军，可施劫营、火攻、坚壁、疑兵，再择亲自守御或「交由守将」。亲守时敌先动。可在「设置」定为仅守城时过问，或诸战皆付守将。</li></ul>
+      <h3>奇遇与将领进益</h3><ul><li>军过舆图所标菱形之处，或有奇遇。访古战场可增阅历，谒名山古刹可振士气、补兵员。草庐可问艺，遗迹可得宝，亦可访义军、马场、商队、粮所与藏书楼。</li>
       <li>将领因战功、治务或奇遇得阅历。知州主政每季积功，兴作、赈济与安民另赏。晋升时，主将侧重统武，知州侧重政智，参军侧重谋略，可选精修或习得新特技（至多三项）。</li>
       <li>宝物每人至多三件，同类只可佩一件，兵书与经籍可各佩一部。可在将领详情收归府库，再由「文武百官」的「府库」赐给他人，每件每季只可转手一次。俘获敌将可缴其宝物。</li>
       <li>本局首佩之将为旧主。收其旧物，忠诚减十五，赐还则增十五。其余将领收归减六、受赐增五。沥泉枪依说岳典故，岳飞亦视为旧主。</li></ul>
@@ -3116,7 +3120,7 @@ var UI = (function () {
       <li>群臣分主战、主和、中立，廷议亦看粮秣、战势与约款。可议整饬边备或遣使求和，各行四季。若众议不从而执意施行，将损权威与反对诸臣忠诚。</li>
       <li>皇帝权威影响民心与忠诚；将领忠诚过低会挂冠而去，甚至率部叛逃。可赏赐、任以要职，或设御史中丞纠察百官。历代宋帝依次继位，各朝时议随之而变。</li></ul>
       <h3>海贸</h3><ul><li>临海之城建<b>市舶司</b>后可开辟航线，与同一海域、已结识且未交战的外国港口通商。路途越远、对方越大，获利越丰；研习「远洋」后航线不限远近。</li></ul>
-      <h3>用钱之道</h3><ul><li><b>捐资助学</b>（科技面板）：每 5 贯折文教 1，每季最多捐半季文教之数。</li><li><b>赈济</b>（城池·内政）：民心 +15、民变之势 −15，每城一年一次。</li><li><b>移民实边</b>（城池·内政）：户口 +1 万，限十二万以下且户口未盈的非都城，每城两年一次。</li><li><b>犒军</b>（军团）：士气 +30、主将经验 +15，每军两季一次。</li><li>诸国府库充盈时亦然。</li></ul>
+      <h3>用钱之道</h3><ul><li>在「科技」可捐资助学，每五贯折文教一点，每季至多捐半季文教之数。</li><li>在城中「内政」可开仓赈济，每城一年一次。民心 +15、民变之势 −15。</li><li>「移民实边」每城两年可行一次，增户口一万。京城免议，其余城须户口未满、现有不足十二万。</li><li>犒军每军两季一次。士气 +30、主将阅历 +15。</li></ul>
       <h3>外交</h3><p>鸿胪寺可遣使修好、宣战、议和、结盟、索贡，亦可议立八季约款。互市增两国钱入，不侵约定期罢兵，共守约只为防所议之国来犯。${DATA.PACT_PRIORITY}</p>
       <h3>剑门关</h3><p>自兴元经利州往成都，舆图绘金牛道一段。关道行军耗一又半，邻近险脊可供绕行，辎重仍须循关道或另觅通途。</p>
       <h3>合纵连横</h3><ul>
@@ -3131,7 +3135,7 @@ var UI = (function () {
       <li>两国休兵且交好，可由鸿胪寺遣宗室女下嫁。姻邦十二季内不犯我境，二十季内较难加入合纵。</li>
       <li>强邻或乘胜遣使求亲。可备嫁妆许亲、以岁币代之，或严词拒之。息兵之期随难度而异，交战时许亲可增对方议和之意，战事仍继续。</li>
       <li>联姻满三十季，姻邦势弱，或有外孙继统，请奉宋室为宗主。</li></ul>
-      <h3>存档</h3><p>每季自动存档；可手动存于五栏，并可导出为文件长期保存。</p></div>`, { width: '820px' });
+      <h3>存档</h3><p>可在「设置」定每回合或每季自存，亦可停用。另有五栏可亲自存卷，久局可将存档导出，留待他日再启。</p></div>`, { width: '820px' });
   }
 
   function showHonors() {
@@ -3432,7 +3436,7 @@ var UI = (function () {
         b.disabled = true; b.textContent = '已录入功业榜';
         status.textContent = '本局已题名。';
       } catch (e) {
-        status.textContent = '未能入榜，请检查本浏览器存储空间。';
+        status.textContent = '未能题名。可先保存长卷，再查看浏览器余下的存储空间。';
       }
     };
   }
@@ -3683,7 +3687,7 @@ var UI = (function () {
         RENDER.buildPolitical(); RENDER.buildFog();
         if (SET.autosave === 'turn' || (SET.autosave === 'season' && S().newSeason)) saveSlot('auto', true);
         guide('turns');
-      } catch (e) { console.error(e); toast('本回合未能结算，请重试。', 'war'); }
+      } catch (e) { console.error(e); toast('此回合诸事未能办妥，请先察当前日期与军情。', 'war'); }
       const evs = GAME.takeAnim();
       inTurn = false; $('endbtn').querySelector('span').textContent = '下一' + TU();
       const budget = [0, 3000, 1500][animSpeed] || 0;

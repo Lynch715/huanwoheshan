@@ -546,13 +546,13 @@ var EVENTS = (function () {
             if (o !== 'song') { const c = nearestOwnCity('song', a.tile); const t = freeTileNear(c.tile, 3); if (t >= 0) { a.tile = t; a.path = []; } }
           }
           G().flags.qin = 'power'; G().flags.morale = -3;
-          G().pending.push({ ev: 'info', title: '御前须知', text: '和议既成，宋金暂息兵戈。陛下可趁此休养生息：兴修圩田、广设书院、开辟海路，待国力充盈，再图北伐。\n\n· 点选城池，在「内政」中营建、「军务」中征兵与组建军团。\n· 临海之城建市舶司，可与南洋、天竺、大食通商。\n· 和约未满而兴兵，则近邦与敌之盟国多有非议。\n\n十年生聚，十年教训，河山终当归我。' });
+          G().pending.push({ ev: 'info', title: '御前须知', text: '和议既成，宋金暂息兵戈。陛下可乘此际修圩田、设书院、辟海路。待钱粮既足，乃可再图北伐。\n\n· 择一城，可在「内政」营建、于「军务」募兵组军。\n· 滨海州郡置市舶司，可与南洋、天竺、大食通商。\n· 和期未满而兴师，邻邦与彼之盟国恐多非议。\n\n十年生聚，十年教训，河山终当归我。' });
           GAME.log('诏岳飞班师。绍兴和议成，宋金以淮水—大散关为界。', 'big');
         } },
         { t: '金牌留中不发，命岳飞乘胜北进', d: '战事继续，岳家军士气大振；主和诸臣必有反扑', fn: () => {
           for (const a of G().armies.filter(a => a.f === 'song')) a.morale = 100;
           G().flags.qin = 'angry'; G().flags.qinTurn = G().T + 2; G().flags.morale = 3;
-          G().pending.push({ ev: 'info', title: '御前须知', marchGuide: true, text: '岳家军已逼近汴京，然金兀术主力犹在，诸路金军虎视眈眈。\n\n· 点选军队，右键目标即可行军或进攻。攻城宜先以重兵扫清城外敌军。\n· 点选城池，在「内政」中营建、「军务」中征兵与组建军团。\n· 顶栏「研究」可定科技方向；「将领」中可委任知州。\n· 每三年春开科取士，史上名臣将陆续登场。\n\n愿陛下早日还我河山！' });
+          G().pending.push({ ev: 'info', title: '御前须知', marchGuide: true, text: '岳家军已逼汴京，然金兀术主力犹在，诸路金军伺隙而发。\n\n· 点选军队，右键目标即可行军或进攻。欲克其城，宜先破城外之军。\n· 择一城，可在「内政」营建、于「军务」募兵组军。\n· 于「科技」择一门研习，于「将领」择贤臣出知州郡。\n· 每三年春开科取士，名臣或自科场来。\n\n愿陛下早复山河。' });
           GAME.log('金牌留中不发。诏岳飞乘胜北进，直捣黄龙。岳飞上表谢恩：「臣愿提兵北上，迎还二圣，收复故疆。」', 'big');
         } },
       ],
@@ -954,7 +954,7 @@ var EVENTS = (function () {
     },
     temujin: {
       title: '铁木真称汗',
-      text: () => '漠北传来消息：乞颜部铁木真统一蒙古诸部，于斡难河源大会，被尊为「成吉思汗」。草原之上，一股前所未有的力量正在崛起。',
+      text: () => '漠北驰报，乞颜部铁木真一统蒙古诸部，会于斡难河源，诸部共尊为「成吉思汗」。北地诸邦闻风戒备。',
       choices: [{ t: '知道了', d: '', fn: () => {} }],
     },
     temujinSong: {
@@ -1009,12 +1009,12 @@ var EVENTS = (function () {
       title: '父老迎师',
       text: () => `王师北出，汴京城南父老携浆酒相迎。诸乡推壮士数百，愿执戈随岳将军，并献渡口津梁之图。然其家室尚在金境，若尽驱之赴阵，恐反累乡里。军前请旨：当授之兵甲，抑令各还村社，为王师通问？`,
       choices: [
-        { t: '收为义勇', d: '粮 −80，指定城池步卒、弓弩各一营', fn: p => {
+        { t: '收为义勇', d: p => `粮 −80，${GAME.city(p.city)?.name || '本城'}增步卒、弓弩各一营`, fn: p => {
           const c = owned(p.city, 'song');
           if (c && fac('song').food >= 80) { fac('song').food -= 80; reinforce(c, ['inf', 'bow']); }
           else GAME.log('义勇暂归乡社，俟粮饷齐备再议。', 'info');
         } },
-        { t: '令护乡里', d: '指定城池民心 +8；粮 +50', fn: p => {
+        { t: '令护乡里', d: p => `${GAME.city(p.city)?.name || '本城'}民心 +8，粮 +50`, fn: p => {
           const c = owned(p.city, 'song');
           if (c) { changeLoyalty(c, 8); fac('song').food += 50; }
         } },
@@ -3348,7 +3348,7 @@ var EVENTS = (function () {
       if (applies) text += '\n\n' + epilogue;
     }
     if (touch && p.ev === 'info' && (p.marchGuide || p.title === '御前须知')) {
-      text = text.replace(/点选军队，右键目标即可行军或进攻[。；]/, '点选军队，轻点目标格看路线，再点一次即出发；目标为敌则进攻。');
+      text = text.replace(/点选军队，右键目标即可行军或进攻[。；]/, '择军后，轻点所往之地先看行路，再点一回即出发。若有交战之敌，便举兵相攻。');
     }
     return { title: val(d.title), text, gen: p.gen, portraits: val(d.portraits),
       choices: val(d.choices).map(c => ({ t: val(c.t), d: (val(c.d) || '').trimEnd().replace(/。$/, ''), disabled: !!val(c.disabled) })) };

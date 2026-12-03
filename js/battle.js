@@ -171,7 +171,7 @@ var TACTIC = (function () {
         <div class="sec">计策 <span class="r note">${P.note || (eg ? `我将智 ${g.zhi} 对敌将智 ${eg.zhi}` : '敌无主将，计策易成')}</span></div>
         ${planGrid(P.list, pick)}</div>
         <div class="choices tac-actions">
-          <button class="btn choice${canManual ? '' : ' red'}" data-go="auto">${plan ? '施' + plan.name + '，' : ''}自动决战<small>由主将临机指挥，即刻分晓</small></button>
+          <button class="btn choice${canManual ? '' : ' red'}" data-go="auto">${plan ? '施' + plan.name + '，' : ''}委将决战<small>由主将临机指挥，即刻分晓</small></button>
           ${canManual ? `<button class="btn choice red" data-go="manual">${plan ? '施' + plan.name + '，' : ''}临阵指挥<small>亲自布阵调度，于六角战场上逐营交锋</small></button>` : ''}
           <button class="btn choice text-action" data-go="cancel">按兵不动<small>暂不交战，军队留在原地</small></button>
         </div>`;
@@ -239,8 +239,8 @@ var TACTIC = (function () {
         <button type="button" class="btn text-action" id="field-more" aria-label="更多" aria-expanded="false">⋯ 更多</button>
         <div class="field-menu" id="field-menu" hidden></div>
       </div>
-      <div id="field-dispatch" hidden><button type="button" id="field-brief" class="btn text-action">战况记录</button>
-        <span id="field-fast" aria-label="敌军回放已提速" hidden>速</span>
+      <div id="field-dispatch" hidden><button type="button" id="field-brief" class="btn text-action">阵中纪事</button>
+        <span id="field-fast" aria-label="从速呈报敌营军情" hidden>速</span>
         <button type="button" id="field-skip" class="btn text-action" hidden>快进</button></div>
       </header>
       <div class="tboard"><canvas id="tcv" aria-label="六角战场"></canvas><span class="field-north" aria-label="上北下南">北</span>
@@ -901,17 +901,17 @@ var TACTIC = (function () {
     }
     function showLog() {
       const rows = latest ? [latest, ...st.history.slice().reverse()] : st.history.slice().reverse();
-      openSheet('战况记录', rows.length ? '<ol class="field-log-book">' + rows.map(line => '<li>' + esc(line) + '</li>').join('') + '</ol>' :
+      openSheet('阵中纪事', rows.length ? '<ol class="field-log-book">' + rows.map(line => '<li>' + esc(line) + '</li>').join('') + '</ol>' :
         '<p class="note">尚无战况。</p>');
     }
     function moreMenu() {
       const menu = $('#field-menu'), show = menu.hidden;
       if (!show) { dismissMenu(); return; }
       const action = (id, title) => `<button class="btn text-action" type="button" data-field-more="${id}">${title}</button>`;
-      menu.innerHTML = (st.started ? action('auto', '全军自动') +
-        (me === 1 && st.city ? '' : action('retreat', '鸣金撤退')) + action('log', '战况记录') +
+      menu.innerHTML = (st.started ? action('auto', '委将决战') +
+        (me === 1 && st.city ? '' : action('retreat', '鸣金撤退')) + action('log', '阵中纪事') +
         `<button class="btn text-action" type="button" data-field-more="threat" aria-pressed="${showThreats}">敌威 ${showThreats ? '显' : '隐'}</button>` : '') +
-        `<button class="btn text-action" type="button" data-field-more="grid" aria-pressed="${gridLines}">显格线 ${gridLines ? '已显' : '已隐'}</button>` +
+        `<button class="btn text-action" type="button" data-field-more="grid" aria-pressed="${gridLines}">格线 ${gridLines ? '已显' : '已隐'}</button>` +
         action('help', '战场说明') + `<span class="field-speed-label">临阵动画</span><div class="filter-tabs field-speeds" role="group" aria-label="临阵动画">${
           UI.fieldSpeeds.map(([speed, label]) => `<button class="btn" type="button" data-field-speed="${speed}" aria-pressed="${speed === UI.fieldSpeed()}">${label}</button>`).join('')}</div>`;
       menu.hidden = false;
@@ -929,8 +929,8 @@ var TACTIC = (function () {
       if (!action || replay) return;
       if (action === 'auto' || action === 'retreat') confirmCommand(action);
       else if (action === 'log') showLog();
-      else if (action === 'help') openSheet('战场说明', '<p>点选我营，再点可达之地行军。点敌营先看约折，再点同处即可出击。</p>' +
-        '<p>尚有待令诸营时，三秒内两按结束本回合。</p><p>Enter 结束本回合，Tab 择下一营，Esc 罢选，Z 悔一步。布阵时按 1 至 5 可换阵，敌军行动时按空格或点战场可快进。</p>');
+      else if (action === 'help') openSheet('战场说明', '<p>先择我营，再点可至之地而行。点敌营可先察预计折损，再点同处便出击。</p>' +
+        '<p>尚有营待令，须在三秒内两按「结束本回合」。</p><p>按 Enter 收本回合，Tab 择下一营，Esc 罢选。选中可撤令之营，按 Z 可收回方才的行军令。布阵时按 1 至 5 可易阵。敌营行动时，按空格或点战场可快进。</p>');
       else {
         if (action === 'grid') gridLines = UI.fieldGrid(!gridLines);
         if (action === 'threat') showThreats = !showThreats;
@@ -939,10 +939,10 @@ var TACTIC = (function () {
     };
     function confirmCommand(action) {
       const auto = action === 'auto';
-      const text = auto ? '余下诸回合交由主将指挥，不能再收回。' :
-        (me ? '撤出战场，此战记败，败军退往可守之地。' : '撤出战场，此战记败，军队退回原格。') +
-        '已折兵马照计，士气受挫，阵中已擒之将仍从战果议定。';
-      openSheet(auto ? '全军自动' : '鸣金撤退', '<p class="story">' + text + '</p>', pad +
+      const text = auto ? '此战余下诸回合，尽付主将临机调度。既委之，便不可收回。' :
+        (me ? '鸣金即作战败，诸营退往可守之地。' : '鸣金即作战败，诸营退回出战之地。') +
+        '已折兵马照计，士气受挫。阵中所擒诸将，仍依战果处置。';
+      openSheet(auto ? '委将决战' : '鸣金撤退', '<p class="story">' + text + '</p>', pad +
         `<button class="btn red" type="button" id="field-confirm-command">${auto ? '交由主将' : '鸣金撤退'}</button>`);
       $('#field-confirm-command').onclick = () => {
         closeSheet(false); clearAim(); clearPreview();
@@ -1060,7 +1060,7 @@ var TACTIC = (function () {
       $('#field-skip').hidden = !replay;
       $('#field-fast').hidden = !replay?.accelerated;
       brief.disabled = !ready;
-      brief.textContent = latest || st.log[0] || '战况记录';
+      brief.textContent = latest || st.log[0] || '阵中纪事';
       $('#field-more').disabled = !!replay || st.over;
       $('.field-overview').disabled = !!replay;
       $('.field-form').hidden = st.started;

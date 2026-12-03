@@ -346,7 +346,7 @@ var COURT = (function () {
         a.f = to; a.path = []; g.f = to; g.status = 'army'; g.rank = 0;
         const carried = g.items?.length ? `并携${GAME.itemNames(g.items)}而去。` : '';
         GAME.log(`${g.name}积怨已久，竟率所部 ${a.units.length} 营叛投【${GAME.fac(to).name}】！${carried}`, 'war', a.tile);
-        s.pending.push({ ev: 'info', title: '将领叛逃', text: `${g.name}久怀不满，今率部众叛投【${GAME.fac(to).name}】。${carried}朝野震动。\n\n（提示：将领忠诚过低会叛逃。可在「将领」中赏赐，或在「朝堂」中任御史中丞以纠察百官。）` });
+        s.pending.push({ ev: 'info', title: '将领叛逃', text: `${g.name}久怀不满，今率部众叛投【${GAME.fac(to).name}】。${carried}朝野震动。\n\n臣下失心日久，或萌叛志。可于「将领」赐物抚之，亦可于「朝堂」置御史中丞，纠察百官。` });
         S().court.auth = Math.max(0, S().court.auth - 6);
         return;
       }
@@ -397,7 +397,7 @@ var COURT = (function () {
       text: p => `${G(p.gen).name}久镇远方，所部颇众。台谏言军心唯知其将，请早议收兵之策。`,
       choices: [
         { t: '诏令还朝', d: '解除兵权，忠诚 −20，奉诏则权威 +3。忠诚低于三十五者或将抗命', fn: p => answerOvermighty(p.gen, 'recall') },
-        { t: '加官安抚', d: `费钱 ${DATA.OVERMIGHTY.comfort} 贯，忠诚 +15，日后兵力须多 ${DATA.OVERMIGHTY.raise} 人方再触发`, fn: p => answerOvermighty(p.gen, 'comfort') },
+        { t: '加官安抚', d: p => `费钱 ${DATA.OVERMIGHTY.comfort} 贯，忠诚 +15。此后须领兵逾 ${DATA.OVERMIGHTY.troops + (G(p.gen).powerGuard || 0) + DATA.OVERMIGHTY.raise} 人，朝中方可重议其兵权`, fn: p => answerOvermighty(p.gen, 'comfort') },
         { t: '暂且隐忍', d: '权威 −4，此人日后愈易恃兵', fn: p => answerOvermighty(p.gen, 'ignore') },
       ],
     },
