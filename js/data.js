@@ -676,6 +676,55 @@ var DATA = (function () {
   const MONGOL_RISE = { tribes: ['mongol', 'kerait', 'naiman'], start: 1206, end: 1260,
     opponents: ['jin', 'xia'], musterEnd: 1235, armyShare: 1.20, gold: 3000, morale: 20, wallDamage: 0.20,
     westCities: 25, sorties: 6, garrison: 6, captureInterval: 1, reserveInterval: 2, songWarYear: 1235, march: 7, assault: 0.48, fieldFloor: 65000 };
+  const GREAT_POWER_RULES = { annexSeasons: 8, capitalUntil: 1250, fadeSeasons: 40, borderTruce: 8, captureInterval: 2,
+    borderShare: 0.60, remoteShare: 0.35, difficulty: [0.7, 1, 1.15, 1.3] };
+  const GREAT_POWERS = Object.fromEntries([
+    { id: 'khwarazm', title: '花剌子模沙', headline: '玉龙立纛',
+      story: '伊尔·阿尔斯兰既没，塔乞失起于阿姆河下游，整诸部之骑，谋取呼罗珊。河中旧国闻之，皆益谨边备。',
+      core: ['玉龙杰赤', '阿模里'], protectUntil: 1178, rise: 1172, peak: [1172, 1220], decline: 1220,
+      leaders: [['塔乞失', 1172, 1200], ['苏丹沙', 1172, 1193], ['摩诃末', 1190, 1220], ['札兰丁', 1220, 1231]],
+      targets: ['seljuk', 'xiliao', 'ghazni', 'ghor', 'abbasid'], maxCities: 45,
+      campaignSize: [[1172, 12], [1185, 18], [1194, 23], [1200, 32], [1210, 45]],
+      bonuses: { gold: 2.2, food: 2.2, prod: 1.8, armies: 5, camps: 3, garrison: 3, morale: 20,
+        march: 5, siege: 0.85, offense: 0.30, leader: 0.16, reserve: 1, muster: 6500, sorties: 4, assault: 0.53 },
+      troops: ['siege', 'hcav', 'hbow', 'cav', 'hcav', 'inf', 'bow'], foreignRecruit: true },
+    { id: 'ghor', title: '古尔诸军', headline: '古尔奋兵',
+      story: '阿拉丁·侯赛因自古尔山中举兵东出，伽色尼为之震动。其后诸王循山道入印度，所向始有定基。',
+      core: ['菲鲁兹库赫'], protectUntil: 1165, rise: 1150, musterFrom: 1160, peak: [1163, 1206], decline: 1206,
+      leaders: [['阿拉丁·侯赛因', 1150, 1161], ['加亚斯丁·穆罕默德', 1161, 1203], ['穆罕默德·古尔', 1170, 1206], ['艾巴克', 1180, 1210]],
+      targets: ['ghazni', 'rajput', 'gahad', 'pala', 'chalukya'], maxCities: 45,
+      campaignSize: [[1150, 4], [1173, 10], [1192, 18], [1200, 22]],
+      bonuses: { gold: 2.9, food: 2.7, prod: 2.1, armies: 5, camps: 3, garrison: 3, morale: 20,
+        march: 5, siege: 0.9, offense: 0.32, leader: 0.16, reserve: 1, muster: 6500, sorties: 4, assault: 0.53 },
+      troops: ['siege', 'hcav', 'hbow', 'inf', 'hcav', 'bow', 'cav'], foreignRecruit: true },
+    { id: 'fatimid', title: '萨拉丁苏丹', headline: '开罗更政',
+      story: '萨拉丁继其叔为埃及宰相，入掌开罗兵政。埃及诸军自此整饬，叙利亚与圣城之势，亦将因之而变。',
+      core: ['开罗', '亚历山大'], protectUntil: 1169, rise: 1169, peak: [1169, 1250], decline: 1250,
+      leaders: [['萨拉丁', 1169, 1193, 'zengid'], ['阿迪勒一世', 1169, 1218], ['卡米勒', 1196, 1238], ['萨利赫·阿尤布', 1229, 1249]],
+      targets: ['zengid', 'crusader', 'hejaz', 'yemen', 'rum', 'oman'], maxCities: 45,
+      campaignSize: [[1169, 14], [1174, 18], [1187, 25], [1200, 32]],
+      bonuses: { gold: 2.35, food: 2.2, prod: 1.8, armies: 5, camps: 3, garrison: 3, morale: 18,
+        march: 5, siege: 0.85, offense: 0.30, leader: 0.16, reserve: 1, muster: 6500, sorties: 4, assault: 0.53 },
+      troops: ['siege', 'hcav', 'cav', 'hbow', 'inf', 'hcav', 'bow'], foreignRecruit: true },
+    { id: 'khmer', title: '吴哥王', headline: '吴哥复业',
+      story: '占城舟师昔入王畿。阇耶跋摩七世既复吴哥，即王位，收离军，缮城郭，象阵与舟师并出水陆。',
+      core: ['吴哥', '披迈', '罗斛'], protectUntil: 1181, rise: 1181, peak: [1181, 1220], decline: 1220,
+      leaders: [['阇耶跋摩七世', 1181, 1218], ['因陀罗跋摩二世', 1218, 1243]],
+      targets: ['champa', 'pagan', 'daviet', 'mayi', 'dali'], maxCities: 45,
+      campaignSize: [[1181, 12], [1190, 18], [1203, 25], [1210, 32]],
+      bonuses: { gold: 2.6, food: 2.5, prod: 2.0, armies: 5, camps: 3, garrison: 3, morale: 20,
+        march: 5, siege: 0.9, offense: 0.32, leader: 0.16, reserve: 1, muster: 7000, sorties: 4, assault: 0.53 },
+      troops: ['siege', 'khmer_elephant', 'inf', 'bow', 'navy', 'navy', 'khmer_elephant'], foreignRecruit: true },
+    { id: 'hre', title: '红胡子皇帝', headline: '红胡子加冕',
+      story: '腓特烈赴罗马受帝冠，归集诸侯之兵，复议伦巴第诸城所负旧约。阿尔卑斯两境，遂益多兵事。',
+      core: ['法兰克福', '纽伦堡', '维也纳'], protectUntil: 1155, rise: 1155, peak: [1157, 1197], decline: 1197,
+      leaders: [['腓特烈一世', 1155, 1190], ['亨利六世', 1186, 1197]],
+      targets: ['papal', 'venice', 'sicily', 'poland', 'hungary', 'france'], maxCities: 45,
+      campaignSize: [[1155, 13], [1165, 18], [1180, 24], [1190, 29]],
+      bonuses: { gold: 1.9, food: 1.9, prod: 1.7, armies: 4, camps: 3, garrison: 2, morale: 18,
+        march: 4, siege: 0.8, offense: 0.28, leader: 0.16, reserve: 1, muster: 6500, sorties: 4, assault: 0.55 },
+      troops: ['siege', 'hcav', 'hcav', 'inf', 'bow', 'cav', 'inf'], foreignRecruit: true },
+  ].map(rule => [rule.id, rule]));
 
   // ---------- 建筑 ----------
   const BUILDINGS = {
@@ -1510,6 +1559,7 @@ var DATA = (function () {
     ['贾瑞', 'song', 1133, 72, 73, 70, 58, '疾行', 1161],
     ['开赵', 'song', 1133, 69, 75, 60, 51, '骁勇', 1161],
   );
+  GEN_ADDITIONS.push(['亨利六世', 'hre', 1165, 84, 77, 88, 86, '运筹', 1186]);
   GEN.push(...GEN_ADDITIONS);
   const SEEK = {
     毕再遇: { city: '临安', source: '《宋史》卷四〇二，恩补殿前武职，隶侍卫马司。' },
@@ -1743,7 +1793,7 @@ var DATA = (function () {
   const HAN_NAME_INITIALS = [...NAMES.han.g].filter(ch => !NAME_INITIAL_EXCLUSIONS.has(ch)).join('');
 
   return { HAN_NAME_INITIALS, HAN_SURNAMES, HAN_COMPOUND_SURNAMES, ITEMS, ITEM_SLOTS, FRONTIER, SITES, LANDMARKS, CAPTIVITY, SKILL_POOL, FACTIONS, FACTION_INFO, DIFFICULTY, SONG_RECLAIM, RANKS, OVERMIGHTY, VASSAL, MARRIAGE, PACT_PRIORITY, UNIT_RECOVERY,
-    CITIES, CITY_TIERS, CITY_ROLES, CITY_ROLE_CHANGE, GREAT_WORKS, STATE_ECONOMY, MONGOL_RISE, UNITS, UPGRADES, unitBase, TERRAIN_COMBAT, FIELD_GEN, FIELD_TERRAIN, FIELD_CLASSES, FIELD_MODEL_CULTURES, FIELD_SAND_PALETTE,
+    CITIES, CITY_TIERS, CITY_ROLES, CITY_ROLE_CHANGE, GREAT_WORKS, STATE_ECONOMY, MONGOL_RISE, GREAT_POWERS, GREAT_POWER_RULES, UNITS, UPGRADES, unitBase, TERRAIN_COMBAT, FIELD_GEN, FIELD_TERRAIN, FIELD_CLASSES, FIELD_MODEL_CULTURES, FIELD_SAND_PALETTE,
     FIELD_SKIES, FIELD_WINDS, FIELD_WEATHER, FIELD_STRATAGEMS, FIELD_SKILLS, FIELD_DUEL_LINES, FIELD_TROPHIES, BEATS, UNIT_GRADES, TRIANGLE, COUNTER_MULT, counter, counterFactor, COMBAT, matchup, BATTALION_WINS, CULTURE_UNIT_NAME, NOMAD, BUILDINGS, ERAS, TECHS, START_TECH, GEN, GEN_ADDITIONS, SEEK, SEEK_AUTO, RECOMMEND, FEMALE, YUE_GUARD, SKILLS, NAMES };
 })();
 if (typeof module !== 'undefined') module.exports = DATA;

@@ -782,6 +782,7 @@ var FIELD = (function () {
       if (g && group(u.t) === 'bow') amount *= 1 + G.itemSum(g, 'bow');
       if (u.f !== G.S.player && u.f !== 'rebel') amount *= G.difficultyRules().aiBattle;
       if (u.side === 0 && role === 'att') amount *= G.campaignOffense(u.f);
+      amount *= G.greatPowerCommand(u.f, u.force.chief?.id);
       return amount * (1 + effect(u, role)) * (0.55 + 0.45 * morale / 100) * (1 + 0.1 * G.unitRank(u.u))
         * (u.side ? mods.dMult || 1 : mods.aMult || 1);
     }

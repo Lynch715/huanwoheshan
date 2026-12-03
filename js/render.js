@@ -336,7 +336,7 @@ var RENDER = (function () {
 
   // ---------- 政治层（半分辨率） ----------
   const PS = 0.5;
-  let borderSegs = [];   // [x1,y1,x2,y2,color,isPlayer]，每帧以细墨线绘出
+  let borderSegs = [];   // [x1,y1,x2,y2,color,isPlayer,isPower]，每帧以细墨线绘出
   let prevOwn = null;
   // 疆域或已探索范围变化：只作废受影响的区块
   function invalidateChunks(own) {
@@ -375,8 +375,9 @@ var RENDER = (function () {
   }
   function buildPolitical() {
     const S = GAME.S;
+    const strong = new Set(Object.keys(DATA.GREAT_POWERS).filter(f => ['rise', 'peak'].includes(GAME.greatPowerPhase(f))));
     const cities = JSON.stringify(S.cities.map(c => [c.tile, c.f, opts.showNames ? c.pop : 0]));
-    const factions = JSON.stringify(Object.values(S.factions).map(f => [f.id, f.alive, f.color, opts.showNames ? f.name : '']));
+    const factions = JSON.stringify(Object.values(S.factions).map(f => [f.id, f.alive, f.color, opts.showNames ? f.name : '', strong.has(f.id)]));
     if (politicalInput?.player === S.player && politicalInput.names === opts.showNames &&
         politicalInput.cities === cities && politicalInput.factions === factions &&
         S.tileCity.every((v, i) => v === politicalInput.tiles[i]) &&
@@ -408,7 +409,7 @@ var RENDER = (function () {
         (edges[f] || (edges[f] = [])).push([pair[0][0], pair[0][1], pair[1][0], pair[1][1], water]);
         if (water) continue;
         const ins = 1.6;
-        borderSegs.push([pair[0][0] + (cx - pair[0][0]) * ins / HS, pair[0][1] + (cy - pair[0][1]) * ins / HS, pair[1][0] + (cx - pair[1][0]) * ins / HS, pair[1][1] + (cy - pair[1][1]) * ins / HS, GAME.fac(f).color, f === S.player]);
+        borderSegs.push([pair[0][0] + (cx - pair[0][0]) * ins / HS, pair[0][1] + (cy - pair[0][1]) * ins / HS, pair[1][0] + (cx - pair[1][0]) * ins / HS, pair[1][1] + (cy - pair[1][1]) * ins / HS, GAME.fac(f).color, f === S.player, strong.has(f)]);
       }
     }
     p.lineCap = 'round'; p.lineJoin = 'round';
@@ -417,7 +418,8 @@ var RENDER = (function () {
       p.fillStyle = hexA(F.color, me ? 0.13 : 0.09); p.fill(paths[f]);
       // 国境内侧渐隐色带：裁到本国范围内，沿边界描粗笔
       p.save(); p.clip(paths[f]);
-      for (const [w, a] of [[16, 0.10], [9, 0.14], [4, 0.2]]) {
+      const bands = strong.has(f) ? [[27, .11], [16, .16], [9, .20], [4, .26]] : [[16, .10], [9, .14], [4, .20]];
+      for (const [w, a] of bands) {
         p.strokeStyle = hexA(F.color, me ? a * 1.3 : a); p.lineWidth = w;
         p.beginPath();
         for (const e of edges[f] || []) { if (e[4] && w > 9) continue; p.moveTo(e[0], e[1]); p.lineTo(e[2], e[3]); }
@@ -766,17 +768,17 @@ var RENDER = (function () {
     const groups = new Map();
     for (const sg of borderSegs) {
       if ((sg[0] < x0 && sg[2] < x0) || (sg[0] > x1 && sg[2] > x1) || (sg[1] < y0 && sg[3] < y0) || (sg[1] > y1 && sg[3] > y1)) continue;
-      const key = sg[4] + (sg[5] ? '*' : '');
+      const key = sg[4] + (sg[5] ? '*' : sg[6] ? '+' : '');
       let g = groups.get(key); if (!g) groups.set(key, g = []);
       g.push(sg);
     }
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
     for (const [key, list] of groups) {
-      const me = key.endsWith('*'), col = key.replace('*', '');
+      const me = key.endsWith('*'), strong = key.endsWith('+'), col = key.slice(0, 7);
       ctx.beginPath();
       for (const sg of list) { ctx.moveTo(sg[0], sg[1]); ctx.lineTo(sg[2], sg[3]); }
       ctx.strokeStyle = darken(col, 0.62); ctx.globalAlpha = 0.85;
-      ctx.lineWidth = Math.max(0.8, (me ? 2.4 : 1.6) / z);
+      ctx.lineWidth = Math.max(0.8, (me ? 2.4 : strong ? 2.1 : 1.6) / z);
       ctx.stroke();
     }
     ctx.globalAlpha = 1;

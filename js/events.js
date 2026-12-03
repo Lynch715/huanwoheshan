@@ -992,6 +992,19 @@ var EVENTS = (function () {
       text: p => `${GAME.gen(p.gen).name}${({ command: '将兵有功', govern: '治务有成', staff: '参赞有劳' })[p.track] || '累功有成'}，今升至第 ${p.lv} 级。可择一项精修。`,
       choices: p => p.opts.map(opt => ({ t: GAME.optText(opt), fn: () => GAME.resolveLevel(p, opt) })),
     },
+    greatPowerRise: {
+      title: p => DATA.GREAT_POWERS[p.from].headline,
+      text: p => `${DATA.GREAT_POWERS[p.from].story}\n\n鸿胪寺奏，其国自此列于诸强。可于鸿胪寺察其国势。`,
+      choices: [{ t: '阅毕', fn: () => {} }],
+    },
+    greatPowerBorder: {
+      title: '边报 · 列强接境',
+      text: p => `边吏驰报，【${fac(p.from).name}】疆界今与我朝相接。朝廷可遣使修好，亦可先饬近城缮垣。`,
+      choices: [
+        { t: '遣使通好', d: `好感 +18，八季之内不相犯`, fn: p => GAME.greatPowerBorderOrder(p.from, true) },
+        { t: '整饬边备', d: '接境州城城防 +40，好感 −12', fn: p => GAME.greatPowerBorderOrder(p.from, false) },
+      ],
+    },
     yueVolunteers: {
       title: '父老迎师',
       text: () => `王师北出，汴京城南父老携浆酒相迎。诸乡推壮士数百，愿执戈随岳将军，并献渡口津梁之图。然其家室尚在金境，若尽驱之赴阵，恐反累乡里。军前请旨：当授之兵甲，抑令各还村社，为王师通问？`,
@@ -1296,8 +1309,10 @@ var EVENTS = (function () {
     } },
     { y: 1171, s: 0, fn: () => {
       const sal = genByName('萨拉丁');
-      if (!ownedName('开罗', 'fatimid') || !sal || !['zengid', 'fatimid'].includes(sal.f) || !['idle', 'future'].includes(sal.status)) return;
+      if (!ownedName('开罗', 'fatimid') || !sal || !['zengid', 'fatimid'].includes(sal.f) ||
+          !['idle', 'future'].includes(sal.status) && !activeIn('萨拉丁', 'fatimid')) return;
       renameFaction('fatimid', '阿尤布', '尤');
+      if (sal.status === 'army') { worldLog('萨拉丁废法蒂玛哈里发，建立阿尤布王朝。', ['fatimid']); return; }
       if (sal && ['idle', 'future'].includes(sal.status)) { sal.f = 'fatimid'; sal.status = 'idle'; }
       const cap = GAME.city(fac('fatimid').capital);
       spawnArmy('fatimid', cap.tile, ['hcav', 'cav', 'cav', 'inf', 'inf', 'bow', 'bow'], '萨拉丁');
@@ -2690,7 +2705,8 @@ var EVENTS = (function () {
 
   // 冷却以季计；年度从玩家开局之日算起，换刻度不重开年度。
   const categoryWait = { local: 0.4, situation: 0.45, person: 1, court: 2, diplomacy: 1, battle: 0.5, 农事: 1.5, 灾异: 2, 风俗: 1.5, 工役: 1.5, 释道: 2, 市易: 1.5, 学术: 1.5, 乡政: 1.5, 宾客: 2 };
-  const systemEvents = new Set(['levelup', 'info', 'cityPromotion', 'frontierSpoils', 'leagueMuster', 'keju', 'recommend', ...Object.keys(ENDINGS), 'wanyanliang', 'temujin', 'erShengObituary']);
+  const systemEvents = new Set(['levelup', 'info', 'cityPromotion', 'frontierSpoils', 'leagueMuster', 'keju', 'recommend',
+    ...Object.keys(ENDINGS), 'wanyanliang', 'temujin', 'erShengObituary', 'greatPowerRise', 'greatPowerBorder']);
   const registry = [];
   const elapsedDays = () => (G().year - 1140) * 360 + G().doy - 189;
   const isDecision = id => !systemEvents.has(id);
@@ -3246,6 +3262,8 @@ var EVENTS = (function () {
     ['校印式，存本于官', { gold: -25, sci: 35 }], ['延邻老作证，免其券费', { gold: -20, happy: 5 }]);
 
   function presentable(p) {
+    if (p.ev === 'greatPowerRise') return alive(p.from) && P() === 'song';
+    if (p.ev === 'greatPowerBorder') return alive(p.from) && P() === 'song' && !GAME.atWar(P(), p.from);
     if (p.ev === 'defenseCall') return GAME.defenseCallReady(p);
     if (p.ev === 'levelup') {
       const g = GAME.gen(p.gen);

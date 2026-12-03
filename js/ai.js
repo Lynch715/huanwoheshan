@@ -465,6 +465,7 @@ var AI = (function () {
     // 与电脑议和
     for (const e of enemies) {
       if (e === P || e === 'rebel') continue;
+      if (GAME.greatPowerFront(f) === e || GAME.greatPowerFront(e) === f) continue;
       if (S().year < DATA.MONGOL_RISE.musterEnd && GAME.fac('jin').alive &&
           (GAME.mongolCampaign(f) && DATA.MONGOL_RISE.opponents.includes(e) ||
            GAME.mongolCampaign(e) && DATA.MONGOL_RISE.opponents.includes(f))) continue;
@@ -582,7 +583,8 @@ var AI = (function () {
     const fightSong = f !== S().player && f !== 'rebel' && enemies.includes(S().player);
     const rules = f !== S().player && f !== 'rebel' ? GAME.difficultyRules().command : null;
     const horde = GAME.mongolCampaign(f) && f !== S().player;
-    const rate = Math.max(horde ? DATA.MONGOL_RISE.sorties : MARCHES_PER_SEASON, fightSong ? rules.sorties ?? 0 : 0);
+    const rate = Math.max(horde ? DATA.MONGOL_RISE.sorties : MARCHES_PER_SEASON,
+      Math.floor(GAME.greatPowerBonus(f, 'sorties')), fightSong ? rules.sorties ?? 0 : 0);
     const sorties = GAME.seasonPulses(rate);
     const acted = S()._militaryTurn ||= {};
     if (!sorties || acted[f] === S().turn) return;
@@ -590,7 +592,7 @@ var AI = (function () {
     const armies = S().armies.filter(a => a.f === f && a.frontier == null);
     const aiWar = f !== S().player && !fightSong && enemies.some(e => e !== 'rebel');
     const maxArmies = Math.max(1, Math.round(cities.length / 3) + (atWarNow ? 1 : 0) + (aiWar ? 1 : 0) + (GAME.mongolCampaign(f) ? 3 : 0) +
-      Math.round(2 * richness(F)) + (fightSong ? rules.armies : 0));
+      Math.round(2 * richness(F)) + (fightSong ? rules.armies : 0) + Math.floor(GAME.greatPowerBonus(f, 'armies')));
     const defending = atWarNow && shoreUpDefenses(f, cities);
     const lead = () => {
       let best;
@@ -630,7 +632,7 @@ var AI = (function () {
         const threatensSong = f !== S().player && f !== 'rebel' && es.has(S().player);
         const finalSiege = threatensSong && rules.finalSiegeInterval && GAME.citiesOf(S().player).length <= rules.finalSiegeCities;
         const ctx = { f, time, es, finalSiege, defending, rules, fightSong: threatensSong,
-          eCities: S().cities.filter(c => es.has(c.f) && !protectedTown(c, f)),
+          eCities: S().cities.filter(c => es.has(c.f) && !protectedTown(c, f) && !GAME.greatPowerBlocks(c, f, 'battle')),
           eArmies: S().armies.filter(o => es.has(o.f) && o.frontier == null && !protectedTown(GAME.cityAt(o.tile), f)),
           focusSong: focusesOnSong(f), supplied: GAME.supplyForMarch(f) };
         for (const a of armies) {
@@ -693,12 +695,14 @@ var AI = (function () {
       return estimates.get(tile);
     };
     const horde = GAME.mongolCampaign(f) && f !== S().player;
-    const assault = c => ctx.fightSong && c.f === S().player ? (ctx.finalSiege ? rules.finalAssault : rules.assault) : f === S().player ? 0.9 : horde ? DATA.MONGOL_RISE.assault : AI_ASSAULT;
-    const front = horde ? facCampaignFront(f, ctx.es) : ctx.focusSong ? S().player : null;
+    const rise = GAME.greatPowerPhase(f) === 'peak';
+    const assault = c => ctx.fightSong && c.f === S().player ? (ctx.finalSiege ? rules.finalAssault : rules.assault) :
+      f === S().player ? 0.9 : horde ? DATA.MONGOL_RISE.assault : rise ? DATA.GREAT_POWERS[f].bonuses.assault : AI_ASSAULT;
+    const front = horde ? facCampaignFront(f, ctx.es) : ctx.focusSong ? S().player : GAME.greatPowerFront(f);
     const otherFront = owner => front && owner !== front ? (horde ? 15 : 8) : 0;
     let goal = null;
     const shortOfFood = a.supplySince != null && !supplied(a.tile);
-    const worn = avg < (horde ? 32 : rules?.retreat ?? 45) || a.morale < (horde ? 20 : rules?.morale ?? 30) ||
+    const worn = avg < (horde || rise ? 32 : rules?.retreat ?? 45) || a.morale < (horde || rise ? 20 : rules?.morale ?? 30) ||
       shortOfFood && (avg < 75 || a.morale < 55);
     const undermanned = rules && a.units.length <= 2 && a.units.length < GAME.armyCap(a) / 2;
     if (worn || undermanned) {

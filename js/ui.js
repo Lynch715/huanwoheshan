@@ -1,6 +1,6 @@
 // 界面与交互
 var UI = (function () {
-  const VERSION = '0.26.2';
+  const VERSION = '0.27.0';
   const CREATOR = '大老师', WECHAT = 'lynchrrr';
   const $ = id => document.getElementById(id);
   const U = DATA.UNITS, B = DATA.BUILDINGS, TECH = DATA.TECHS;
@@ -2344,6 +2344,8 @@ var UI = (function () {
     return near;
   }
   function powerText(f, myPower) {
+    const rank = GAME.greatPowerRank(f);
+    if (rank) return `<span class="${rank === '方兴' ? 'note' : 'neg'}">${rank}</span>`;
     const ratio = GAME.totalPower(f) / (myPower + 1);
     return ratio > 1.5 ? '<span class="neg">远胜我</span>' : ratio > 1 ? '略胜我' :
       ratio > 0.5 ? '略逊' : '<span class="pos">弱小</span>';
@@ -2511,14 +2513,16 @@ var UI = (function () {
     const choices = [['war', '交战中'], ['allies', '盟友'], ['neighbors', '邻国'], ['all', '全部']];
     const rows = list.map(f => {
       const r = GAME.getRel(P(), f), cities = GAME.citiesOf(f).length;
+      const great = GAME.greatPowerRank(f) ? '<span class="chip red" title="列强">强</span>' : '';
       const name = `<button type="button" class="record-link"><b>${esc(facName(f))}</b></button>` +
+        (great && ' ' + great) +
         (GAME.leagueMember(f) ? ' <span class="chip red">合纵</span>' : '') +
         (r.marriage ? ' <span class="chip">姻亲</span>' : '');
       const relation = relText(f), power = powerText(f, myPower), opinion = opinionText(r), tribute = tributeText(r);
       const accords = pactLines(P(), f);
       if (phone.matches) return `<article class="ledger-entry" data-nation="${f}">
         <button type="button" class="ledger-link nation-entry" aria-label="${esc(facName(f))}">${facSeal(f)}<span class="nation-entry-info">
-          <span class="ledger-head"><strong>${esc(facName(f))}</strong><span class="ledger-state ${r.war ? 'neg' : ''}">${relation}</span></span>
+          <span class="ledger-head"><strong>${esc(facName(f))} ${great}</strong><span class="ledger-state ${r.war ? 'neg' : ''}">${relation}</span></span>
           <span class="ledger-meta">${GAME.leagueMember(f) ? '<span class="neg">合纵</span>' : ''}${r.marriage ? '<span>姻亲</span>' : ''}
             <span>好感 ${sgn(Math.round(r.op))}</span><span>${cities} 城</span><span>国力 ${power}</span>${accords.map(a => `<span>${esc(a)}</span>`).join('')}</span></span></button></article>`;
       return `<tr class="card-link" data-nation="${f}"><td>${facSeal(f)}</td><td>${name}</td><td>${cities}</td><td>${power}</td><td>${opinion}</td>

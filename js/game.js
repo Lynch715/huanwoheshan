@@ -710,7 +710,10 @@ var GAME = (function () {
     }
   }
   function vassalLord(f) {
-    return f !== S.player && f !== 'rebel' && S.rel[relKey(S.player, f)]?.vassal?.lord === S.player ? S.player : null;
+    if (f === S.player || f === 'rebel') return null;
+    if (S.rel[relKey(S.player, f)]?.vassal?.lord === S.player) return S.player;
+    return S.flags.greatPowers && Object.keys(S.flags.greatPowers).find(lord => lord !== f &&
+      S.rel[relKey(lord, f)]?.vassal?.lord === lord) || null;
   }
   function endVassalage(r) {
     r.vassal = null;
@@ -805,7 +808,7 @@ var GAME = (function () {
       else if (fac(S.player).met[a] && fac(S.player).met[b]) log(`【${fac(a).name}】与【${fac(b).name}】开战。`, 'world', null, nearPlayer(a) || nearPlayer(b));
     }
     // 藩属从王师出征；同奉一主的诸国不因敌方旧盟倒戈。
-    if (a === S.player) for (const f in S.factions) {
+    if (a === S.player || powerState(a)) for (const f in S.factions) {
       if (f !== b && fac(f).alive && vassalLord(f) === a) declareWar(f, b, false, true);
     }
     const lord = vassalLord(a);
@@ -896,7 +899,7 @@ var GAME = (function () {
     const rules = difficultyRules().coalition;
     const rank = 1 + Object.values(S.factions).filter(F => F.alive && F.id !== p && !F.rebel && totalPower(F.id) > power).length;
     const cityCount = Math.max(1, S.cities.filter(c => c.f).length);
-    const share = (owned.length + S.cities.filter(c => c.f && vassalLord(c.f)).length * DATA.VASSAL.share) / cityCount;
+    const share = (owned.length + S.cities.filter(c => c.f && vassalLord(c.f) === p).length * DATA.VASSAL.share) / cityCount;
     const recent = owned.filter(c => c.recentCapture?.from && c.recentCapture.from !== 'rebel' &&
       c.recentCapture.from !== p && !coalitionDue(c.recentCapture.t + 8)).length;
     const parts = { share, rank: rank === 1 ? 0.04 : rank <= 3 ? 0.02 : 0,
@@ -916,7 +919,7 @@ var GAME = (function () {
     if (r.war || r.ally || r.op >= opinion || peacePledges(f, p).length || marriageProtects(f)) return false;
     if (marriageRecent(f, DATA.MARRIAGE.influence) &&
         playerThreat().score < difficultyRules().coalition.threat + DATA.MARRIAGE.threat) return false;
-    return Object.values(S.factions).filter(other => other.alive && !other.rebel &&
+    return greatPowerPhase(f) === 'peak' || Object.values(S.factions).filter(other => other.alive && !other.rebel &&
       other.id !== f && other.id !== p && atWar(f, other.id)).length < 2;
   }
   function leagueMember(f) { return S.flags.league?.members.includes(f) ?? false; }
@@ -997,7 +1000,8 @@ var GAME = (function () {
     const ready = candidates.filter(f => record[f]?.asked != null &&
       coalitionDue(record[f].joinAt ?? record[f].asked + (record[f].ready ? 1 : 2)));
     if (ready.length >= 2) {
-      ready.sort((a, b) => powers.get(b) - powers.get(a));
+      const weight = f => powers.get(f) * (greatPowerPhase(f) === 'peak' ? 1.35 : 1);
+      ready.sort((a, b) => weight(b) - weight(a));
       const members = ready.slice(0, rules.waveMax), leader = members[0], delay = threat.level === 3 ? 1 : 2;
       S.flags.league = { leader, members, stage: 'ally', t: S.T + delay, cool: leagueWave?.cool ?? null };
       for (const f of candidates) if (record[f]) record[f] = { gifts: record[f].gifts };
@@ -1443,6 +1447,8 @@ var GAME = (function () {
       const k = difficultyRules().aiYield;
       res.prod = Math.round(res.prod * k); res.gold = Math.round(res.gold * k);
     }
+    const rise = greatPowerStrength(f);
+    if (rise) for (const key of ['food', 'prod', 'gold']) res[key] = Math.round(res[key] * (1 + (DATA.GREAT_POWERS[f].bonuses[key] - 1) * rise));
     const occupation = occupationPressure(c);
     if (occupation) {
       const multiplier = 1 - difficultyRules().occupation.production * occupation;
@@ -1500,7 +1506,7 @@ var GAME = (function () {
   function growthTh(c) {
     return (10 + c.pop * 5) * (1 - Math.min(0.5, techFx(c.f).growth || 0)) * (1 - (cityRoleFx(c).growth || 0));
   }
-  function garrisonCap(c) { return 4 + Math.floor(c.pop / 4) + cityTier(c).garrison + (cityRoleFx(c).garrison || 0); }
+  function garrisonCap(c) { return 4 + Math.floor(c.pop / 4) + cityTier(c).garrison + (cityRoleFx(c).garrison || 0) + Math.floor(greatPowerBonus(c.f, 'garrison')); }
   function supplyMultiplier(f) { return 1 - Math.min(0.6, techFx(f).supply || 0); }
   function armyUpkeep(a, units = a.units, foodMul = supplyMultiplier(a.f), total = { gold: 0, food: 0 }) {
     const front = typeof COURT !== 'undefined' && COURT.frontArmy(a);
@@ -1629,7 +1635,8 @@ var GAME = (function () {
     const F = fac(c.f);
     for (const id in U) {
       const u = U[id];
-      if (u.home && (c.origF ?? c.f) !== u.home && !(id === 'mongol_keshig' && mongolCampaign(c.f))) continue;
+      if (u.home && (c.origF ?? c.f) !== u.home && !(id === 'mongol_keshig' && mongolCampaign(c.f)) &&
+          !(u.home === c.f && greatPowerStrength(c.f) > 0 && DATA.GREAT_POWERS[c.f].foreignRecruit)) continue;
       if (u.tech && !hasTech(c.f, u.tech)) continue;
       if (id === 'elite' || u.upgradeOnly || (u.only && c.f !== u.only)) continue;
       if (u.nomad && !DATA.NOMAD[F.culture]) continue;
@@ -1902,12 +1909,323 @@ var GAME = (function () {
     a.prog = 0; a.progTo = null; a.progFrac = 0;
   }
   function clearSentry(a) { a.sentry = false; a.fortT = null; }
+
+  // 列强以季为刻，开疆、藩属与补兵共用存档中的国势状态。
+  const powerRules = DATA.GREAT_POWER_RULES;
+  const powers = DATA.GREAT_POWERS;
+  const powerState = f => S?.flags.greatPowers?.[f];
+  const historicalFigure = name => S.generals.find(g => g.hist && g.name === name);
+  function greatPowerPhase(f) {
+    const state = powerState(f);
+    if (!state) return null;
+    if (!fac(f).alive) return 'fallen';
+    if (state.declineAt != null || S.year >= powers[f].decline) return 'decline';
+    return S.year >= powers[f].peak[0] && S.year < powers[f].peak[1] ? 'peak' : 'rise';
+  }
+  function greatPowerStrength(f) {
+    const row = powerState(f);
+    if (!row || f === S.player || !fac(f).alive) return 0;
+    if (row.declineAt != null) return clamp(1 - (S.T - row.declineAt) / powerRules.fadeSeasons, 0, 1);
+    return greatPowerPhase(f) === 'peak' ? 1 : S.year < powers[f].peak[0] ? 0.5 : 0;
+  }
+  function greatPowerBonus(f, key) {
+    const strength = greatPowerStrength(f);
+    return strength ? strength * powers[f].bonuses[key] : 0;
+  }
+  function greatPowerCommand(f, id) {
+    const bonus = greatPowerBonus(f, 'leader'), g = bonus && gen(id);
+    return g?.status === 'army' && g.f === f && powers[f].leaders.some(([name, start, end]) =>
+      g.name === name && S.year >= start && S.year <= end) ? 1 + bonus : 1;
+  }
+  function greatPowerRank(f) {
+    const phase = greatPowerPhase(f);
+    if (phase === 'rise') return '方兴';
+    if (phase !== 'peak') return null;
+    const seats = citiesOf(f).length;
+    const field = S.armies.reduce((n, a) => n + (a.f === f && a.frontier == null ? sumStr(a.units) : 0), 0);
+    return seats >= 16 && field >= 26000 ? '鼎盛' : seats >= 8 && field >= 12000 ? '强盛' : '方兴';
+  }
+  function powerCityLimit(f) {
+    const rule = powers[f];
+    return powerState(f)?.declineAt != null ? rule.maxCities : (rule.campaignSize.findLast(([year]) => S.year >= year)?.[1] ?? rule.maxCities);
+  }
+  function greatPowerBlocks(c, f, mode) {
+    if (!c || c.f === f || f === S.player) return false;
+    const defender = powers[c.f];
+    if (mode !== 'battle' && defender && S.year < defender.protectUntil && (c.cap || defender.core.includes(c.name))) return true;
+    if (S.year < powerRules.capitalUntil && c.cap &&
+        (powerState(c.f) || mongolCampaign(c.f)) && (powerState(f) || mongolCampaign(f))) return true;
+    const row = powerState(f);
+    if (!row) return false;
+    if (citiesOf(f).length >= powerCityLimit(f)) return true;
+    if (row.declineAt != null) return false;
+    if (greatPowerPhase(f) === 'rise' && c.origF !== f && c.origF !== powers[f].targets[0] && c.f !== S.player) return true;
+    return mode !== 'diplomacy' && c.f !== S.player && row.captureAt != null && !coalitionDue(row.captureAt + powerRules.captureInterval);
+  }
+  function beginPowerDecline(f, at = S.T) {
+    const row = powerState(f);
+    if (!row || row.declineAt != null) return;
+    row.declineAt = at;
+    row.front = null;
+    log(`${fac(f).name}盛势渐歇，诸军收锋。`, 'world');
+  }
+  const powerOfficeStatuses = ['idle', 'army', 'gov', 'court'];
+  function powerLeader(f, [name, first, last]) {
+    if (S.year < first || S.year > last) return null;
+    const g = historicalFigure(name);
+    return g?.f === f && powerOfficeStatuses.includes(g.status) ? g : null;
+  }
+  function powerHasLeadership(rule, row) {
+    const f = rule.id;
+    const incumbent = gen(row.leaderId);
+    let successor = null;
+    for (const [name, first, last] of rule.leaders) {
+      const g = historicalFigure(name);
+      if (g?.f !== f || S.year > last || S.year < Math.min(first, g.avail)) continue;
+      const available = powerOfficeStatuses.includes(g.status);
+      // 遭俘仍保有名位的只限已经主事的首领。
+      if (g === incumbent && (available || g.status === 'captive')) return true;
+      if (available) successor ??= g;
+    }
+    row.leaderId = successor?.id ?? null;
+    return !!successor || S.generals.some(g => g.f === f && g.zheng >= 75 && g.tong >= 65 &&
+      powerOfficeStatuses.includes(g.status));
+  }
+  function powerLeaderTransfer(rule) {
+    for (const [name, first, last, origin] of rule.leaders) {
+      if (!origin || S.year < first || S.year > last) continue;
+      const g = historicalFigure(name);
+      if (g?.f !== origin || origin === S.player || !['idle', 'army', 'gov', 'court'].includes(g.status)) continue;
+      unassign(g.id);
+      g.f = rule.id;
+    }
+  }
+  function powerSpawn(rule, base, size, leader, reservedTile) {
+    const f = rule.id;
+    const tile = GEO.ring(base.tile, 4).find(t => t !== reservedTile && !GEO.isWater(t) && !armyAt(t) &&
+      (cityAt(t)?.f === f || !cityAt(t) && tileOwner(t) === f));
+    if (tile == null) return null;
+    const g = leader && availableIdle(leader) && !(leader.wound > 0) ? leader : null;
+    const units = Array.from({ length: size }, (_, i) => mkUnit(rule.troops[i % rule.troops.length]));
+    const a = createArmyRaw(f, tile, units, g?.id ?? null, base.name + '分军');
+    a.morale = moraleCap(f);
+    return a;
+  }
+  function risePower(rule) {
+    const f = rule.id, F = fac(f);
+    if (f === S.player) return;
+    let seats = citiesOf(f);
+    if (!seats.length) {
+      const c = S.cities.find(c => rule.core.includes(c.name) && c.f && c.f !== S.player && !steppeProtected(c) && !greatPowerBlocks(c, f));
+      if (!c || !captureCity(c, f)) return;
+      F.alive = true;
+      setCapital(c);
+      seats = [c];
+    }
+    const row = (S.flags.greatPowers ||= {})[f] = { peakCities: seats.length, declineAt: null, seenBorder: false, front: null, leaderId: null };
+    const base = seats.find(c => c.cap) || seats[0];
+    powerLeaderTransfer(rule);
+    if (!base.cap) setCapital(base);
+    if (seats.length <= 2) {
+      base.loyalty = Math.max(65, base.loyalty);
+      base.unrest = Math.min(10, base.unrest);
+      base.wall = Math.max(base.wall, Math.round(maxWall(base) * .75));
+    }
+    const small = seats.length <= 2;
+    F.gold += small ? 260 * seats.length : 0;
+    F.food += small ? 240 * seats.length : 0;
+    const leaders = rule.leaders.map(entry => powerLeader(f, entry)).filter(Boolean);
+    const raised = small ? 2 : greatPowerPhase(f) === 'peak' ? 2 : 0;
+    for (let i = 0; i < raised; i++) powerSpawn(rule, base, small && greatPowerPhase(f) === 'rise' ? 4 : 7, leaders[i]);
+    for (const g of leaders) if (g.status === 'gov') {
+      const a = S.armies.find(a => a.f === f && a.gen == null);
+      if (a) setArmyGeneral(a.id, g.id);
+    }
+    const leader = historicalFigure(rule.leaders[0][0]);
+    meet(S.player, f, true);
+    log(`${rule.title}兴兵立势，自此列于诸强。`, 'world');
+    if (S.player === 'song') S.pending.push({ ev: 'greatPowerRise', from: f, gen: leader?.id });
+    return row;
+  }
+  function greatPowerCapture(old, f, c, byArmy) {
+    const loser = powerState(old);
+    if (loser && (f === S.player || powers[f] || mongolCampaign(f)) && atWar(old, f) &&
+        citiesOf(old).length * 2 < loser.peakCities) beginPowerDecline(old);
+    const row = powerState(f);
+    if (!row) return;
+    const seats = citiesOf(f);
+    row.peakCities = Math.max(row.peakCities, seats.length);
+    if (!greatPowerStrength(f) || f === S.player) return;
+    const rule = powers[f];
+    if (c.f !== old && old !== 'rebel' && byArmy) row.captureAt = S.T;
+    const guard = Math.floor(greatPowerBonus(f, 'garrison'));
+    for (let i = 0; i < guard; i++) c.garrison.push(mkUnit(rule.troops[i + 1], 80));
+    if (guard) recordUnits(c);
+    if (byArmy && S.armies.filter(a => a.f === f && a.frontier == null).length < powerArmyLimit(f, seats.length)) {
+      // 攻城军在易主结算返回后才入城，分军先从城外空格起营。
+      for (let i = 0; i < Math.floor(greatPowerBonus(f, 'reserve')); i++) powerSpawn(rule, c, 5, null, c.tile);
+    }
+  }
+  function greatPowerFront(f) {
+    const row = powerState(f);
+    return row?.front && greatPowerPhase(f) === 'peak' && atWar(f, row.front) ? row.front : null;
+  }
+  function powerArmyLimit(f, count) { return 2 + Math.ceil(count / 2) + Math.floor(greatPowerBonus(f, 'armies')); }
+  function powerDiplomacy(rule, row, seats, borders) {
+    const f = rule.id;
+    for (const rival of rule.targets) if (vassalLord(rival) === f) {
+      const r = getRel(f, rival), vassal = citiesOf(rival);
+      if (coalitionDue(r.vassal.since + powerRules.annexSeasons) && vassal.length * 3 < seats.length &&
+          seats.length + vassal.length <= powerCityLimit(f) && !vassal.some(c => greatPowerBlocks(c, f, 'diplomacy'))) {
+        annexVassalTo(rival, f);
+        seats = citiesOf(f);
+        row.peakCities = Math.max(row.peakCities, seats.length);
+      }
+    }
+    if (seats.length >= powerCityLimit(f)) { row.front = null; return; }
+    const front = row.front;
+    if (front && atWar(f, front) && S.cities.some(c => c.f === front &&
+        (rule.targets.includes(front) || rule.targets.includes(c.origF)) && !greatPowerBlocks(c, f, 'diplomacy') &&
+        !steppeProtected(c) && (borders.has(front) || seats.some(own => GEO.dist(own.tile, c.tile) <= 10)))) return;
+    for (const target of rule.targets) {
+      // 原目标已被第三国占取时，仍可争夺故地；不据此撕毁宋约。
+      const claims = S.cities.filter(c => (c.f === target || c.origF === target) && c.f && c.f !== f && !greatPowerBlocks(c, f, 'diplomacy') &&
+        !steppeProtected(c) && (borders.has(c.f) || seats.some(own => GEO.dist(own.tile, c.tile) <= 10)));
+      const heirs = new Set([target, ...claims.map(c => c.f)]);
+      for (const rival of heirs) {
+        if (rival === S.player || rival === 'rebel' || !fac(rival)?.alive || vassalLord(rival) === f || vassalLord(f) === rival || !claims.some(c => c.f === rival)) continue;
+        const r = getRel(f, rival);
+        if (borders.has(rival) && rival === target && !vassalLord(rival) && !greatPowerPhase(rival) &&
+            citiesOf(rival).length * 3 < seats.length && r.op >= 0) {
+          sealVassalage(rival, f);
+          continue;
+        }
+        if (r.war) { row.front = rival; return; }
+        if (r.ally || peacePledges(f, rival).length || vassalLord(rival)) continue;
+        declareWar(f, rival, true);
+        row.front = rival;
+        return;
+      }
+    }
+    row.front = null;
+  }
+  function powerMuster(rule, row, seats, near, strengths) {
+    const f = rule.id, strength = greatPowerStrength(f), F = fac(f);
+    const share = near ? powerRules.borderShare : powerRules.remoteShare;
+    const { gold = 0, governance = 0, food = 0 } = F.income;
+    const sustain = 500 * Math.max(0, Math.min((gold - governance) / 3, food / 2.5));
+    const target = Math.max(sustain, strengths[S.player] * share * powerRules.difficulty[S.difficulty]);
+    const own = S.armies.filter(a => a.f === f && a.frontier == null);
+    const actual = own.reduce((n, a) => n + sumStr(a.units), 0);
+    let budget = Math.floor(Math.min(rule.bonuses.muster * strength, Math.max(0, target - actual)) / 5);
+    if (budget <= 0) return;
+    const front = row.front ? citiesOf(row.front) : citiesOf(S.player);
+    const distances = new Map(seats.map(c => [c, front.reduce((n, o) => Math.min(n, GEO.dist(c.tile, o.tile)), Infinity)]));
+    const bases = seats.slice().sort((a, b) => distances.get(a) - distances.get(b) || a.id - b.id);
+    const before = budget;
+    for (const a of own) {
+      if (budget <= 0) break;
+      if (a.supplySince != null || tileOwner(a.tile) !== f && cityAt(a.tile)?.f !== f) continue;
+      let joined = 0;
+      for (const u of a.units) {
+        const amount = Math.min(100 - u.s, budget);
+        if (amount <= 0 || u.training) continue;
+        refillUnit(u, u.s + amount);
+        budget -= amount;
+        joined += amount;
+      }
+      while (budget >= 100 && a.units.length < armyCap(a)) {
+        a.units.push(mkUnit(rule.troops[a.units.length % rule.troops.length]));
+        budget -= 100;
+        joined += 100;
+      }
+      if (joined) { a.morale = Math.min(moraleCap(f), a.morale + 12 * strength); recordUnits(a); }
+    }
+    const available = rule.leaders.map(entry => powerLeader(f, entry)).filter(g => g && availableIdle(g));
+    for (const base of bases) {
+      if (budget < 300 || own.length >= powerArmyLimit(f, seats.length)) break;
+      const n = Math.min(7, Math.floor(budget / 100));
+      const a = powerSpawn(rule, base, n, available[0]);
+      if (a) { own.push(a); budget -= n * 100; available.shift(); }
+    }
+    // 征募所发军饷随实际募得人丁给付；征发余粮只补新军一期所用。
+    const raised = (before - budget) / 100;
+    F.gold += raised * 13;
+    F.food += raised * 7;
+  }
+  function greatPowersTurn() {
+    const eligible = Object.values(powers).filter(rule => S.year >= rule.rise && rule.id !== S.player);
+    if (!eligible.length) return;
+    const borders = playerBorders(), strengths = Object.create(null);
+    strengths[S.player] = S.armies.reduce((n, a) => n + (a.f === S.player && a.frontier == null ? sumStr(a.units) : 0), 0);
+    for (const rule of eligible) {
+      const f = rule.id;
+      const row = powerState(f) || (S.year <= rule.peak[1] ? risePower(rule) : null);
+      if (!row || !fac(f).alive) continue;
+      const seats = citiesOf(f), near = borders.has(f);
+      row.peakCities = Math.max(row.peakCities, seats.length);
+      if (S.year >= rule.decline) beginPowerDecline(f);
+      let phase = greatPowerPhase(f);
+      if (phase === 'rise' || phase === 'peak') {
+        if (powerHasLeadership(rule, row)) row.noLeaderAt = null;
+        else if (phase === 'peak') {
+          row.noLeaderAt ??= S.T;
+          if (coalitionDue(row.noLeaderAt + 8)) {
+            beginPowerDecline(f);
+            phase = 'decline';
+          }
+        }
+      }
+      if (near && !row.seenBorder) {
+        row.seenBorder = true;
+        meet(S.player, f, true);
+        if (S.player === 'song' && !atWar(S.player, f) && greatPowerStrength(f) > 0) S.pending.push({ ev: 'greatPowerBorder', from: f });
+      }
+      if (phase === 'peak') {
+        const nearPowers = landBorders(seats, new Set([f]));
+        powerDiplomacy(rule, row, seats, nearPowers);
+      }
+      if (phase === 'peak' || phase === 'rise' && S.year >= rule.musterFrom) powerMuster(rule, row, citiesOf(f), near, strengths);
+    }
+  }
+  function greatPowerBorderOrder(f, friendly) {
+    if (!powerState(f) || !fac(f).alive || atWar(S.player, f)) return false;
+    const r = getRel(S.player, f);
+    if (friendly) {
+      r.op = clamp(r.op + 18, -100, 100);
+      r.truce = Math.max(r.truce, powerRules.borderTruce);
+      honorLeagueTruce(S.player, f);
+    } else {
+      r.op = clamp(r.op - 12, -100, 100);
+      for (const c of citiesOf(S.player)) if (landBorders([c], new Set([S.player])).has(f)) c.wall = Math.min(maxWall(c), c.wall + 40);
+    }
+    return true;
+  }
+  function migrateGreatPowers() {
+    if (!S.flags.greatPowers) {
+      const states = S.flags.greatPowers = {};
+      const border = playerBorders();
+      const year = S.year + S.doy / 360;
+      for (const rule of Object.values(powers)) if (S.year >= rule.rise) {
+        states[rule.id] = { peakCities: citiesOf(rule.id).length,
+          declineAt: S.year >= rule.decline ? S.T - (year - rule.decline) * 4 : null, seenBorder: border.has(rule.id), front: null };
+      }
+    }
+    for (const [f, row] of Object.entries(S.flags.greatPowers)) {
+      if (row.leaderId !== undefined) continue;
+      // 旧档仅补最先符合当年任期的首领，不能将其次的俘虏追认为已接任。
+      const term = powers[f]?.leaders.find(([, first, last]) => S.year >= first && S.year <= last);
+      const g = term && historicalFigure(term[0]);
+      row.leaderId = g?.f === f && (powerOfficeStatuses.includes(g.status) || g.status === 'captive') ? g.id : null;
+    }
+  }
+
   function mongolCampaign(f) {
     return f === 'mongol' && fac(f)?.alive && fac(f).mongolBoost && S.year >= DATA.MONGOL_RISE.start && S.year <= DATA.MONGOL_RISE.end;
   }
-  function moraleCap(f) { return 100 + (mongolCampaign(f) ? DATA.MONGOL_RISE.morale : 0); }
-  function siegeDamage(f) { return 1 + (mongolCampaign(f) ? DATA.MONGOL_RISE.wallDamage : 0); }
-  function campaignOffense(f) { return mongolCampaign(f) ? difficultyRules().mongolOffense : 1; }
+  function moraleCap(f) { return 100 + (mongolCampaign(f) ? DATA.MONGOL_RISE.morale : greatPowerBonus(f, 'morale')); }
+  function siegeDamage(f) { return 1 + (mongolCampaign(f) ? DATA.MONGOL_RISE.wallDamage : greatPowerBonus(f, 'siege')); }
+  function campaignOffense(f) { return mongolCampaign(f) ? difficultyRules().mongolOffense : 1 + greatPowerBonus(f, 'offense'); }
   function steppeProtected(c) {
     const rule = DATA.MONGOL_RISE;
     return S.year < rule.start && !!c && (rule.tribes.includes(c.origF) && rule.tribes.includes(c.f) ||
@@ -1924,7 +2242,7 @@ var GAME = (function () {
     if (record) rec({ k: 'new', id: a.id, f, tile, gen: genId, n: units.length, str: sumStr(units) });
     return a;
   }
-  function armyCap(a) { return capFor(a.gen); }
+  function armyCap(a) { return capFor(a.gen) + Math.floor(greatPowerBonus(a.f, 'camps')); }
   function capFor(genId) { const g = gen(genId); return g ? g.tong < 50 ? 3 : Math.min(10, 4 + Math.floor(g.tong / 20)) : 4; }
   function weakCommand(g) { return g && g.tong < 50 ? 1 - (50 - g.tong) / 200 : 1; }
   const commandBattleSkills = new Set(['撼山', '大汗', '骁勇', '坚守', '守险', '攻城', '水战', '铁骑', '神射']);
@@ -1965,6 +2283,7 @@ var GAME = (function () {
     for (const u of a.units) if (DATA.unitBase(u.t) !== 'navy') mv = Math.min(mv, U[u.t].mv);
     if (mv !== 99 && mongolCampaign(a.f) && a.f !== S.player) mv += DATA.MONGOL_RISE.march;
     if (mv === 99) mv = 6;
+    mv += greatPowerBonus(a.f, 'march');
     mv += techFx(a.f).landMP || 0;
     if (northStart(a.f)) {
       const { northMarch, northMarchEnd } = difficultyRules().command;
@@ -2000,7 +2319,7 @@ var GAME = (function () {
       const to = route[i], o = armyAt(to);
       const valid = GEO.NBR[from]?.includes(to);
       const foe = valid && marchFoe(f, to, o);
-      if (foe && !passing && atWar(f, foe) && (f === S.player || !steppeProtected(cityAt(to)))) return { kind: 'attack', to, foe };
+      if (foe && !passing && atWar(f, foe) && (f === S.player || !steppeProtected(cityAt(to)) && !greatPowerBlocks(cityAt(to), f, 'battle'))) return { kind: 'attack', to, foe };
       if (!valid || foe || !canEnter(f, to, a)) return { kind: passing ? 'wait' : 'blocked' };
       cost += moveCost(a, from, to);
       if (!o || o === a) return { kind: passing ? 'pass' : 'move', to, end: i, cost };
@@ -2356,6 +2675,7 @@ var GAME = (function () {
     p *= (0.55 + 0.45 * clamp(morale, 0, moraleCap(f)) / 100) * weakCommand(gen(side.gen));
     if (f !== S.player && f !== 'rebel') p *= difficultyRules().aiBattle;
     if (role === 'att') p *= campaignOffense(f);
+    p *= greatPowerCommand(f, side.gen);
     return { p, siegeP };
   }
   // 双方战力（不含随机、不修改状态）
@@ -2534,7 +2854,7 @@ var GAME = (function () {
   }
   function attack(a, tile, opts) {
     opts = opts || {};
-    if (a.f !== S.player && steppeProtected(cityAt(tile))) return null;
+    if (a.f !== S.player && (steppeProtected(cityAt(tile)) || greatPowerBlocks(cityAt(tile), a.f, 'battle'))) return null;
     if (a.sentry) clearSentry(a);
     const M = opts.mods || {};
     const B = battleSides(a, tile, M);
@@ -2710,14 +3030,15 @@ var GAME = (function () {
     if (c && c.f === defF && (a.units.length || manual?.capturesCity)) {
       const stillDef = (armyAt(tile) && armyAt(tile).f === defF) || c.garrison.length > 0;
       if (forces ? manual.capturesCity : !stillDef && (c.wall <= maxWall(c) * 0.4 || r > 0.65)) {
-        rep.result = '城破';
-        rep.captured = c.name;
-        captureCity(c, a.f, a.units.length ? a : null, rep);
-        if (a.units.length) a.tile = tile;
-        if (forces) {
-          rep.after.d = 0;
-          if (rep.unitStrength) rep.unitStrength.after.d = {};
-        }
+        if (captureCity(c, a.f, a.units.length ? a : null, rep)) {
+          rep.result = '城破';
+          rep.captured = c.name;
+          if (a.units.length) a.tile = tile;
+          if (forces) {
+            rep.after.d = 0;
+            if (rep.unitStrength) rep.unitStrength.after.d = {};
+          }
+        } else rep.result = '守城未下';
       } else if (!stillDef) {
         rep.result = rep.allies.d.some(force => force.entered && force.after > 0)
           ? '守方本部覆没，援军守住城池' : '守军尽没，城墙尚坚';
@@ -3330,7 +3651,7 @@ var GAME = (function () {
     if (g.f === S.player) log(`${g.name}${why}。`, why === '阵亡' ? 'war' : 'info');
   }
   function captureCity(c, f, byArmy, rep) {
-    if (c.f !== f && f !== S.player && steppeProtected(c)) return false;
+    if (c.f !== f && f !== S.player && (steppeProtected(c) || greatPowerBlocks(c, f))) return false;
     const old = c.f, F_old = fac(old), F_new = fac(f);
     const hostileCapital = f === S.player && old !== 'rebel' && old !== f && c.cap;
     const wasCap = c.cap;
@@ -3412,6 +3733,7 @@ var GAME = (function () {
     else if (hostileCapital) conquestOpinion();
     if (f === 'song') EVENTS.erShengReach();
     if (old === S.player || f === S.player) checkVictory();
+    if (old !== f) greatPowerCapture(old, f, c, byArmy);
     if (old !== f && mongolCampaign(f) && byArmy) {
       const rule = DATA.MONGOL_RISE;
       if (f !== S.player) F_new.mongolCaptureT = S.T;
@@ -4064,26 +4386,29 @@ var GAME = (function () {
     if (!terms?.ok) return terms || { ok: false, msg: '此邦不可册封。' };
     return sealVassalage(f);
   }
-  function sealVassalage(f) {
-    const p = S.player, r = getRel(p, f);
+  function sealVassalage(f, p = S.player) {
+    const r = getRel(p, f);
     if (r.war) makePeace(p, f);
     if (leagueMember(f)) leaveLeague(f);
     r.vassal = { lord: p, since: S.T };
     r.ally = true;
     delete r.coalitionAlly;
     S._playerThreat = null;
-    const msg = `【${fac(f).name}】受册为藩，奉诏输贡。`;
-    log(msg, 'dip');
+    const msg = p === S.player ? `【${fac(f).name}】受册为藩，奉诏输贡。` : `【${fac(f).name}】受【${fac(p).name}】招抚，称藩输贡。`;
+    log(msg, p === S.player ? 'dip' : 'world');
     return { ok: true, msg };
   }
   function canAnnexVassal(f) {
-    if (!fac(f)?.alive || !vassalLord(f)) return false;
+    if (!fac(f)?.alive || vassalLord(f) !== S.player) return false;
     const r = getRel(S.player, f);
     return !r.war && coalitionDue(r.vassal.since + DATA.VASSAL.annexSeasons) && r.op >= DATA.VASSAL.annexOpinion;
   }
   function annexVassal(f) {
     if (!canAnnexVassal(f)) return false;
-    const p = S.player, seats = citiesOf(f);
+    return annexVassalTo(f, S.player);
+  }
+  function annexVassalTo(f, p) {
+    const seats = citiesOf(f);
     for (const c of seats) {
       if (c.governor != null) unassign(c.governor);
       rec({ k: 'cap', city: c.id, from: f, to: p });
@@ -4097,22 +4422,24 @@ var GAME = (function () {
     for (const c of S.cities) c.trade = c.trade.filter(t => !atWar(c.f, city(t).f));
     factionDies(f, null, true);
     S._playerThreat = null;
-    log(`【${fac(f).name}】纳土归附，${seats.length} 城编入版籍。`, 'big');
+    if (p === S.player) log(`【${fac(f).name}】纳土归附，${seats.length} 城编入版籍。`, 'big');
+    else log(`${fac(p).name}并吞${fac(f).name}，${seats.length} 城悉入其版图。`, 'world');
     updateVisibility();
     checkVictory();
     return true;
   }
   function payVassalTributes() {
-    const e = E(), lord = fac(S.player);
+    const e = E();
     let received = false;
     for (const F of Object.values(S.factions)) {
-      if (!F.alive || !vassalLord(F.id)) continue;
+      const lord = F.alive && fac(vassalLord(F.id));
+      if (!lord?.alive) continue;
       const amt = Math.min(Math.max(0, F.gold), (F.income.gold || 0) * DATA.VASSAL.tribute * e);
       F.gold -= amt;
       lord.gold += amt;
       F.income.trib -= amt / e;
       lord.income.trib += amt / e;
-      if (amt > 0) received = true;
+      if (amt > 0 && lord.id === S.player) received = true;
     }
     if (received) rec({ k: 'sound', cue: 'coin' });
   }
@@ -4121,7 +4448,7 @@ var GAME = (function () {
     const recent = S.flags.songDefeats.filter(t => !coalitionDue(t + 2)).length;
     for (const F of Object.values(S.factions)) {
       const f = F.id;
-      if (!F.alive || !vassalLord(f)) continue;
+      if (!F.alive || vassalLord(f) !== p) continue;
       const r = getRel(p, f), tribute = r.trib;
       if (league?.stage === 'war' && recent >= rules.defeats && r.op < 10 &&
           tribute?.from === f && tribute.to === p && tribute.amt > (F.income.gold || 0) * rules.extra &&
@@ -4736,6 +5063,7 @@ var GAME = (function () {
     coalitionTurn();
     marriageTurn();
     EVENTS.turn();
+    if (S.newSeason) greatPowersTurn();
     if (typeof COURT !== 'undefined') COURT.turn();
     sweepItemTransfers();
     updateVisibility();
@@ -4927,6 +5255,7 @@ var GAME = (function () {
       S.court.commandReleased ??= false;
       if (S.court.genEmp) COURT.updateEmperorArt(S.court.genEmp, S.year);
     }
+    migrateGreatPowers();
     updateVisibility();
     emit('change');
     return S;
@@ -4941,6 +5270,7 @@ var GAME = (function () {
     frontierAt, foundationOrder, orderFoundation, campSpoils, resolveCampSpoils,
     cityTier, cityRoleFx, setCapital, buildingCount, buildingFull, buildingCost, demolishBuilding, tierUpgrade, canUpgradeCity, queueTier, roleTime, setCityRole,
     workOptions, workCost, queueWork, hostReward, bribeTerms, bribeGeneral, borderMarketOpen, moraleCap, siegeDamage, campaignOffense, mongolCampaign, steppeProtected, woundGeneral,
+    greatPowerPhase, greatPowerRank, greatPowerBonus, greatPowerCommand, greatPowerBlocks, greatPowerFront, greatPowerBorderOrder,
     buildOptions, unitOptions, unitCost, canAffordUnit, queueUnit, queueElite, eliteInfo, queueBuilding, dequeue, hurry, hurryCost,
     upgradeInfo, queueUpgrade, trainingArmy, unitRank, primaryType,
     createArmyRaw, formArmy, transferToArmy, transferToCity, disband, dismissUnits, dismissalReason, dismissalInfo, enemyAdjacent, armyUpkeep, factionUpkeep, mergeInfo, mergeArmies, setSentry, fortified, armyCap, capFor, armyName, armyMP, canSail, findPath, routeStep, advance, moveArmyTo, attack, mkUnit,
