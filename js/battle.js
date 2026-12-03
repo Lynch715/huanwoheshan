@@ -234,7 +234,7 @@ var TACTIC = (function () {
     const el = overlay(`<header class="field-header">
       <div class="thead"><div class="tg">${seal(st.facs[0])}<div><b>${esc(armyTitles[0])}</b><div class="mbar"><i id="m0"></i></div></div></div>
       <b class="tround" id="tround">布阵</b>
-      <div class="tg r"><div><b>${esc(armyTitles[1])}</b><div class="mbar red"><i id="m1"></i></div></div>${seal(st.facs[1])}</div></div>
+      <div class="tg r"><div><div class="field-defender-name"><b>${esc(armyTitles[1])}</b><small id="field-city-guard" hidden>据城固守</small></div><div class="mbar red"><i id="m1"></i></div></div>${seal(st.facs[1])}</div></div>
       <div class="field-status"><span id="field-weather"></span><span id="field-phase"></span>
         <button type="button" class="btn text-action" id="field-more" aria-label="更多" aria-expanded="false">⋯ 更多</button>
         <div class="field-menu" id="field-menu" hidden></div>
@@ -283,6 +283,7 @@ var TACTIC = (function () {
     const controlRegions = el.querySelectorAll(':scope > .field-header, :scope > .tboard, :scope > .field-controls');
     const board = SANDTABLE.create(st), miniLayer = SANDTABLE.canvas(1,1), wood = SANDTABLE.canvas(1,1);
     const weatherLayer = SANDTABLE.canvas(1,1), signArt = new Map();
+    const castle = new Set(st.city ? st.grid.defense : []), cityGuard = $('#field-city-guard');
     let weatherKey = '';
     const { x: px, y: py } = board;
     cv.sandPoint = i => [px(i), py(i)];
@@ -311,6 +312,7 @@ var TACTIC = (function () {
     const visible = st.onField;
     const enemyUnit = u => u.side !== me && !u.wagon;
     const sameUnit = (u, other) => other != null && (u === other || u.id != null && u.id === other.id);
+    const holds = u => me === 0 && u.side === 1 && !u.wagon && !u.decoy && !u.routed && (replay ? u.guard : frameGuard);
     const look = (x, y, zoom) => {
       view.zoom = clamp(zoom, 1, Math.max(9, minZoom() * 1.8));
       view.x = view.w / 2 - x * scale();
@@ -348,76 +350,87 @@ var TACTIC = (function () {
       if (loss) redraw();
       g.save(); g.globalAlpha = (effect?.opacity ?? 1) * (concealed ? .55 : 1);
       SANDTABLE.piece(g,u,x,y,{ blend:modelMix, selected:sameUnit(u, selected), gray:st.started && u.side===me && u.done,
-        moving:effect?.moving, motion:effect?.motion, guard:u.side!==me && u.side===1 && !u.wagon && !u.decoy && !u.routed && (replay ? u.guard : frameGuard),
+        moving:effect?.moving, motion:effect?.motion, guard:near && modelMix > .5 && holds(u) && !castle.has(u.pos),
         flag:replay ? u.banner : st.flag(u), glyph:u.wagon || u.decoy ? null : unitName(u.f,u.t)[0],
         hp, lost: loss, forceOutline: outline });
       if (!outline && effect?.flash) INKART.wash(g,x,y,16,10,'251,239,195',effect.flash);
       g.restore();
     }
     function paintNumbers(units, s, dpr) {
-      const radius = FR * 0.64 * s, boxes = [], glyph = 6.8;
-      const tokens = units.map(u => {
-        const [x, y] = unitPoint(u);
-        return { u, x: x * s + view.x, y: y * s + view.y };
-      });
-      const order = tokens.filter(o => o.x + radius >= 0 && o.x - radius <= view.w &&
-        o.y + radius >= 0 && o.y - radius <= view.h).sort((a, b) => a.y - b.y || a.x - b.x);
-      const intersects = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
-      const coversToken = (box, p) => {
-        const dx = p.x - clamp(p.x, box.left, box.right), dy = p.y - clamp(p.y, box.top, box.bottom);
-        return dx * dx + dy * dy < (radius - 1) ** 2;
-      };
+      const dense = SANDTABLE.HEX_W * s < 20, boxes = [];
+      let numbers = 0, wagons = 0, compact = 0;
+      const tokens = [];
+      for (const u of units) {
+        const [wx, wy] = unitPoint(u), x = wx*s+view.x, y = wy*s+view.y;
+        const transform = b => ({ left: x+b.left*s, right: x+b.right*s, top: y+b.top*s, bottom: y+b.bottom*s });
+        const shape = SANDTABLE.pieceBounds(u,modelMix,replay ? u.banner : st.flag(u),
+          near && modelMix > .5 && holds(u) && !castle.has(u.pos));
+        const bounds = transform(shape.bounds);
+        if (bounds.right >= 0 && bounds.left <= view.w && bounds.bottom >= 0 && bounds.top <= view.h) {
+          tokens.push({ u,x,y,bounds, marks:shape.marks?.map(transform), priority: sameUnit(u, selected) || sameUnit(u, preview?.u) });
+        }
+      }
+      const intersects = (a,b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+      const order = tokens.filter(o => (!dense || o.priority) && replay?.effects.get(o.u.id)?.opacity == null)
+        .sort((a,b) => Number(b.priority)-Number(a.priority) || a.y-b.y || a.x-b.x);
       g.save();
-      g.setTransform(dpr, 0, 0, dpr, 0, 0);
-      g.font = '12px "WenKai", serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
-      let numbers = 0, wagons = 0;
-      for (const { u, x, y } of order) {
-        const value = u.wagon ? '辎重' : String(Math.round(u.hp * 5)), h = 14;
-        const w = (u.wagon ? g.measureText(value).width : glyph * value.length) + 5;
-        const trialAt = (cx, top) => {
-          const left = clamp(cx - w / 2, 0, view.w - w);
-          top = clamp(top, 0, view.h - h);
-          return { left, right: left + w, top, bottom: top + h };
-        };
-        const vacant = trial => !boxes.some(other => intersects(trial, other));
-        const clear = trial => vacant(trial) && !order.some(p => coversToken(trial, p));
-        const dx = radius + w * .35, bottom = y + radius * .55, top = y - radius - h - 1;
-        const signs = [trialAt(x + dx, bottom), trialAt(x - dx, bottom), trialAt(x, top)];
-        let box = signs.find(clear);
-        if (!box) {
-          const step = 6, max = Math.max(view.w, view.h) + step;
-          let spare;
-          for (let offset = step; offset < max && !box; offset += step) {
-            for (let k = -offset; k <= offset && !box; k += step) {
-              for (const trial of [trialAt(x + k, y + offset), trialAt(x + k, y - offset),
-                trialAt(x + offset, y + k), trialAt(x - offset, y + k)]) {
-                if (clear(trial)) { box = trial; break; }
-                if (!spare && vacant(trial)) spare = trial;
-              }
-            }
-            if (offset >= radius + 2 * h && spare) box ||= spare;
+      g.setTransform(dpr,0,0,dpr,0,0);
+      for (const token of order) {
+        const { u,x,y,bounds:b } = token, value = u.wagon ? '辎重' : String(Math.round(u.hp*5));
+        const attempt = small => {
+          const font = small ? 10 : 12, glyph = small ? 5.2 : 6.8, pad = small ? 2 : 5;
+          const w = (u.wagon ? font*2 : glyph*value.length)+pad, h = small ? 12 : 14;
+          const at = (left,top) => {
+            left = clamp(left,0,view.w-w);top = clamp(top,0,view.h-h);
+            return { left,right:left+w,top,bottom:top+h };
+          };
+          const clear = box => !boxes.some(other => intersects(box,other)) && !tokens.some(other => {
+            if (!intersects(box,other.bounds)) return false;
+            return !small || (other.marks ? other.marks.some(mark => intersects(box,mark)) : other!==token);
+          });
+          const base = y+7*s, edge = x-w/2;
+          const candidates = small ? [
+            [edge,y+3.4*s], [edge-4,y+3.4*s], [edge+4,y+3.4*s], [edge,base],
+            [b.right-3,base-h/2], [b.left-w+3,base-h/2], [edge,b.top-h-1], [x-w,base], [x,base],
+          ] : [
+            [b.right+2,base-h/2], [b.left-w-2,base-h/2],
+            [edge,b.bottom+2], [edge,b.top-h-2],
+            [b.right+2,b.bottom-h], [b.left-w-2,b.bottom-h],
+            [x-w,b.bottom+2], [x,b.bottom+2],
+            [x-w,b.top-h-2], [x,b.top-h-2],
+          ];
+          let box;
+          for (const [left,top] of candidates) {
+            const trial = at(left,top);
+            if (clear(trial)) { box=trial; break; }
           }
-          box ||= spare || signs[0];
-        }
+          if (!box && small && token.priority) {
+            box = candidates.map(([left,top]) => at(left,top)).find(box => !boxes.some(other => intersects(box,other)));
+          }
+          return box && { box,w,h,font,glyph,pad,small };
+        };
+        const sign = attempt(false) || attempt(true);
+        if (!sign) continue;
+        const { box,w,h,font,glyph,pad,small } = sign, key = font+':'+value;
         boxes.push(box);
-        if (u.wagon) wagons++;
-        else numbers++;
-        let art = signArt.get(value);
+        if (u.wagon) wagons++; else numbers++;
+        if (small) compact++;
+        let art = signArt.get(key);
         if (!art) {
-          const image = SANDTABLE.canvas(Math.ceil((w + 2) * 3), (h + 2) * 3), ink = image.getContext('2d');
-          ink.setTransform(3, 0, 0, 3, 3, 3);
+          const image = SANDTABLE.canvas(Math.ceil((w+2)*3),(h+2)*3), ink = image.getContext('2d');
+          ink.setTransform(3,0,0,3,3,3);
           ink.fillStyle = paint.paper; ink.strokeStyle = 'rgba(107,95,79,.54)'; ink.lineWidth = .65;
-          ink.beginPath(); ink.roundRect(0, 0, w, h, 2); ink.fill(); ink.stroke();
-          ink.fillStyle = paint.ink; ink.font = g.font; ink.textAlign = 'center'; ink.textBaseline = 'middle';
-          const baseline = h / 2 + .5;
-          if (u.wagon) ink.fillText(value, w / 2, baseline);
-          else for (let i = 0; i < value.length; i++) ink.fillText(value[i], 2.5 + glyph * (i + .5), baseline);
-          signArt.set(value, art = image);
+          ink.beginPath(); ink.roundRect(0,0,w,h,2); ink.fill(); ink.stroke();
+          ink.fillStyle = paint.ink; ink.font = font+'px "WenKai", serif'; ink.textAlign = 'center'; ink.textBaseline = 'middle';
+          if (u.wagon) ink.fillText(value,w/2,h/2+.5);
+          else for (let i=0;i<value.length;i++) ink.fillText(value[i],pad/2+glyph*(i+.5),h/2+.5);
+          signArt.set(key,art=image);
         }
-        g.drawImage(art, box.left - 1, box.top - 1, art.width / 3, art.height / 3);
+        g.drawImage(art,box.left-1,box.top-1,art.width/3,art.height/3);
       }
       cv.dataset.numberSigns = String(numbers);
       cv.dataset.wagonSigns = String(wagons);
+      cv.dataset.compactSigns = String(compact);
       g.restore();
     }
     function drawWeather(g) {
@@ -578,6 +591,8 @@ var TACTIC = (function () {
       g.setTransform(s*dpr,0,0,s*dpr,view.x*dpr,view.y*dpr);
       const units = replay ? replay.units : st.units.concat(st.decoys).filter(visible);
       frameGuard = !replay && me===0 && st.holding(units.find(u=>u.side===1&&!u.wagon&&!u.decoy&&!u.routed));
+      const hideCityGuard = !castle.size || !units.some(u => castle.has(u.pos) && holds(u));
+      if (cityGuard.hidden !== hideCityGuard) cityGuard.hidden = hideCityGuard;
       const left = clamp(-view.x/s,0,FW), right = clamp((view.w-view.x)/s,0,FW);
       const top = -view.y/s, bottom = (view.h-view.y)/s;
       const rows = Array.from({length:FIELD.ROWS},()=>[]), high=[], silhouettes=[];
@@ -626,7 +641,7 @@ var TACTIC = (function () {
       for(const {u,point,effect} of silhouettes) paintUnit(u,point,effect,now,true);
       for(const {u,point,effect} of high) paintUnit(u,point,effect,now);
       paintShot();
-      paintNumbers(onScreen.filter(u=>replay?.effects.get(u.id)?.opacity==null),s,dpr);
+      paintNumbers(onScreen,s,dpr);
       paintFloats(now,s,dpr,onScreen);
       if (miniatureDirty) {
         board.miniature(miniLayer.getContext('2d'),mini.width,mini.height);

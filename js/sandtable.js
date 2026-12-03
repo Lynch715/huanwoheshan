@@ -193,7 +193,7 @@ var SANDTABLE = (function () {
     const renderDensity = 2, rowBox = 70, rowTop = 39;
     const directions = FIELD.CELLS.map(i => FIELD.NBR[i].filter(n => links.has(grid.terrain[n])));
     const distances = FIELD.CELLS.map(i => FIELD.dist(i, FIELD.CENTER));
-    let showGrid = true, dirtyCount = 0, initial = false;
+    let showGrid = true, dirtyCount = 0, initial = false, flatLayer = null;
 
     function describe(i) {
       const t = terrain[i];
@@ -268,6 +268,7 @@ var SANDTABLE = (function () {
     function update(gridLines) {
       if (!initial || gridLines!==showGrid) {
         showGrid=gridLines; tileArt.clear();
+        flatLayer = null;
         for (const i of FIELD.CELLS) tiles[i]=describe(i);
         for (let r=0;r<FIELD.ROWS;r++) rebuild(r);
         initial=true; dirtyCount=FIELD.CELLS.length;
@@ -278,6 +279,7 @@ var SANDTABLE = (function () {
         changed.add(i); FIELD.NBR[i].forEach(i=>changed.add(i));
       }
       if (!changed.size) return false;
+      flatLayer = null;
       const rows=new Map();
       for (const i of changed) {
         tiles[i]=describe(i);
@@ -333,32 +335,35 @@ var SANDTABLE = (function () {
       }
       return false;
     }
-    function unfold(g,progress,rise) {
-      for(const i of FIELD.CELLS) {
-        const a=tiles[i], xx=x(i)-TILE_BOX.ax, yy=ground(i)-TILE_BOX.ay;
-        const d=distances[i];
-        if(!rise) {
-          if (d > progress * 33 + 1) continue;
-          g.globalAlpha=limit(progress*33+1-d);
-          put(g,masks(a).flat(),xx,yy);
-        } else {
-          const p=limit((progress*700-d*20)/Math.max(120,700-d*20)), q=1-(1-p)**3;
-          const y=yy-a.lift*q;
-          const art=masks(a);
-          if(q===0) put(g,art.flat(),xx,yy);
-          else if(q===1) put(g,art.full,xx,y);
-          else {
-            put(g,art.relief(),xx,y);
-            if(q>.66 && ornamented.has(a.t)) {
-              g.globalAlpha=limit((q-.66)/.34);
-              put(g,art.ornaments(),xx,y); g.globalAlpha=1;
-            }
-          }
+    function paintFlat(g) {
+      if (!initial) return;
+      flatLayer ||= stamp(W,H,renderDensity, ink => {
+        for (const i of FIELD.CELLS) put(ink,masks(tiles[i]).flat(),x(i)-TILE_BOX.ax,ground(i)-TILE_BOX.ay);
+      });
+      put(g,flatLayer,0,0);
+    }
+    function paintRising(g, progress, leaving, left, top, right, bottom) {
+      paintFlat(g);
+      if (!initial || !progress) return;
+      const alpha = g.globalAlpha;
+      for (const i of FIELD.CELLS) {
+        const xx = x(i), yy = ground(i);
+        if (xx < left-24 || xx > right+24 || yy < top-32 || yy > bottom+48) continue;
+        const delay = leaving ? 0 : Math.min(.35, distances[i] * .021);
+        const p = limit((progress-delay)/(1-delay));
+        if (!p) continue;
+        const back = p-1;
+        const lift = leaving ? p : 1+5.2*back**3+4.2*back**2;
+        const a = tiles[i], art = masks(a), y = yy-a.lift*lift-TILE_BOX.ay;
+        put(g,art.relief(),xx-TILE_BOX.ax,y);
+        if (ornamented.has(a.t)) {
+          g.globalAlpha = alpha * limit((p-.22)/.46);
+          put(g,art.ornaments(),xx-TILE_BOX.ax,y);
+          g.globalAlpha = alpha;
         }
       }
-      g.globalAlpha=1;
     }
-    return { update, at, x, y, surface, paintRow, trace, edge, miniature, unfold, covered,
+    return { update, at, x, y, surface, paintRow, trace, edge, miniature, paintFlat, paintRising, covered,
       rowTop: r=>ground(r*FIELD.COLS)-rowTop, rowBox, dirty: ()=>dirtyCount };
   }
 
@@ -372,6 +377,22 @@ var SANDTABLE = (function () {
   const pieces = new Map(), figures = new Map(), bases = new Map(), formations = new Map();
   const kind = u => u.wagon ? 'wagon' : u.decoy ? 'decoy' : DATA.UNITS[u.t]?.group === 'elephant' ? 'elephant' : DATA.unitBase(u.t);
   const count = (u, hp=u.hp) => hp > 0 ? Math.max(1,Math.ceil(limit(hp/100)*models[kind(u)][1])) : 0;
+  function pieceBounds(u, blend, flag, guard) {
+    const box = (left,top,right,bottom) => ({ left,top,right,bottom });
+    if (u.decoy) return { bounds: box(-2,-18,12,4) };
+    const k = kind(u), wide = u.wagon ? 12 : u.routed ? 18 : k === 'fire' ? 19 : 15;
+    const bounds = box(-wide,flag ? -23 : blend > .25 ? (u.wagon ? -11 : -21) : -7,flag ? 19 : wide,9);
+    if (blend <= .25 || u.routed) return { bounds };
+    // 小签可搭住露出的底座边，只绕开其上的兵俑、兵种字章和旗。
+    const marks = models[k][1] === 1 ? [box(-11,-17,11,k === 'navy' ? 7 : 3)] : models[k][1] === 3 ?
+      [box(-13.8,-15.5,13.2,2.8), box(-2,-21,15,-15.5)] :
+      [box(-11.4,-14.8,10.8,3.3), box(-5,-20,12,-14.8)];
+    if (k === 'fire') marks.push(box(10,-12,19,-5));
+    if (!u.wagon) marks.push(box(-13.2,-4.8,-5.5,2.6));
+    if (flag) marks.push(box(5.5,-23,19,-12.5));
+    if (guard) marks.push(box(6.4,-14.2,16,-4.8));
+    return { bounds, marks };
+  }
   const factionColor = (f, gray) => gray ? '#746c59' : GAME.fac(f).color;
   const profile = f => DATA.FIELD_MODEL_CULTURES[GAME.fac(f).culture] || 'west';
   function head(g,x,y,helmet) {
@@ -632,65 +653,88 @@ var SANDTABLE = (function () {
     const map={ x:RENDER.cam.x,y:RENDER.cam.y,z:RENDER.cam.z,w:innerWidth,h:innerHeight };
     const highlight=GEO.ring(tile,2);
     const fx=(RENDER.tx(tile)-map.x)*map.z, fy=(RENDER.ty(tile)-map.y)*map.z;
-    const surface=canvas(1,1), g=surface.getContext('2d'), wood=canvas(1,1);
+    const surface=canvas(1,1), g=surface.getContext('2d'), wood=canvas(1,1), blendLayer=canvas(1,1);
+    const blendContext = blendLayer.getContext('2d');
     surface.className='sand-transition';surface.setAttribute('aria-hidden','true');
     document.body.append(surface);panel.inert=true;
     const direction=leave?'leave':'enter';
     panel.dataset.sandTransition=direction;
     const start=performance.now(), ease=n=>1-(1-limit(n))**3;
+    const smooth=n=>n*n*(3-2*n);
     const part=(n,from,length)=>limit((n-from)/length);
-    const dropSpan=100+Math.min(360,Math.max(0,roster.length-1)*22);
-    const duration=speed ? (leave?900:1600+dropSpan)*speed : 150;
+    const lerp=(a,b,k)=>a+(b-a)*k;
+    const duration=speed ? (leave?900:1600)*speed : 150;
     const order=roster.slice().sort((a,b)=>FIELD.y(a.pos)-FIELD.y(b.pos));
     let raf=0, sound=false, frames=0, beginFrame=0, work=0, ended=false, bounds;
     let riseFrames=0, riseFirst=0, riseLast=0;
 
     function mapFocus(p,w,h) {
-      const zoom=1+1.1*ease(p), x=(1-ease(p))*fx+ease(p)*w*.5, y=(1-ease(p))*fy+ease(p)*h*.5;
-      const sx=w/map.w, sy=h/map.h, ox=x-fx*zoom*sx, oy=y-fy*zoom*sy;
+      const k=ease(p), zoom=1+1.1*k, sx=w/map.w, sy=h/map.h;
+      const ox=limit(lerp(fx*sx,w/2,k)-fx*zoom*sx,w*(1-zoom),0);
+      const oy=limit(lerp(fy*sy,h/2,k)-fy*zoom*sy,h*(1-zoom),0);
       g.drawImage(recap,ox,oy,w*zoom,h*zoom);
-      if(!p) return;
+      const focus = { x:ox+fx*zoom*sx, y:oy+fy*zoom*sy, radius:60*map.z*zoom*Math.max(sx,sy) };
+      if (!p) return focus;
       const halo=new Path2D();halo.rect(0,0,w,h);
       for(const i of highlight) {
         const a=ox+(RENDER.tx(i)-map.x)*map.z*zoom*sx, b=oy+(RENDER.ty(i)-map.y)*map.z*zoom*sy;
-        for(let k=0;k<6;k++) {
-          const v=(k*60-90)*Math.PI/180;
+        for(let j=0;j<6;j++) {
+          const v=(j*60-90)*Math.PI/180;
           const xx=a+Math.cos(v)*20*map.z*zoom*sx, yy=b+Math.sin(v)*20*map.z*zoom*sy;
-          if(k) halo.lineTo(xx,yy);else halo.moveTo(xx,yy);
+          if(j) halo.lineTo(xx,yy);else halo.moveTo(xx,yy);
         }
         halo.closePath();
       }
-      g.fillStyle='rgba(46,34,23,'+(.62*ease(p))+')';g.fill(halo,'evenodd');
+      g.fillStyle='rgba(34,30,25,'+(.4*k)+')';g.fill(halo,'evenodd');
+      return focus;
     }
-    function sand(w,h,fill,heights,arrived) {
-      g.save();
-      const margin=w*(1-ease(fill))*.5, upper=h*(1-ease(fill))*.45;
-      g.beginPath();g.rect(margin,upper,w-2*margin,h-2*upper);g.clip();
-      g.drawImage(wood,0,0,w,h);
+    function sand(ink,w,h,push,relief,troops) {
+      ink.save();
+      ink.drawImage(wood,0,0,w,h);
       const rect=bounds, dest=camera();
-      const scale=Math.min(rect.width/W,rect.height/H)*.95;
-      const k=leave?1-ease(arrived):arrived>=0?ease(arrived):0;
-      const x=rect.x+(rect.width-W*scale)*.5, y=rect.y+(rect.height-H*scale)*.5;
-      const z=scale+(dest.scale-scale)*k;
-      g.transform(z,0,0,z,x+(rect.x+dest.x-x)*k,y+(rect.y+dest.y-y)*k);
-      if(heights>=1) {
-        let n=0;
-        for(let r=0;r<FIELD.ROWS;r++) {
-          board.paintRow(g,r);
-          while(n<order.length && FIELD.y(order[n].pos)===r) {
-            const u=order[n], delay=order.length>1?n/(order.length-1)*(dropSpan-100):0;
-            const p=leave?limit(1-arrived*6):part(arrived*dropSpan,delay,100);
-            if(p>0) {
-              g.globalAlpha=p;
-              piece(g,u,board.x(u.pos),board.y(u.pos)-(!leave?10*(1-ease(p)):0),
-                { blend:z*HEX_W>=36?1:0, flag:u.flag });
-              g.globalAlpha=1;
-            }
-            n++;
-          }
+      const fit=Math.min(rect.width/W,rect.height/H);
+      const x=lerp(rect.x+(rect.width-W*fit)*.5,rect.x+dest.x,push);
+      const y=lerp(rect.y+(rect.height-H*fit)*.5,rect.y+dest.y,push);
+      const z=lerp(fit,dest.scale,push);
+      ink.transform(z,0,0,z,x,y);
+      const left=Math.max(0,-x/z), right=Math.min(W,(w-x)/z), top=-y/z, bottom=(h-y)/z;
+      const finish=part(relief,.90,.10);
+      if (finish<1) board.paintRising(ink,relief,leave,left,top,right,bottom);
+      if (finish>0) {
+        ink.globalAlpha=finish;
+        for (let r=0;r<FIELD.ROWS;r++) {
+          const yy=board.rowTop(r);
+          if (yy<bottom && yy+board.rowBox>top) board.paintRow(ink,r,left,right);
         }
-      } else board.unfold(g,heights<0?fill:heights,heights>=0);
-      g.restore();
+        ink.globalAlpha=1;
+      }
+      if (troops>0) for (const [i,u] of order.entries()) {
+        const x=board.x(u.pos), y=board.y(u.pos);
+        if (x<left-28 || x>right+28 || y<top-24 || y>bottom+28) continue;
+        const delay=order.length>1?i/(order.length-1)*.55:0;
+        const p=leave?troops:part(troops,delay,.45);
+        if (!p) continue;
+        ink.globalAlpha=p;
+        piece(ink,u,x,y+(leave ? 0 : 10*(p-1)),{ blend:part(z*HEX_W,32,4), flag:u.flag });
+      }
+      ink.restore();
+    }
+    function dissolve(w,h,p,push,focus) {
+      if (!p) return;
+      if (p===1) { sand(g,w,h,push,0,0); return; }
+      blendContext.clearRect(0,0,w,h);
+      sand(blendContext,w,h,push,0,0);
+      const { x,y,radius }=focus, feather=Math.min(w,h)*.22;
+      const limitRadius=Math.hypot(Math.max(x,w-x),Math.max(y,h-y));
+      const edge=lerp(Math.min(radius,limitRadius),limitRadius,ease(p));
+      const mask=blendContext.createRadialGradient(x,y,edge,x,y,edge+feather);
+      mask.addColorStop(0,'#fff');mask.addColorStop(1,'#fff0');
+      blendContext.globalCompositeOperation='destination-in';
+      blendContext.fillStyle=mask;blendContext.fillRect(0,0,w,h);
+      blendContext.globalCompositeOperation='source-over';
+      g.globalAlpha=smooth(p);
+      g.drawImage(blendLayer,0,0,w,h);
+      g.globalAlpha=1;
     }
     function clean() {
       if(ended) return false;
@@ -725,6 +769,7 @@ var SANDTABLE = (function () {
       if(surface.width!==Math.ceil(w*dpr)||surface.height!==Math.ceil(h*dpr)) {
         surface.width=Math.ceil(w*dpr);surface.height=Math.ceil(h*dpr);
         wood.width=w;wood.height=h;
+        blendLayer.width=w;blendLayer.height=h;
         table(wood.getContext('2d'),w,h);
         bounds=field.getBoundingClientRect();
       }
@@ -734,19 +779,28 @@ var SANDTABLE = (function () {
         mapFocus(0,w,h);g.globalAlpha=1;
       } else {
         const t=elapsed/speed;
-        if(leave) {
-          const fall=part(t,135,425), fade=part(t,550,350);
-          mapFocus(1-fade,w,h);
-          if (fade<1) sand(w,h,1-fade,1-ease(fall),part(t,0,135));
-        } else if(t<400) mapFocus(part(t,0,400),w,h);
-        else if(t<900) {mapFocus(1,w,h);sand(w,h,part(t,400,500),-1,-1);}
-        else {
-          if(!sound) {sound=true;startSound();}
-          if(t<1600) {
-            if(!riseFrames) riseFirst=now;
-            riseFrames++;riseLast=now;
+        if (leave) {
+          if (t<470) {
+            const push=1-smooth(part(t,0,170));
+            const fall=smooth(part(t,170,300));
+            sand(g,w,h,push,1-fall,1-smooth(part(t,170,140)));
+          } else {
+            const focus=mapFocus(1-smooth(part(t,730,170)),w,h);
+            dissolve(w,h,1-smooth(part(t,470,340)),0,focus);
           }
-          sand(w,h,1,part(t,900,700),t>=1600?part(t,1600,dropSpan):-1);
+        } else if (t<400) {
+          mapFocus(part(t,0,400),w,h);
+        } else {
+          const push=1-(1-part(t,400,1200))**2;
+          if (t<800) {
+            const focus=mapFocus(1,w,h);
+            dissolve(w,h,part(t,400,400),push,focus);
+          } else {
+            if (!sound) { sound=true;startSound(); }
+            if (!riseFrames) riseFirst=now;
+            riseFrames++;riseLast=now;
+            sand(g,w,h,push,part(t,800,800),part(t,1360,240));
+          }
         }
       }
       frames++;work+=performance.now()-stamp;
@@ -756,5 +810,5 @@ var SANDTABLE = (function () {
     return clean;
   }
 
-  return { R,W,H,HEX_W,SQUASH,x,ground,create,piece,count,kind,table,canvas,transition };
+  return { R,W,H,HEX_W,SQUASH,x,ground,create,piece,pieceBounds,count,kind,table,canvas,transition };
 })();
