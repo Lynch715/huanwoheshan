@@ -1,6 +1,6 @@
 // 界面与交互
 var UI = (function () {
-  const VERSION = '0.28.0';
+  const VERSION = '0.28.1';
   const CREATOR = '大老师', WECHAT = 'lynchrrr';
   const $ = id => document.getElementById(id);
   const U = DATA.UNITS, B = DATA.BUILDINGS, TECH = DATA.TECHS;
@@ -1273,8 +1273,7 @@ var UI = (function () {
   }
   function eliteCard(a) {
     const info = GAME.eliteInfo(a), k = info.k;
-    return `<div class="row"><span class="grow"><b>岳家军亲兵</b><br><span class="note">岳家军系的主将驻扎在有军营的城池时，可以招募背嵬军。研究背嵬法后，其他主将也可招募，费用增加 30%。每军最多三营。</span>
-      ${info.reason && a ? '<br><span class="note">' + esc(info.reason) + '</span>' : ''}</span>
+    return `<div class="row elite-card"><div><b>岳家军亲兵</b><div class="note">岳家军系的主将驻扎在有军营的城池时，可以招募背嵬军。研究背嵬法后，其他主将也可招募，费用增加 30%。每军最多三营。</div></div>
       ${a ? `<button class="btn sm" data-act="recruit-elite" data-arg="${a.id}" ${disabledBecause(info.reason)}>${k && !info.reason ? '补募背嵬 ' + k.gold + ' 贯' : '补募背嵬'}</button>` : ''}</div>`;
   }
   function governorPolicy(c, g, y) {
