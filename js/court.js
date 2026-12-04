@@ -374,10 +374,13 @@ var COURT = (function () {
   // 由战斗/攻城调用
   function onWin(big) { const c = S().court; if (!c) return; c.mom = Math.min(20, (c.mom || 0) + (big ? 4 : 0.6)); c.auth = Math.min(100, c.auth + (big ? 2 : 0.3)); }
   function onLoss(big) { const c = S().court; if (!c) return; c.mom = Math.max(-20, (c.mom || 0) - (big ? 5 : 0.6)); c.auth = Math.max(0, c.auth - (big ? 4 : 0.4)); }
+  function rewardTerms(g) { return { cost: 50, loyalty: Math.min(100, (g.loyalty ?? (g.stance ? 0 : 75)) + 12) }; }
   function reward(gid) {
     const g = GAME.gen(gid), F = GAME.fac(P());
-    if (F.gold < 50) return false;
-    F.gold -= 50; ensure(g); g.loyalty = Math.min(100, g.loyalty + 12);
+    if (!g) return false;
+    const { cost, loyalty } = rewardTerms(g);
+    if (F.gold < cost) return false;
+    F.gold -= cost; ensure(g); g.loyalty = loyalty;
     return true;
   }
   function marriageDecree(auth, lean, loyalty) {
@@ -485,6 +488,6 @@ var COURT = (function () {
   function register() { if (typeof EVENTS !== 'undefined') Object.assign(EVENTS.DEFS, DEFS); }
   register();
   return { candidates, OFFICES, EMPERORS, ER_SHENG, STANCE_NAME, init, ensure, emperor, regency, updateEmperorArt, reignNote, holder, assign, vacate, bonus, officeOf, officeScore,
-    vote, applyVote, activePlan, planRemaining, canRewardPlan, frontArmy, PLANS, PLAN_SEASONS, turn, onWin, onLoss, reward, members, rankTerms, grantRank, powerBase, marriageDecree };
+    vote, applyVote, activePlan, planRemaining, canRewardPlan, frontArmy, PLANS, PLAN_SEASONS, turn, onWin, onLoss, rewardTerms, reward, members, rankTerms, grantRank, powerBase, marriageDecree };
 })();
 if (typeof module !== 'undefined') module.exports = COURT;

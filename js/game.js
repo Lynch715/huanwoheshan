@@ -1479,6 +1479,15 @@ var GAME = (function () {
     if (F.id === S.player && S.court && typeof COURT !== 'undefined') t += COURT.bonus('zaixiang') * 25 + (S.court.auth - 50) / 10;
     return clamp(Math.round(t), 0, 100);
   }
+  function governorGain(gid, cid) {
+    const c = city(cid), g = gen(gid);
+    if (!c || !g) return null;
+    const before = cityYield(c), after = cityYield(c, g);
+    const food = after.food - before.food, prod = after.prod - before.prod, gold = after.gold - before.gold;
+    const sci = Math.round((after.sci - before.sci) * 10) / 10;
+    const loyalty = loyaltyTarget(c, g) - loyaltyTarget(c);
+    return { food, prod, gold, sci, loyalty, score: food + prod + gold + sci + loyalty / 2 };
+  }
   const luxCache = {};
   function luxuryCount(f) {
     const ck = luxCache[f];
@@ -1664,6 +1673,13 @@ var GAME = (function () {
     F.gold -= k.gold; F.man -= k.man; F.horse -= k.horse; F.iron -= k.iron;
     c.queue.push({ kind: 'u', id, prog: 0, cost: k.prod });
     return true;
+  }
+  function queueUnits(cid, id, count) {
+    const c = city(cid);
+    if (!c || c.f !== S.player || !Number.isInteger(count) || count < 1 || count > 5 || !unitOptions(c).includes(id)) return 0;
+    let queued = 0;
+    while (queued < count && queueUnit(cid, id)) queued++;
+    return queued;
   }
   function eliteOrder(a) {
     const c = a && cityAt(a.tile), g = a && gen(a.gen);
@@ -3878,20 +3894,22 @@ var GAME = (function () {
     return true;
   }
   // 由城中守军组建军团
-  function formArmy(cid, gid, unitIdx) {
-    const c = city(cid);
-    if (armyAt(c.tile)) return null;
+  function formationUnits(c, gid, unitIdx) {
+    let elite = 0;
+    return [...new Set(unitIdx)].filter(i => c.garrison[i] && c.garrison[i].training == null &&
+      (!eliteUnit(c.garrison[i].t) || ++elite <= 3)).sort((a, b) => b - a).slice(0, capFor(gid));
+  }
+  function formArmy(cid, gid, unitIdx, deputyId = null) {
+    const c = city(cid), deputy = gen(deputyId);
+    if (!c || armyAt(c.tile)) return null;
     const g = gen(gid);
     if (gid != null && (!g || g.busy || g.f !== c.f || g.wound > 0 || !['idle', 'army', 'gov', 'court'].includes(g.status))) return null;
-    const cap = capFor(gid);
-    let elite = 0;
-    const idx = [...new Set(unitIdx)].filter(i => c.garrison[i] && c.garrison[i].training == null &&
-      (!eliteUnit(c.garrison[i].t) || ++elite <= 3)).sort((a, b) => b - a).slice(0, cap);
-    const units = [];
-    for (const i of idx) if (c.garrison[i]) units.unshift(c.garrison.splice(i, 1)[0]);
+    if (deputyId != null && (!g || gid === deputyId || !availableIdle(deputy) || deputy.f !== c.f || deputy.wound > 0)) return null;
+    const units = formationUnits(c, gid, unitIdx).map(i => c.garrison.splice(i, 1)[0]).reverse();
     if (!units.length) return null;
     if (gid != null) unassign(gid);
     const a = createArmyRaw(c.f, c.tile, units, gid, '');
+    if (deputyId != null) setDeputy(a.id, deputyId);
     a.mp = armyMP(a) / 2;
     emit('change');
     return a;
@@ -3902,7 +3920,7 @@ var GAME = (function () {
     if (g.f === S.player) log(`${g.name}负创，须静养${Math.ceil(g.wound)}季。`, 'mil');
   }
   function transferToArmy(aid, gidx) {
-    const a = army(aid), c = cityAt(a.tile);
+    const a = army(aid), c = a && cityAt(a.tile);
     if (!c || c.f !== a.f) return false;
     if (a.units.length >= armyCap(a) || !c.garrison[gidx] || c.garrison[gidx].training != null) return false;
     if (eliteUnit(c.garrison[gidx].t) && remainingElite(a) <= 0) return false;
@@ -3911,12 +3929,35 @@ var GAME = (function () {
     return true;
   }
   function transferToCity(aid, uidx) {
-    const a = army(aid), c = cityAt(a.tile);
+    const a = army(aid), c = a && cityAt(a.tile);
     if (!c || c.f !== a.f || !a.units[uidx] || a.units[uidx].training != null) return false;
     c.garrison.push(a.units.splice(uidx, 1)[0]);
     clearSentry(a);
     if (!a.units.length) disband(aid);
     return true;
+  }
+  function transferUnits(aid, toArmy, units) {
+    const a = army(aid), c = a && cityAt(a.tile);
+    if (!c || a.f !== S.player || c.f !== a.f) return 0;
+    const source = toArmy ? c.garrison : a.units;
+    const order = toArmy ? transferToArmy : transferToCity;
+    let moved = 0;
+    for (const u of units) {
+      const index = source.indexOf(u);
+      if (index >= 0 && order(aid, index)) moved++;
+    }
+    if (moved) {
+      recordUnits(c);
+      if (army(aid)) recordUnits(a);
+    }
+    return moved;
+  }
+  function transferOptions(a, toArmy, units) {
+    const valid = units.filter(u => u.training == null);
+    if (!toArmy) return valid;
+    let elites = Math.max(0, remainingElite(a));
+    return valid.filter(u => !eliteUnit(u.t) || elites-- > 0)
+      .slice(0, Math.max(0, armyCap(a) - a.units.length));
   }
   function disband(aid) {
     const a = army(aid); if (!a) return;
@@ -4155,13 +4196,16 @@ var GAME = (function () {
     clearCaptivity(g);
     g.f = f; g.status = 'idle'; g.loyalty = 55; g.rank = 0;
   }
-  function recruitCaptive(gid, f) {
+  function captiveRecruitChance(gid, f = S.player) {
     const g = gen(gid);
     if (!g || g.status !== 'captive' || g.capBy !== f) return null;
-    let ch = g.hist ? 0.3 : 0.6;
-    if (g.loyalty > 90) ch -= 0.2;
-    if (g.name === '完颜宗弼') ch = 0.1;
-    if (Math.random() < ch) {
+    if (g.name === '完颜宗弼') return 0.1;
+    return (g.hist ? 0.3 : 0.6) - (g.loyalty > 90 ? 0.2 : 0);
+  }
+  function recruitCaptive(gid, f) {
+    const chance = captiveRecruitChance(gid, f), g = gen(gid);
+    if (chance == null) return null;
+    if (Math.random() < chance) {
       joinCaptor(g, f);
       return true;
     }
@@ -5265,18 +5309,18 @@ var GAME = (function () {
     terrainPower, terrainDefense, battleTerrainRows, tileTerrainRows, expeditionRate,
     equipItem, unequipItem, itemNames, itemOfficer, isItemOldOwner, itemOldOwners, itemMoveReason, itemEquipReason, itemGain, recoverItem, grantItem, sweepItemTransfers,
     get S() { return S; }, on, emit, newGame, garrisonCap, hooks, donateInfo, donate, reliefCost, reliefReady, relief, rewardCost, rewardReady, rewardArmy, migrateCost, migrateOk, migrate, techFx, bldFx, techEff, bldEff, growthTh, winChance, takeDefenses, defenseValid, previewBattle, strengthByType, battleSides, sidePowerPub: (...x) => sidePower(...x), skillMult: (...x) => skillMult(...x), itemSum: (...x) => itemSum(...x), hasSkill, skillList, levelOptions, optText, applyLevel, gainExp, nextLv, siteAt, siteUsable, continueArmy, STAT_NAME, takeAnim, E, unitName, mpFactor, armyMP, SCALE_NAME, serialize, deserialize, endTurn, log, dateStr, cnNum, cityPromotionText, seasonPulses, seasonPulseTime,
-    fac, city, gen, army, armyAt, cityAt, tileOwner, cityTiles, cityYield, tileYield, loyaltyTarget, setCityLoyalty, changeCityLoyalty, governorEffects, GOVERN_SERVICE, civil, versatile, weakCommand, campaignCommand: battleCommand, adviserBonus, maxWall, strategicIncome, luxuryCount,
+    fac, city, gen, army, armyAt, cityAt, tileOwner, cityTiles, cityYield, tileYield, loyaltyTarget, setCityLoyalty, changeCityLoyalty, governorEffects, governorGain, GOVERN_SERVICE, civil, versatile, weakCommand, campaignCommand: battleCommand, adviserBonus, maxWall, strategicIncome, luxuryCount,
     prepareLevel, preferredLevel, resolveLevel,
     frontierAt, foundationOrder, orderFoundation, campSpoils, resolveCampSpoils,
     cityTier, cityRoleFx, setCapital, buildingCount, buildingFull, buildingCost, demolishBuilding, tierUpgrade, canUpgradeCity, queueTier, roleTime, setCityRole,
     workOptions, workCost, queueWork, hostReward, bribeTerms, bribeGeneral, borderMarketOpen, moraleCap, siegeDamage, campaignOffense, mongolCampaign, steppeProtected, woundGeneral,
     greatPowerPhase, greatPowerRank, greatPowerBonus, greatPowerCommand, greatPowerBlocks, greatPowerFront, greatPowerBorderOrder,
-    buildOptions, unitOptions, unitCost, canAffordUnit, queueUnit, queueElite, eliteInfo, queueBuilding, dequeue, hurry, hurryCost,
+    buildOptions, unitOptions, unitCost, canAffordUnit, queueUnit, queueUnits, queueElite, eliteInfo, queueBuilding, dequeue, hurry, hurryCost,
     upgradeInfo, queueUpgrade, trainingArmy, unitRank, primaryType,
-    createArmyRaw, formArmy, transferToArmy, transferToCity, disband, dismissUnits, dismissalReason, dismissalInfo, enemyAdjacent, armyUpkeep, factionUpkeep, mergeInfo, mergeArmies, setSentry, fortified, armyCap, capFor, armyName, armyMP, canSail, findPath, routeStep, advance, moveArmyTo, attack, mkUnit,
+    createArmyRaw, formationUnits, formArmy, transferToArmy, transferToCity, transferUnits, transferOptions, disband, dismissUnits, dismissalReason, dismissalInfo, enemyAdjacent, armyUpkeep, factionUpkeep, mergeInfo, mergeArmies, setSentry, fortified, armyCap, capFor, armyName, armyMP, canSail, findPath, routeStep, advance, moveArmyTo, attack, mkUnit,
     reinforcementInfo, reinforceUnits, consolidationInfo, consolidateUnits, supplyStatus, supplyForMarch, supplyChoke, supplyPenalty, supplyLossFactor, classifySupplies,
     get captivityTile() { return captivityTile; },
-    assignGovernor, unassign, setArmyGeneral, setDeputy, recruitCaptive, releaseCaptive, executeCaptive, randomGeneral, addGeneral, killGeneral,
+    assignGovernor, unassign, setArmyGeneral, setDeputy, captiveRecruitChance, recruitCaptive, releaseCaptive, executeCaptive, randomGeneral, addGeneral, killGeneral,
     availableIdle, seekKind, seekReason, orderSeek, seekChance, infiltrationRisk, settleSeek, seekingOffer, enterService,
     customSkills, customName, customInfo, hireCost, openHire, acceptHire,
     ransomCost, ransomInfo, ransomCaptive, exchangeOptions, exchangeCaptive, peaceCaptives, defectCaptive,

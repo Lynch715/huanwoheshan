@@ -1,6 +1,6 @@
 // 界面与交互
 var UI = (function () {
-  const VERSION = '0.27.2';
+  const VERSION = '0.28.0';
   const CREATOR = '大老师', WECHAT = 'lynchrrr';
   const $ = id => document.getElementById(id);
   const U = DATA.UNITS, B = DATA.BUILDINGS, TECH = DATA.TECHS;
@@ -8,10 +8,10 @@ var UI = (function () {
   const P = () => S().player;
   let sel = null; // {type:'city'|'army'|'tile', id, tile}
   let cityTab = 'gov';
-  let cityFilter = 'all', citySort = 'pop';
+  let cityFilter = 'all', citySort = 'pop', cityPage = 'overview', cityQueueIdle = false;
   let pendingTarget = -1;
   let moveMode = false;
-  let battleQueue = [], marchEngagements = [], inTurn = false, batchingMarch = false;
+  let battleQueue = [], marchEngagements = [], inTurn = false, batchingMarch = false, batchingOrders = false;
   const unitPick = new Set();
   const SAVE_PREFIX = 'hwhs_save_';
   const HALL_KEY = 'hwhs_hall';
@@ -30,7 +30,7 @@ var UI = (function () {
   // 触屏：不显示键盘快捷键提示
   const TOUCH = matchMedia('(pointer: coarse)');
   const kb = key => TOUCH.matches ? '' : ' ' + key;
-  const SET = Object.assign({ defend: 'all', follow: true, autosave: 'turn', promotion: 'historic', ui: 1, showRes: true, showSites: true, showNames: true, fieldGrid: true, fieldAutoNext: true, fieldSpeed: 1 }, (() => { try { return JSON.parse(localStorage.getItem('hwhs_settings') || '{}'); } catch (e) { return {}; } })());
+  const SET = Object.assign({ defend: 'all', follow: true, autosave: 'turn', promotion: 'historic', ui: 1, showRes: true, showSites: true, showNames: true, fieldGrid: true, fieldAutoNext: true, fieldSpeed: 1, govDelegate: false, govIncludeMartial: false, decisiveBattle: 'off' }, (() => { try { return JSON.parse(localStorage.getItem('hwhs_settings') || '{}'); } catch (e) { return {}; } })());
   if (!fieldSpeeds.some(([speed]) => speed === SET.fieldSpeed)) SET.fieldSpeed = 1;
   function saveSettings() {
     try { localStorage.setItem('hwhs_settings', JSON.stringify(SET)); } catch (e) {}
@@ -177,6 +177,7 @@ var UI = (function () {
     withLoading('研墨铺纸，绘制天下舆图……', () => { GEO.generate(); ensureBase(); const [c, r] = GEO.nearestHex(100, 36); RENDER.centerOn(GEO.idx(c, r), 0.45); });
     bindInput();
     GAME.on('log', e => {
+      if (batchingOrders) return;
       if (inTurn || RENDER.isAnimating()) { if (['war', 'big'].includes(e.type) || e.hot) deferredToasts.push(e); }
       else { if (majorSound(e)) AUDIO.play('major'); toast(e.text, e.type); }
     });
@@ -377,7 +378,7 @@ var UI = (function () {
     if (!a) return;
     AUDIO.beginReplay();
     RENDER.centerOn(tile);
-    TACTIC.prebattle(a, tile, opts => {
+    const resolve = opts => {
       if (!opts) { refreshSide(); refreshTop(); setTimeout(processPending, 10); return; }
       if (!GAME.army(aid)) return;
       GAME.takeAnim();
@@ -393,7 +394,16 @@ var UI = (function () {
         else if (!still && sel && sel.id === aid) select(null);
         refreshSide(); refreshTop(); flushDeferred(); setTimeout(processPending, 30);
       });
-    });
+    };
+    if (SET.decisiveBattle === 'auto' && !GAME.cityAt(tile)) {
+      const chance = GAME.winChance(GAME.previewBattle(a, tile, {}).r);
+      if (chance >= 0.9) {
+        toast(`胜算 ${Math.round(chance * 100)}%，已自动决战`);
+        resolve({});
+        return;
+      }
+    }
+    TACTIC.prebattle(a, tile, resolve);
   }
   function enterGame() {
     marchEngagements = [];
@@ -521,6 +531,7 @@ var UI = (function () {
       idle && `<button type="button" data-act="nextidle" title="下一支待命军团">${idle} 军待命<span class="keyhint">（Tab）</span></button>`,
       routed && `<button type="button" data-act="nextrouted" title="下一支待续军团">${routed} 军待续</button>`,
     ].filter(Boolean).join('<span class="idle-divider" aria-hidden="true">·</span>');
+    $('top-tasks').textContent = '待办 ' + taskGroups().reduce((n, group) => n + group.items.length, 0);
     $('idlehint').innerHTML = reminders + (routed ? '<button type="button" class="continue-all" data-act="contall">全军继续<span class="keyhint">（C）</span></button>' : '');
   }
 
@@ -747,8 +758,19 @@ var UI = (function () {
     document.body.addEventListener('pointerdown', e => {
       if (!e.target.closest('#top')) setMenu(false);
     });
+    $('side').addEventListener('change', e => {
+      if (!e.target.matches('[data-recruit-count]')) return;
+      const cost = e.target.closest('.recruit-row').querySelector('[data-recruit-cost]');
+      cost.textContent = recruitCostText(JSON.parse(cost.dataset.cost), Number(e.target.value));
+    });
     $('modal').addEventListener('input', e => {
       const input = e.target;
+      if (input.matches('[data-gov-delegate], [data-gov-martial]')) {
+        const key = input.hasAttribute('data-gov-delegate') ? 'govDelegate' : 'govIncludeMartial';
+        SET[key] = input.checked;
+        saveSettings();
+        return;
+      }
       if (!input.dataset.volume) return;
       AUDIO.setSetting(input.dataset.volume, input.valueAsNumber / 100);
       input.nextElementSibling.value = input.value + '%';
@@ -1124,6 +1146,63 @@ var UI = (function () {
     const title = info.ok ? (info.cost ? refillCostText(info.cost) : '') : info.msg;
     return `<button type="button" class="btn sm" data-act="${act}" ${attrs}${info.ok ? '' : ' disabled'}${title ? ' title="' + esc(title) + '"' : ''}>${label}</button>`;
   }
+  function recruitCostText(cost, count) {
+    return `钱 ${cost.gold * count} 贯 · 丁口 ${cost.man * count}${cost.horse ? ' · 马 ' + cost.horse * count : ''}${cost.iron ? ' · 铁 ' + cost.iron * count : ''} · 工 ${cost.prod * count}`;
+  }
+  function transferButton(a, c) {
+    const selected = c.garrison.filter(u => unitPick.has(u));
+    const possible = GAME.transferOptions(a, true, selected.length ? selected : c.garrison);
+    return batchButton('transfer-army', selected.length ? '补入所选' : '全部补入（补满为止）', a.id,
+      possible.length ? '' : '没有可补入的守军，或军团编制已满');
+  }
+  function showTransfer(a, toArmy) {
+    const c = a && GAME.cityAt(a.tile);
+    if (a?.f !== P() || c?.f !== P()) { toast('军团必须驻扎在本国城池'); return; }
+    const source = toArmy ? c.garrison : a.units;
+    const selected = source.filter(u => unitPick.has(u));
+    const chosen = GAME.transferOptions(a, toArmy, toArmy && !selected.length ? source : selected);
+    const rows = chosen.map(u => ({ u, name: unitName(a.f, u.t), detail: `${fmt(u.s * 5)} 人` }));
+    showBatch(toArmy ? '补入守军' : '留驻所选', rows, {
+      note: toArmy ? `调入${esc(GAME.armyName(a))}，编制上限 ${GAME.armyCap(a)} 营。` : '所选兵营将编入本城守军。',
+      total: items => `已选 ${items.length} 营（${fmt(GAME.sumStr(items.map(row => row.u)))} 人） · 合计 0 贯`,
+      apply(items) {
+        const count = GAME.transferUnits(a.id, toArmy, items.map(row => row.u));
+        unitPick.clear();
+        if (!GAME.army(a.id)) select({ type: 'city', id: c.id, tile: c.tile });
+        toast(toArmy ? `已补入 ${count} 营` : `已留驻 ${count} 营`);
+      },
+    });
+  }
+  function formWithOfficers(c, requested) {
+    const indices = (gid) => requested.flatMap(u => {
+      const idx = c.garrison.indexOf(u);
+      return idx < 0 ? [] : [idx];
+    }).slice(0, GAME.capFor(gid));
+    const strength = gid => {
+      const chosen = GAME.formationUnits(c, gid, indices(gid));
+      return { camps: chosen.length, troops: GAME.sumStr(chosen.map(i => c.garrison[i])) };
+    };
+    const form = (gid, deputy) => {
+      const a = c.f === P() && GAME.formArmy(c.id, gid, indices(gid), deputy);
+      if (!a) { toast(GAME.armyAt(c.tile) ? '城中已驻一军' : '所选军营或将领已不可用于组军'); return; }
+      select({ type: 'army', id: a.id, tile: a.tile });
+      guide('form', true);
+      toast(`已组建军团，编入 ${a.units.length} 营${a.deputy == null ? '' : '，副将为' + GAME.gen(a.deputy).name}。本回合行军力减半。`);
+    };
+    const pickChief = () => pickGeneral('组建军团 · 选主将', g => !(g.wound > 0), g => strength(g.id).troops * 101 + g.tong, gid => {
+      if (gid == null) { form(null, null); return; }
+      const { camps, troops } = strength(gid);
+      pickGeneral('组建军团 · 选副将', g => g.id !== gid && !(g.wound > 0), g => g.tong + g.zhi,
+        did => form(gid, did), '跳过副将', { back: pickChief, skip: true, effect: g => {
+          const bonus = Math.round(GAME.adviserBonus({ deputy: g.id }) * 100);
+          return `${camps} 营 · ${fmt(troops)} 人 · ${GAME.civil(g) ? '参军，计策 ' + (bonus >= 0 ? '+' : '−') + Math.abs(bonus) + '%' : '主将离任时可接管'}`;
+        } });
+    }, true, { keepOpen: true, effect: g => {
+      const { camps, troops } = strength(g.id);
+      return `可带 ${camps} 营 · ${fmt(troops)} 人`;
+    } });
+    pickChief();
+  }
   function unitCounterNotes(t) {
     const groups = { 克: [], 畏: [], 相持: [], 强于: [] };
     for (const id of Object.keys(U)) {
@@ -1169,14 +1248,13 @@ var UI = (function () {
       const single = canRefill ? GAME.reinforcementInfo(owner, [i]) : null;
       const refillBtn = single ? unitButton('reinforce-unit', '补', single, `data-arg="${i}" aria-label="补员第 ${i + 1} 营"`) : '';
       const training = u.training != null, rank = GAME.unitRank(u);
-      const leave = army && canRefill ? `<button class="btn sm" data-act="toCity" data-arg="${i}" ${disabledBecause(training ? '此营正在换装' : '')}>留驻</button>` : '';
       const dismiss = army ? `<button class="btn sm" data-act="dismiss-unit" data-arg="${i}" aria-label="遣散第 ${i + 1} 营" ${disabledBecause(training ? '此营正在换装' : '') || dismissalLock}>散</button>` : '';
       const upgrade = canRefill && DATA.UPGRADES[u.t] ? GAME.upgradeInfo(owner, i) : null;
       const refit = upgrade ? unitButton('refit-unit', training ? '换装中' : '换装', upgrade, `data-arg="${i}"`) : '';
       const cost = single?.ok ? refillCostText(single.cost) : u.s < 100 && single?.msg !== batch?.msg ? single?.msg : '';
       return `<div class="row unit-row${selected ? ' sel' : ''}"><button type="button" class="unit-select" data-act="${army ? 'apick' : 'gpick'}" data-arg="${i}" aria-pressed="${selected}">
         ${UNITART.img(owner.f, u.t, 34)}<span class="grow"><span class="unit-name">${esc(unitName(owner.f, u.t))}${rank ? `<span class="chip unit-rank${rank === 2 ? ' elite' : ''}" title="${rank === 2 ? '精锐，攻守加二成' : '老练，攻守加一成'}">${rank === 2 ? '精' : '老'}</span>` : ''}</span><span class="cost">约 ${fmt(u.s * 5)} 人</span><span class="meter"><i style="width:${u.s}%"></i></span>${unitCounterNotes(u.t)}</span>
-        </button><div class="unit-actions">${refillBtn}${leave}${dismiss}${refit}</div>${cost ? `<span class="note unit-order-note">${esc(cost)}</span>` : ''}</div>`;
+        </button><div class="unit-actions">${refillBtn}${dismiss}${refit}</div>${cost ? `<span class="note unit-order-note">${esc(cost)}</span>` : ''}</div>`;
     }).join('');
     const orders = extra + refill + combine;
     return (orders ? `<div class="btns garrison-actions">${orders}</div>` : '') + notes + rows;
@@ -1292,16 +1370,22 @@ var UI = (function () {
       const gcap = GAME.garrisonCap(c);
       h += `<div class="sec">守军（${cap}/${gcap} 营）${cap > gcap ? '<span class="neg">超编，可遣散</span>' : ''}</div>`;
       const picked = selectedUnits(c).length;
-      const actions = `<button class="btn sm red" data-act="form">组建军团${picked ? '（' + picked + '）' : ''}</button><button class="btn sm" data-act="dismiss-garrison" ${disabledBecause(picked ? '' : '请先选择兵营')}>遣散所选</button>`;
+      const a = GAME.armyAt(c.tile), stationed = a?.f === P() ? a : null;
+      const actions = (stationed ? transferButton(stationed, c) :
+        `<button class="btn sm red" data-act="form">组建军团${picked ? '（' + picked + '）' : ''}</button>`) +
+        `<button class="btn sm" data-act="dismiss-garrison" ${disabledBecause(picked ? '' : '请先选择兵营')}>遣散所选</button>`;
       h += unitPanel(c, actions);
-      if (cap) h += `<div class="note">选择要编入军团的守军营，留空会编入全部守军。围城时守军停补，平时每季休整 +${DATA.UNIT_RECOVERY.garrison}，耗用丁口。</div>`;
-      const a = GAME.armyAt(c.tile);
+      if (cap) h += `<div class="note">选择一营或多营进行调动。围城时守军停补，平时每季休整 +${DATA.UNIT_RECOVERY.garrison}，耗用丁口。</div>`;
       if (a && a.f === P()) h += `<div class="row click" data-act="selarmy" data-arg="${a.id}"><span class="grow">城中驻有：<b>${esc(GAME.armyName(a))}</b>（${a.units.length} 营）</span><span class="cost">选取 ›</span></div>`;
       h += `<div class="sec">征兵</div>`;
       if (c.f === 'song') h += eliteCard(a?.f === P() ? a : null);
       for (const u of GAME.unitOptions(c)) {
         const k = GAME.unitCost(c, u), ok = GAME.canAffordUnit(c, u);
-        h += `<div class="row ${ok ? 'click' : ''}" ${ok ? `data-act="recruit" data-arg="${u}"` : ''} style="${ok ? '' : 'opacity:.45'}">${UNITART.img(P(), u, 52, 'big')}<span class="grow"><b>${unitName(P(), u)}</b>${U[u].home ? ' <span class="chip">本地</span>' : ''} <span class="note">攻${U[u].atk} 守${U[u].def} 行${U[u].mv}</span><br><span class="note">${U[u].desc}</span>${unitCounterNotes(u)}</span><span class="cost">钱${k.gold} 兵${k.man}${k.horse ? ' 马' + k.horse : ''}${k.iron ? ' 铁' + k.iron : ''}<br>工${k.prod}·${Math.ceil(k.prod / Math.max(0.1, y.prod * GAME.E()))}${TU()}</span></div>`;
+        h += `<div class="row recruit-row">${UNITART.img(P(), u, 52, 'big')}<span class="grow"><b>${unitName(P(), u)}</b>${U[u].home ? ' <span class="chip">本地</span>' : ''} <span class="note">攻${U[u].atk} 守${U[u].def} 行${U[u].mv}</span><br><span class="note">${U[u].desc}</span>${unitCounterNotes(u)}</span>
+          <span class="cost" data-recruit-cost data-cost="${esc(JSON.stringify(k))}">每营 · ${recruitCostText(k, 1)}</span>
+          <span class="recruit-order"><label>数量 <select data-recruit-count aria-label="${esc(unitName(P(), u))}征兵数量">
+            ${[1, 2, 3, 4, 5].map(n => `<option value="${n}">${n} 营</option>`).join('')}</select></label>
+            <button type="button" class="btn sm" data-act="recruit" data-arg="${u}" ${disabledBecause(ok ? '' : '户口或军资不足')}>排入队列</button></span></div>`;
       }
     } else {
       if (c.buildings.quechang) h += '<div class="sec">榷场</div><p class="note">' + (GAME.borderMarketOpen(c)
@@ -1413,10 +1497,13 @@ var UI = (function () {
       <div class="army-merge-orders">${mergeButton(o, 'merge', '并入本军', GAME.mergeInfo(a.id, o.id))}${mergeButton(o, 'merge-out', '本军并入对方', GAME.mergeInfo(o.id, a.id))}</div></div>`).join('') + '</div>';
     h += `<div class="sec">各营</div><div class="note army-upkeep">每季军饷 ${upkeepText(GAME.armyUpkeep(a))}</div>`;
     if (dismissal) h += `<div class="note neg">${esc(dismissal)}</div>`;
-    h += unitPanel(a, '', locked);
-    if (inOwn && c.garrison.length && a.units.length < GAME.armyCap(a)) {
+    const leaving = inOwn ? batchButton('transfer-city', '留驻所选', a.id, selectedUnits(a).length ? '' : '请先选择兵营') : '';
+    h += unitPanel(a, leaving, locked);
+    if (inOwn && c.garrison.length) {
       h += `<div class="sec">城中守军可补入</div>`;
-      h += c.garrison.map((u, i) => `<div class="row click" data-act="toArmy" data-arg="${i}">${UNITART.img(P(), u.t, 34)}<span class="grow">${unitName(P(), u.t)}　${fmt(u.s * 5)} 人</span><span class="cost">补入 ›</span></div>`).join('');
+      h += `<div class="btns">${transferButton(a, c)}</div>`;
+      h += c.garrison.map((u, i) => `<div class="row unit-row"><button type="button" class="unit-select" data-act="garrison-pick" data-arg="${i}" aria-pressed="${unitPick.has(u)}" ${u.training == null ? '' : 'disabled'}>
+        ${UNITART.img(P(), u.t, 34)}<span class="grow">${unitName(P(), u.t)} · ${fmt(u.s * 5)} 人${u.training == null ? '' : ' · 正在换装'}</span></button></div>`).join('');
     }
     h += `<p class="note">${TOUCH.matches ? '轻点目标格查看路线，再点一次或点「出发」' : '选中后右键目标格行军，或左键点两次'}。目标格是交战中的敌军时才会进攻。</p><p class="note">${recoveryText()}</p>`;
     return h;
@@ -1533,11 +1620,15 @@ var UI = (function () {
           else toast('此建筑已不可拆除');
         });
         break;
-      case 'recruit':
-        if (c?.f !== P() || !GAME.unitOptions(c).includes(arg)) { toast('此城暂不可募此营'); break; }
-        if (GAME.queueUnit(c.id, arg)) { guide('recruit'); refreshSide(); refreshTop(); }
-        else toast('户口或钱粮军资不足');
+      case 'recruit': {
+        const count = Number(el.closest('.recruit-row').querySelector('[data-recruit-count]').value);
+        const queued = c?.f === P() ? GAME.queueUnits(c.id, arg, count) : 0;
+        if (queued) guide('recruit', true);
+        else { toast('仅排入 0 营，户口或军资不足'); break; }
+        toast(queued < count ? `仅排入 ${queued} 营` : `已排入 ${queued} 营`);
+        refreshSide(); refreshTop();
         break;
+      }
       case 'deq':
         if (c?.f !== P() || !c.queue[+arg]) { toast('此项军令工单已不在列'); break; }
         GAME.dequeue(c.id, +arg); refreshSide(); refreshTop(); break;
@@ -1560,11 +1651,8 @@ var UI = (function () {
       case 'donate-open': showDonation(); break;
       case 'donate': { const d = GAME.donateInfo(P()); const n = arg === 'all' ? d.left : Math.ceil(d.cap / 4); const got = GAME.donate(P(), n); if (!got) toast('本季已捐满或国库不足'); showTech(); refreshTop(); break; }
       case 'govpick':
-        if (c?.f !== P()) { toast('此城不可任命知州'); break; }
-        pickGeneral('任命知州', g => true, g => g.zheng, gid => {
-          if (c.f === P() && GAME.assignGovernor(gid, c.id)) { guide('gov'); refreshSide(); }
-          else toast('这名将领暂时不能担任此城的知州');
-        });
+        if (c?.f === P()) pickGovernor(c);
+        else toast('此城不可任命知州');
         break;
       case 'govoff':
         if (c?.f !== P() || c.governor == null) { toast('此城暂无知州可卸'); break; }
@@ -1574,8 +1662,7 @@ var UI = (function () {
         else toast('请先为本城任命知州');
         break;
       case 'delegate-all':
-        for (const own of GAME.citiesOf(P())) own.delegated = arg === 'on' && own.governor != null;
-        refreshSide(); showCities(); break;
+        showDelegationBatch(arg === 'on', returnToList(showCities)); break;
       case 'recruit-elite':
         if (GAME.army(+arg)?.f === P() && GAME.queueElite(+arg)) { refreshSide(); refreshTop(); }
         else toast(GAME.eliteInfo(GAME.army(+arg)).reason || '此军不可募背嵬');
@@ -1600,17 +1687,9 @@ var UI = (function () {
       }
       case 'dismiss-garrison': dismissSelected(c, selectedUnits(c)); break;
       case 'form': {
-        if (c?.f !== P()) { toast('仅可在本国城池组军'); break; }
-        if (GAME.armyAt(c.tile)) { toast('城中已驻一军，请先令其出城或将守军补入该军'); break; }
-        const picked = selectedUnits(c), idx = picked.length ? picked : c.garrison.map((u, i) => i);
-        pickGeneral('择将统军', g => !(g.wound > 0), g => g.tong, gid => {
-          const cap = GAME.capFor(gid);
-          const na = c.f === P() && GAME.formArmy(c.id, gid, idx.slice(0, cap));
-          if (na) {
-            select({ type: 'army', id: na.id, tile: na.tile }); guide('form');
-            toast(`${idx.length > cap ? `主将仅领 ${cap} 营。` : ''}军团已成，本${TU()}行军力减半`);
-          } else toast(GAME.armyAt(c.tile) ? '城中已驻一军' : '所选军营或将领已不可用于组军');
-        }, true);
+        if (c?.f !== P() || GAME.armyAt(c.tile)) { toast('此城暂时无法组建军团'); break; }
+        const requested = c.garrison.filter(u => unitPick.has(u));
+        formWithOfficers(c, requested.length ? requested : c.garrison.slice());
         break;
       }
       case 'selarmy': {
@@ -1665,23 +1744,11 @@ var UI = (function () {
       }
       case 'dismiss-unit': dismissSelected(a, [+arg]); break;
       case 'dismiss-army': if (a) confirmDismissArmy(a); break;
-      case 'toCity': {
-        const home = a && GAME.cityAt(a.tile), unit = a?.units[+arg];
-        if (home?.f !== P() || a?.f !== P()) { toast('军团必须驻扎在本国城池'); break; }
-        if (GAME.transferToCity(a.id, +arg)) {
-          if (!GAME.army(a.id)) select({ type: 'city', id: home.id, tile: home.tile });
-          else refreshSide();
-          RENDER.markDirty(); refreshTop();
-        } else toast(unit?.training != null ? '此营正在换装，不可留驻' : '所选军营已不在列');
-        break;
-      }
-      case 'toArmy': {
-        const home = a && GAME.cityAt(a.tile), unit = home?.garrison[+arg];
-        if (home?.f !== P() || a?.f !== P()) { toast('仅可补入本城守军'); break; }
-        if (GAME.transferToArmy(a.id, +arg)) { refreshSide(); RENDER.markDirty(); refreshTop(); }
-        else if (!unit) toast('所选守军已不在列');
-        else if (unit.training != null) toast('此营正在换装，不可补入');
-        else toast(a.units.length >= GAME.armyCap(a) ? '本军已满编' : '背嵬已足三营');
+      case 'transfer-city': showTransfer(GAME.army(+arg), false); break;
+      case 'transfer-army': showTransfer(GAME.army(+arg), true); break;
+      case 'garrison-pick': {
+        const unit = a && GAME.cityAt(a.tile)?.garrison[+arg];
+        if (unit && unit.training == null) { unitPick.has(unit) ? unitPick.delete(unit) : unitPick.add(unit); refreshSide(); }
         break;
       }
       case 'merge':
@@ -1738,8 +1805,59 @@ var UI = (function () {
       case 'dipfilter': dipFilter = arg; showDiplomacy(); break;
       case 'nation': showNation(arg); break;
       case 'cities': showCities(); break;
+      case 'city-page': cityPage = arg; showCities(); break;
+      case 'city-idle-filter': cityQueueIdle = !cityQueueIdle; showCities(); break;
       case 'city-filter': cityFilter = arg; showCities(); break;
       case 'city-sort': citySort = arg; showCities(); break;
+      case 'city-governor': {
+        const town = GAME.city(+arg);
+        if (town?.f === P()) pickGovernor(town, returnToList(showCities));
+        break;
+      }
+      case 'city-unassign':
+      case 'city-delegate': {
+        const town = GAME.city(+arg);
+        if (town?.f !== P() || town.governor == null) break;
+        const back = returnToList(showCities);
+        if (k === 'city-unassign') { GAME.unassign(town.governor); toast(`已卸任${town.name}知州`); }
+        else town.delegated = !town.delegated;
+        refreshSide(); refreshTop(); back();
+        break;
+      }
+      case 'city-plan-build': {
+        const town = GAME.city(+arg);
+        if (town?.f === P()) pickBuilding(returnToList(showCities), town);
+        break;
+      }
+      case 'batch-build':
+      case 'batch-governor':
+      case 'batch-relief':
+      case 'batch-loyalty':
+      case 'batch-captive':
+      case 'batch-army-reward': {
+        const render = el.closest('.task-overview') ? showTasks :
+          k === 'batch-loyalty' || k === 'batch-captive' ? showGenerals :
+          k === 'batch-army-reward' ? () => showArmies(arg) : showCities;
+        const batch = { 'batch-build': pickBuilding, 'batch-governor': showGovBatch, 'batch-relief': showReliefBatch,
+          'batch-loyalty': showLoyaltyBatch, 'batch-captive': showCaptiveBatch, 'batch-army-reward': showArmyRewardBatch };
+        batch[k](returnToList(render));
+        break;
+      }
+      case 'tasks': showTasks(); break;
+      case 'task-town': {
+        const town = GAME.city(+arg);
+        if (town?.f === P()) { closeModal(); select({ type: 'city', id: town.id, tile: town.tile }); cityTab = 'gov'; setDrawer(true); refreshSide(); RENDER.centerOn(town.tile); }
+        break;
+      }
+      case 'task-general': showGeneral(+arg, { back: returnToList(showTasks) }); break;
+      case 'list-reward-army': {
+        const army = GAME.army(+arg);
+        if (army?.f !== P()) break;
+        const sort = el.closest('.army-overview').dataset.sort, back = returnToList(() => showArmies(sort));
+        if (!GAME.rewardArmy(army.id)) toast('近两季已犒赏，或府库不足');
+        refreshTop(); refreshSide(); back();
+        break;
+      }
       case 'armies': showArmies(arg); break;
       case 'chron': showChronicle(arg); break;
       case 'honors': showHonors(); break;
@@ -1839,31 +1957,39 @@ var UI = (function () {
     });
     $('notice-ok').onclick = closeModal;
   }
-  function pickGeneral(title, filter, sortKey, cb, allowNone) {
+  function pickGeneral(title, filter, sortKey, cb, allowNone, options = {}) {
     const noneLabel = typeof allowNone === 'string' ? allowNone : '不设主将';
     const noneCap = typeof allowNone === 'string' ? '' : '4';
     const list = S().generals.filter(g => g.f === P() && GAME.availableIdle(g) && filter(g)).sort((x, y) => sortKey(y) - sortKey(x));
     const ready = '<p class="note">目前没有空闲将领。可以等科举、等将领来投，或在将领名册中召回人选。</p>';
-    const choose = id => `<button class="btn sm" type="button" data-pg="${id}">选</button>`;
+    const choose = id => `<button class="btn sm" type="button" data-pg="${id}">${id < 0 && options.skip ? '跳过' : '选'}</button>`;
+    const recommend = g => options.effect && g === list[0] ? ' <span class="chip pos">荐</span>' : '';
+    const modalOptions = { width: options.effect ? '920px' : '720px', onClose: options.back || (() => {}), footer: options.footer };
     if (phone.matches) {
       const cards = list.map(g => recordCard(
-        `${PORTRAIT.img(g, 40, 'alt=""')}<div class="record-name"><button type="button" class="record-link" data-pg-gen="${g.id}"><b>${esc(g.name)}</b></button>${generalBadges(g)}</div>
+        `${PORTRAIT.img(g, 40, 'alt=""')}<div class="record-name"><button type="button" class="record-link" data-pg-gen="${g.id}"><b>${esc(g.name)}</b></button>${generalBadges(g)}${recommend(g)}</div>
         <span class="note">${stanceTag(g)} · 可统 ${GAME.capFor(g.id)} 营</span>`,
-        `<div class="chips">${generalStatChips(g)}</div>`, choose(g.id))).join('');
+        `<div class="chips">${generalStatChips(g)}</div>${options.effect ? '<p class="note">' + options.effect(g) + '</p>' : ''}`, choose(g.id))).join('');
       const none = allowNone ? recordCard(`<b>${noneLabel}</b>${noneCap ? ' <span class="note">可统 4 营</span>' : ''}`, '', choose(-1)) : '';
-      openModal(`<h1>${title}</h1><div class="record-list record-picker">${none}${cards}${list.length ? '' : ready}</div>`, { width: '720px', onClose: () => {} });
+      openModal(`<h1>${title}</h1><div class="record-list record-picker">${options.effect ? cards + none : none + cards}${list.length ? '' : ready}</div>`, modalOptions);
     } else {
-      let h = `<h1>${title}</h1><div class="scroll" style="max-height:60vh"><table class="t general-picker-table"><tr><th>姓名</th><th>年</th><th>统</th><th>武</th><th>智</th><th>政</th><th>特技</th><th>立场</th><th>统兵</th><th></th></tr>`;
-      if (allowNone) h += `<tr><td>${noneLabel}</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td>${noneCap}</td><td><button class="btn sm" data-pg="-1">选</button></td></tr>`;
-      for (const g of list) h += `<tr><td>${PORTRAIT.img(g, 30)} <b>${g.name}</b>${g.hist ? ' <span class=chip>史</span>' : ''}</td><td>${S().year - g.birth}</td><td>${g.tong}</td><td>${g.wu}</td><td>${g.zhi}</td><td>${g.zheng}</td><td>${GAME.skillList(g).map(k => `<span class="skill" title="${DATA.SKILLS[k]}">${k}</span>`).join(' ')}</td><td>${stanceTag(g)}</td><td>${GAME.capFor(g.id)}</td><td>${choose(g.id)}</td></tr>`;
+      let h = `<h1>${title}</h1><div class="scroll" style="max-height:60vh"><table class="t general-picker-table"><tr><th>姓名</th><th>年</th><th>统</th><th>武</th><th>智</th><th>政</th><th>特技</th><th>立场</th><th>统兵</th>${options.effect ? '<th>' + (options.effectHeading || '效果') + '</th>' : ''}<th></th></tr>`;
+      const none = allowNone ? `<tr><td>${noneLabel}</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td>${noneCap}</td>${options.effect ? '<td></td>' : ''}<td>${choose(-1)}</td></tr>` : '';
+      if (!options.effect) h += none;
+      for (const g of list) h += `<tr><td>${PORTRAIT.img(g, 30)} <b>${esc(g.name)}</b>${g.hist ? ' <span class=chip>史</span>' : ''}${recommend(g)}</td><td>${S().year - g.birth}</td><td>${g.tong}</td><td>${g.wu}</td><td>${g.zhi}</td><td>${g.zheng}</td><td>${GAME.skillList(g).map(k => `<span class="skill" title="${DATA.SKILLS[k]}">${k}</span>`).join(' ')}</td><td>${stanceTag(g)}</td><td>${GAME.capFor(g.id)}</td>${options.effect ? '<td>' + options.effect(g) + '</td>' : ''}<td>${choose(g.id)}</td></tr>`;
+      if (options.effect) h += none;
       h += `</table>${list.length ? '' : ready}</div>`;
-      openModal(h, { width: '720px', onClose: () => {} });
+      openModal(h, modalOptions);
     }
     $('modal').onclick = e => {
       const info = e.target.closest('[data-pg-gen]');
-      if (info) { showGeneral(+info.dataset.pgGen, { back: () => pickGeneral(title, filter, sortKey, cb, allowNone), readOnly: true }); return; }
+      if (info) { showGeneral(+info.dataset.pgGen, { back: () => pickGeneral(title, filter, sortKey, cb, allowNone, options), readOnly: true }); return; }
       const b = e.target.closest('[data-pg]'); if (!b) return; const id = +b.dataset.pg;
-      closeModal(); cb(id < 0 ? null : id); refreshTop();
+      if (!options.keepOpen || id < 0) {
+        modalOnClose = () => {};
+        closeModal();
+      }
+      cb(id < 0 ? null : id); refreshTop();
     };
   }
 
@@ -2078,14 +2204,7 @@ var UI = (function () {
       return;
     }
     if (k === 'exchange') { pickExchange(g, redraw); return; }
-    if (k === 'gov') {
-      pickCity('任 ' + g.name + ' 为知州', () => true, cid => {
-        if (GAME.assignGovernor(id, cid)) { guide('gov'); toast(`${g.name}出知${GAME.city(cid).name}`); }
-        else toast('这名将领暂时不能担任此城的知州');
-        redraw();
-      }, redraw);
-      return;
-    }
+    if (k === 'gov') { if (appointable(g)) pickCity(g, redraw); return; }
     if (k === 'assign') { pickArmyFor(g, redraw); return; }
     if (k === 'recall') GAME.unassign(id);
     if (k === 'reward') {
@@ -2145,7 +2264,7 @@ var UI = (function () {
       `<table class="t"><tr><th>姓名</th><th>关押地点</th><th>时日</th><th>四维</th><th></th></tr>${missing.map(g =>
         `<tr class="card-link" data-general="${g.id}"><td>${desktopName(g)}</td><td>${statusText(g)}</td><td>${captiveTenure(g)}</td>
           <td>${generalStatChips(g)}</td><td class="record-actions-cell">${generalButtons(g)}</td></tr>`).join('')}</table>`;
-    const top = `<div class="ledger-head roster-toolbar">${generalTabs('roster')}<button type="button" class="btn sm" data-act="hire">张榜招贤</button></div>
+    const top = `<div class="ledger-head roster-toolbar">${generalTabs('roster')}<div class="btns"><button type="button" class="btn sm" data-act="hire">张榜招贤</button>${batchButton('batch-loyalty', '赏赐忠诚偏低者')}</div></div>
       <p class="note governor-count">州郡 ${seats.length} 座 · 知州缺 ${vacancies} 员</p>
       ${filterTabs('genfilter', '职守筛选', filters, genFilter)}`;
     openModal(`<h1>文武百官</h1><div class="${phone.matches ? 'ledger roster-ledger' : ''}">${top}
@@ -2154,7 +2273,7 @@ var UI = (function () {
         <button type="button" class="btn sm" data-g-direction>${genDir < 0 ? '高在先' : '低在先'}</button></div>` : ''}
       <div class="scroll" data-general-roster style="max-height:68vh">${roster.length ? list : '<p class="note">此列暂无将领。</p>'}
       ${missing.length ? '<div class="sec">陷敌诸将</div>' + missingList : ''}
-      ${caps.length ? '<div class="sec">囚中敌将</div>' + captiveList : ''}</div></div>`, { width: '1040px' });
+      ${caps.length ? '<div class="task-head"><h2 class="sec">囚中敌将</h2>' + batchButton('batch-captive', '批量处置') + '</div>' + captiveList : ''}</div></div>`, { width: '1040px' });
     $('modal').querySelector('[data-roster-order]')?.addEventListener('change', e => {
       genSort = e.target.value; genDir = -1; genPage = 0; showGenerals();
     });
@@ -2170,7 +2289,7 @@ var UI = (function () {
       const page = e.target.closest('[data-g-page]');
       if (page && !page.disabled) { genPage = +page.dataset.gPage; showGenerals(); return; }
       const button = e.target.closest('[data-g]');
-      if (button) { handleGeneralAction(button.dataset.g, +button.dataset.id, showGenerals); return; }
+      if (button) { handleGeneralAction(button.dataset.g, +button.dataset.id, returnToList(showGenerals)); return; }
       const row = e.target.closest('[data-general]');
       if (row) showGeneral(+row.dataset.general);
     };
@@ -2308,26 +2427,23 @@ var UI = (function () {
       confirmBox(`本军有 ${a.units.length} 营，改任后统兵上限为 ${cap} 营，超编时不可再并营。仍准改任？`, appoint);
     };
   }
-  function pickCity(title, filter, cb, onBack) {
-    const list = GAME.citiesOf(P()).filter(filter).sort((a, b) => b.pop - a.pop);
-    const picker = city => {
-      const g = GAME.gen(city.governor);
-      return `<button type="button" class="ledger-link ledger-head" data-pc="${city.id}"><span><strong>${esc(city.name)}</strong>
-        <span class="ledger-meta"><span>${city.pop} 万户</span><span>民心 ${Math.round(city.loyalty)}</span></span></span>
-        <span class="ledger-state">${g ? esc(g.name) : '知州空缺'}</span></button>`;
-    };
-    const group = (label, entries) => entries.length ? `<h2 class="ledger-heading">${label}</h2>${entries.map(picker).join('')}` : '';
-    let h = `<h1>${esc(title)}</h1><div class="scroll" style="max-height:60vh"><table class="t city-list"><tr><th>城</th><th>户口（万）</th><th>民心</th><th>现任知州</th><th></th></tr>`;
-    for (const c of list) { const g = GAME.gen(c.governor); h += `<tr><td><b>${c.name}</b></td><td>${c.pop}</td><td>${Math.round(c.loyalty)}</td><td>${g ? g.name + '（政' + g.zheng + '）' : '—'}</td><td><button class="btn sm" data-pc="${c.id}">选</button></td></tr>`; }
-    h += `</table></div>`;
-    const mobile = `<h1>${esc(title)}</h1><div class="ledger city-picker-ledger">
-      ${group('知州空缺', list.filter(c => c.governor == null))}${group('已有知州', list.filter(c => c.governor != null))}
-      ${list.length ? '' : '<p class="note">没有可以任职的城池。</p>'}</div>`;
-    openModal(phone.matches ? mobile : h, { width: '600px', onClose: onBack || (() => {}) });
+  function pickCity(g, back) {
+    const list = GAME.citiesOf(P()).map(c => ({ c, gain: GAME.governorGain(g.id, c.id) }))
+      .sort((a, b) => (a.c.governor != null) - (b.c.governor != null) || b.gain.score - a.gain.score || a.c.id - b.c.id);
+    const rows = items => items.map(({ c, gain }) => {
+      const previous = GAME.gen(c.governor), marker = list[0]?.c === c ? ' ' + recommendBadge : '';
+      const change = governorEffect(gain) + (previous ? ' · 将替换 ' + esc(previous.name) : '');
+      return `<button type="button" class="ledger-link ledger-head" data-pc="${c.id}"><span><strong>${esc(c.name)}</strong>${marker}
+        <span class="note">${change}</span></span><span class="ledger-state">任命</span></button>`;
+    }).join('');
+    const group = (label, items) => items.length ? `<h2 class="ledger-heading">${label}</h2>${rows(items)}` : '';
+    openModal(`<h1>任命${esc(g.name)}为知州</h1><div class="ledger city-picker-ledger">
+      ${group('知州空缺', list.filter(({ c }) => c.governor == null))}${group('已有知州', list.filter(({ c }) => c.governor != null))}
+      ${list.length ? '' : '<p class="note">没有可以任职的城池。</p>'}</div>`,
+      { width: '680px', onClose: back, footer: govPreference() });
     $('modal').onclick = e => {
-      const b = e.target.closest('[data-pc]'); if (!b) return;
-      if (onBack) modalOnClose = null;
-      closeModal(); cb(+b.dataset.pc); refreshSide();
+      const button = e.target.closest('[data-pc]');
+      if (button) afterGovAssignment(g.id, GAME.city(+button.dataset.pc), back);
     };
   }
 
@@ -2744,6 +2860,7 @@ var UI = (function () {
       ${group('战斗与回合', row('回合动画', [0, 1, 2].map(v => `<button type="button" class="btn sm ${animSpeed === v ? 'red' : ''}" aria-pressed="${animSpeed === v}" data-anim="${v}">${['关闭', '常速', '快速'][v]}</button>`).join('')) +
         row('临阵动画', fieldSpeeds.map(([speed, label]) => opt('fieldSpeed', speed, label)).join('')) +
         row('敌军来犯', opt('defend', 'all', '逐战过问') + opt('defend', 'city', '仅守城时过问') + opt('defend', 'off', '全部交由守将')) +
+        row('悬殊之战', opt('decisiveBattle', 'off', '照常军议') + opt('decisiveBattle', 'auto', '胜算 90% 以上直接自动决战') + '<small class="note">仅用于主动进攻的野战，攻城照常军议。</small>') +
         row('敌方回合镜头', opt('follow', true, '跟随') + opt('follow', false, '不跟随')) +
         row('行动后自动选下一营', opt('fieldAutoNext', true, '开启') + opt('fieldAutoNext', false, '关闭')) +
         row('战场格线', opt('fieldGrid', true, '显示') + opt('fieldGrid', false, '隐藏')))}
@@ -2806,7 +2923,7 @@ var UI = (function () {
   // ---------- 新手引导 ----------
   const GUIDE = [['research', '在「科技」中选定研究方向'], ['build', '在城池「内政」页营建一座建筑'], ['recruit', '在城池「军务」页征募一营兵'], ['form', '点选守军，择将组建军团'],
     ['move', '选中军队，点目标格两次出发'], ['battle', '打赢一场战斗'], ['gov', '任命一位知州'], ['office', '在「朝堂」任命一位朝臣'], ['reward', '在「将领」中赏赐一位将领'], ['turns', '结束三个回合']];
-  function guide(k) { const s = S(); if (!s) return; s.guide = s.guide || {}; if (k === 'turns') { s.guide.nT = (s.guide.nT || 0) + 1; if (s.guide.nT < 3) return; } if (!s.guide[k]) { s.guide[k] = 1; if (!s.guide.off) toast('已成：' + GUIDE.find(x => x[0] === k)[1]); } }
+  function guide(k, quiet = false) { const s = S(); if (!s) return; s.guide = s.guide || {}; if (k === 'turns') { s.guide.nT = (s.guide.nT || 0) + 1; if (s.guide.nT < 3) return; } if (!s.guide[k]) { s.guide[k] = 1; if (!quiet && !s.guide.off) toast('已成：' + GUIDE.find(x => x[0] === k)[1]); } }
   function guideHTML() {
     const g = S().guide || {};
     if (g.off) return '';
@@ -2815,14 +2932,324 @@ var UI = (function () {
     return `<div class="sec">新手引导 <span class="r cost">${done}/${GUIDE.length}　<a data-act="guideoff" style="cursor:pointer">收起</a></span></div>` +
       GUIDE.map(([k, t]) => `<div class="row" style="padding:2px 4px">${g[k] ? '<span class="pos">已</span>' : '<span class="note">未</span>'}<span class="${g[k] ? 'note' : ''}">${t}</span></div>`).join('');
   }
+  const appointable = g => g?.f === P() && GAME.availableIdle(g);
+  const serving = g => g.f === P() && GEN_STATUSES.some(([status]) => status === g.status);
+  const ourCaptives = () => S().generals.filter(g => g.status === 'captive' && g.capBy === P());
+  const govPreference = () => `<label class="inline-choice"><input type="checkbox" data-gov-delegate ${SET.govDelegate ? 'checked' : ''}>同时委政</label>`;
+  const recommendBadge = '<span class="chip pos">荐</span>';
+
+  function governorEffect(gain) {
+    const metric = (label, value) => label + ' ' + (value >= 0 ? '+' : '−') + fmtAmount(Math.abs(value));
+    return [metric('粮', gain.food), metric('工', gain.prod), metric('钱', gain.gold), metric('文', gain.sci), '· ' + metric('民心目标', gain.loyalty)].join(' ');
+  }
+  function assignGov(gid, c, delegate = SET.govDelegate) {
+    if (c?.f !== P() || !appointable(GAME.gen(gid)) || !GAME.assignGovernor(gid, c.id)) return false;
+    if (delegate) c.delegated = true;
+    return true;
+  }
+  function afterGovAssignment(gid, c, back) {
+    if (assignGov(gid, c)) {
+      guide('gov', true);
+      toast(`已任命${GAME.gen(gid).name}为${c.name}知州${c.delegated ? '，并开启委政' : ''}`);
+    } else toast('这名将领暂时不能担任此城的知州');
+    refreshSide(); refreshTop(); back?.();
+  }
+  function pickGovernor(c, back) {
+    const gains = new Map(S().generals.filter(appointable).map(g => [g.id, GAME.governorGain(g.id, c.id)]));
+    pickGeneral('任命知州 · ' + esc(c.name), g => gains.has(g.id), g => gains.get(g.id).score,
+      gid => afterGovAssignment(gid, c, back), false, {
+        effect: g => governorEffect(gains.get(g.id)), effectHeading: '此城变化', footer: govPreference(), back,
+      });
+  }
+  function returnToList(render) {
+    const modal = $('modal');
+    const scroll = [...modal.querySelectorAll('.modal-content, .scroll, .table-scroll')].map(node => [node.scrollTop, node.scrollLeft]);
+    const folds = new Set([...modal.querySelectorAll('details[data-army-row][open]')].map(node => node.dataset.armyRow));
+    return () => {
+      render();
+      for (const node of modal.querySelectorAll('details[data-army-row]')) node.open = folds.has(node.dataset.armyRow);
+      [...modal.querySelectorAll('.modal-content, .scroll, .table-scroll')].forEach((node, i) => {
+        if (scroll[i]) [node.scrollTop, node.scrollLeft] = scroll[i];
+      });
+    };
+  }
+  function batchButton(action, label, arg = '', reason = '') {
+    return `<button type="button" class="btn sm" data-act="${action}" data-arg="${arg}" ${disabledBecause(reason)}>${label}</button>`;
+  }
+  function showBatch(title, rows, { note = '', back, apply, total, update, footer = '' }) {
+    const content = rows.map((row, i) => `<li class="batch-row" data-batch-row="${i}">
+      <label class="batch-item"><input type="checkbox" data-batch-check="${i}" ${row.selected === false ? '' : 'checked'}>
+        <span><strong>${esc(row.name)}</strong><br><span class="note" data-batch-detail>${esc(row.detail || '')}</span></span>
+      </label>${row.control || ''}</li>`).join('');
+    openModal(`<h1>${title}</h1>${note ? '<p class="note">' + note + '</p>' : ''}
+      ${rows.length ? '<ul class="batch-list">' + content + '</ul>' : '<p class="note">当前没有可办理的项目。</p>'}`,
+      { width: '680px', onClose: back, footer: `${footer}<p data-batch-total aria-live="polite"></p>
+        <div class="btns"><button class="btn" type="button" data-batch-cancel>取消</button>
+        <button class="btn red" type="button" data-batch-confirm>确认</button></div>` });
+    const root = $('modal'), confirm = root.querySelector('[data-batch-confirm]');
+    const checks = [...root.querySelectorAll('[data-batch-check]')];
+    const chosen = () => rows.filter((row, i) => checks[i].checked);
+    const renderTotal = () => {
+      const selected = chosen();
+      const cost = selected.reduce((sum, row) => sum + (row.cost || 0), 0);
+      const shortage = cost ? fundsShortfall(GAME.fac(P()).gold, cost) : '';
+      confirm.disabled = !selected.length || !!shortage;
+      root.querySelector('[data-batch-total]').textContent =
+        (total ? total(selected, cost) : `已选 ${selected.length} 项 · 合计 ${cost} 贯`) + (shortage ? ' · ' + shortage : '');
+      update?.(root, selected);
+    };
+    root.querySelector('.batch-list')?.addEventListener('change', renderTotal);
+    renderTotal();
+    root.querySelector('[data-batch-cancel]').onclick = closeModal;
+    confirm.onclick = () => {
+      const selected = chosen();
+      modalOnClose = () => {};
+      try {
+        batchingOrders = true;
+        apply(selected);
+      } finally { batchingOrders = false; }
+      refreshTop(); refreshSide(); RENDER.markDirty();
+      if (back) back(); else { modalOnClose = null; closeModal(); }
+    };
+  }
+  function showGovBatch(back) {
+    const candidates = S().generals.filter(g => appointable(g) &&
+      (SET.govIncludeMartial || Math.max(g.tong, g.wu) - g.zheng < 10));
+    const vacancies = GAME.citiesOf(P()).filter(c => c.governor == null);
+    const pairs = vacancies.map(c => ({
+      c, candidates: candidates.map(g => ({ g, gain: GAME.governorGain(g.id, c.id) }))
+        .sort((a, b) => b.gain.score - a.gain.score || a.g.id - b.g.id),
+    }));
+    const available = pairs.flatMap(({ c, candidates }) => candidates.map(choice => ({ c, ...choice })))
+      .filter(row => row.gain.score > 0)
+      .sort((a, b) => b.gain.score - a.gain.score || a.c.id - b.c.id || a.g.id - b.g.id);
+    const filled = new Set(), used = new Set(), rows = [];
+    for (const { c, g, gain } of available) {
+      if (filled.has(c.id) || used.has(g.id)) continue;
+      filled.add(c.id); used.add(g.id);
+      const options = pairs.find(pair => pair.c === c).candidates.map(({ g: candidate, gain: change }) =>
+        `<option value="${candidate.id}" ${candidate === g ? 'selected' : ''}>${esc(candidate.name)} · ${governorEffect(change)}</option>`).join('');
+      rows.push({ c, gid: g.id, name: c.name, detail: governorEffect(gain),
+        control: `<label class="batch-select"><span>拟任人选</span><select data-gov-choice aria-label="${esc(c.name)}拟任人选">${options}</select></label>` });
+    }
+    showBatch('一键补缺', rows, {
+      back, footer: govPreference(),
+      note: '已为有正收益的空缺城池推荐人选。你可以取消某项，或改选其他空闲将领。',
+      update(root) {
+        const picks = [...root.querySelectorAll('[data-gov-choice]')];
+        const checks = [...root.querySelectorAll('[data-batch-check]')];
+        picks.forEach((select, i) => {
+          rows[i].gid = Number(select.value);
+          const row = select.closest('li');
+          row.querySelector('[data-batch-detail]').textContent = governorEffect(GAME.governorGain(rows[i].gid, rows[i].c.id));
+        });
+        picks.forEach((select, i) => {
+          // 已选行只能选未被其他已选项占用的人。
+          const occupied = new Set(rows.flatMap((row, j) => i !== j && checks[j].checked ? [row.gid] : []));
+          for (const option of select.options) option.disabled = occupied.has(Number(option.value)) && !option.selected;
+          checks[i].disabled = !checks[i].checked && occupied.has(rows[i].gid);
+        });
+      },
+      apply(selected) {
+        const count = selected.filter(row => row.c.governor == null && assignGov(row.gid, row.c)).length;
+        if (count) guide('gov', true);
+        toast(`已任命 ${count} 名知州`);
+      },
+    });
+  }
+  function constructionDetail(c, id) {
+    const work = GAME.buildingCost(c, id), rate = GAME.cityYield(c).prod * GAME.E();
+    const eta = rate > 0 ? c.queue.reduce((sum, q) => sum + Math.max(1, Math.ceil((q.cost - q.prog) / rate)), 0) +
+      Math.max(1, Math.ceil(work / rate)) : 0;
+    return { work, detail: `需工 ${work} · ${eta ? '预计 ' + eta + ' 回合完工' : '当前产出不足以完工'}` };
+  }
+  function pickBuilding(back, c = null) {
+    const own = c ? [c] : GAME.citiesOf(P());
+    const choices = new Map();
+    for (const town of own) for (const id of GAME.buildOptions(town)) {
+      if (!choices.has(id)) choices.set(id, []);
+      choices.get(id).push(town);
+    }
+    const list = [...choices.entries()].sort((a, b) => c ? GAME.buildingCost(c, a[0]) - GAME.buildingCost(c, b[0]) :
+      b[1].length - a[1].length || B[a[0]].prod - B[b[0]].prod);
+    const cards = list.map(([id, towns], i) => `<button type="button" class="choice" data-building-choice="${id}">
+      ${B[id].name}${i === 0 ? ' ' + recommendBadge : ''}<small>${B[id].desc} · ${c ? constructionDetail(c, id).detail : towns.length + ' 城可建'}</small></button>`).join('');
+    openModal(`<h1>${c ? esc(c.name) + ' · 排营造' : '批量营造'}</h1><div class="choices">${cards || '<p class="note">当前没有可建的建筑。</p>'}</div>`,
+      { width: '600px', onClose: back });
+    $('modal').onclick = e => {
+      const button = e.target.closest('[data-building-choice]');
+      if (!button) return;
+      const id = button.dataset.buildingChoice;
+      if (c) {
+        if (c.f === P() && GAME.queueBuilding(c.id, id)) {
+          guide('build', true); toast(`已为${c.name}排入${B[id].name}`); refreshTop(); refreshSide(); back();
+        } else toast('条件已变化，暂时无法排入营造队列');
+        return;
+      }
+      const rows = choices.get(id).map(town => ({ name: town.name, c: town, ...constructionDetail(town, id) }));
+      showBatch('批量营造 · ' + B[id].name, rows, {
+        back, note: '按当前产出和队列估算完工时间。营造使用各城的工，排入队列时无需扣钱。',
+        total: selected => `已选 ${selected.length} 城 · 合计 ${selected.reduce((sum, row) => sum + row.work, 0)} 工 · 0 贯`,
+        apply(selected) {
+          const count = selected.filter(row => row.c.f === P() && GAME.queueBuilding(row.c.id, id)).length;
+          if (count) guide('build', true);
+          toast(`已为 ${count} 座城排入${B[id].name}`);
+        },
+      });
+    };
+  }
+  function showReliefBatch(back) {
+    const gold = GAME.fac(P()).gold;
+    const rows = GAME.citiesOf(P()).filter(GAME.reliefReady).sort((a, b) => a.loyalty - b.loyalty).map(c => {
+      const cost = GAME.reliefCost(c);
+      return { c, name: c.name, cost, selected: c.loyalty < 45 && gold >= cost,
+        detail: `民心 ${fmtAmount(c.loyalty)} → ${fmtAmount(Math.min(100, c.loyalty + 15))} · ${cost} 贯` };
+    });
+    showBatch('批量赈济', rows, {
+      back, apply(selected) {
+        const count = selected.filter(({ c }) => c.f === P() && GAME.relief(c.id, true)).length;
+        toast(`已赈济 ${count} 座城`);
+      },
+    });
+  }
+  function showLoyaltyBatch(back) {
+    const rows = S().generals.filter(g => serving(g) && g.loyalty < 100)
+      .sort((a, b) => a.loyalty - b.loyalty).map(g => {
+        const { cost, loyalty } = COURT.rewardTerms(g);
+        return { g, cost, name: g.name, selected: g.loyalty < 50,
+          detail: `忠诚 ${fmtAmount(g.loyalty)} → ${fmtAmount(loyalty)} · ${cost} 贯` };
+      });
+    showBatch('赏赐忠诚偏低者', rows, {
+      back, apply(selected) {
+        const count = selected.filter(({ g }) => serving(g) && COURT.reward(g.id)).length;
+        if (count) { guide('reward', true); AUDIO.play('coin'); }
+        toast(`已赏赐 ${count} 名将领`);
+      },
+    });
+  }
+  function showArmyRewardBatch(back) {
+    const rows = S().armies.filter(a => a.f === P() && GAME.rewardReady(a)).map(a => {
+      const cost = GAME.rewardCost(a);
+      return { a, name: GAME.armyName(a), cost,
+        detail: `士气 ${fmtAmount(a.morale)} → ${fmtAmount(Math.min(GAME.moraleCap(a.f), a.morale + 30))}${a.gen == null ? '' : ' · 主将经验 +15'} · ${cost} 贯` };
+    });
+    showBatch('犒赏可犒诸军', rows, {
+      back, note: '逐支军团犒赏，每军两季一次。每年一次的全国犒赏单独计算。',
+      apply(selected) {
+        const count = selected.filter(({ a }) => a.f === P() && GAME.rewardArmy(a.id)).length;
+        toast(`已犒赏 ${count} 支军团`);
+      },
+    });
+  }
+  function showCaptiveBatch(back) {
+    const captives = ourCaptives();
+    const rows = captives.map(g => {
+      const chance = GAME.captiveRecruitChance(g.id), prospect = chance >= .5 ? '把握较大' : chance >= .25 ? '有一定把握' : '把握较低';
+      return `<li class="batch-row"><span><strong>${esc(g.name)}</strong><br>
+        <span class="note">${esc(facName(g.f))} · 招降${prospect}</span></span>
+        <label class="batch-select"><span>处置</span><select data-captive-order="${g.id}" aria-label="${esc(g.name)}处置">
+          <option value="">暂押</option><option value="recruit">招降</option><option value="release">释放</option><option value="exec">斩</option>
+        </select></label></li>`;
+    }).join('');
+    openModal(`<h1>批量处置俘将</h1>${rows ? '<ul class="batch-list">' + rows + '</ul>' : '<p class="note">当前没有囚中敌将。</p>'}`, {
+      width: '620px', onClose: back, footer: '<p data-batch-total aria-live="polite"></p><div class="btns"><button class="btn" type="button" data-batch-cancel>取消</button><button class="btn red" type="button" data-captive-confirm>确认处置</button></div>',
+    });
+    const root = $('modal'), orders = [...root.querySelectorAll('[data-captive-order]')], confirm = root.querySelector('[data-captive-confirm]');
+    const update = () => {
+      const count = orders.filter(select => select.value).length;
+      confirm.disabled = !count;
+      root.querySelector('[data-batch-total]').textContent = `将处置 ${count} 人 · 合计 0 贯`;
+    };
+    for (const order of orders) order.onchange = update;
+    update();
+    root.querySelector('[data-batch-cancel]').onclick = closeModal;
+    confirm.onclick = () => {
+      let joined = 0, refused = 0, released = 0, executed = 0;
+      for (const order of orders) {
+        const id = Number(order.dataset.captiveOrder);
+        if (!order.value || GAME.captiveRecruitChance(id) == null) continue;
+        if (order.value === 'recruit') {
+          if (GAME.recruitCaptive(id, P())) joined++; else refused++;
+        } else if (order.value === 'release') { GAME.releaseCaptive(id); released++; }
+        else if (order.value === 'exec') { GAME.executeCaptive(id); executed++; }
+      }
+      toast(`招降成功 ${joined} 人、失败 ${refused} 人，释放 ${released} 人，斩 ${executed} 人`);
+      refreshTop(); refreshSide(); back();
+    };
+  }
+  function showDelegationBatch(enable, back) {
+    const rows = GAME.citiesOf(P()).filter(c => c.governor != null && !!c.delegated !== enable).map(c => ({
+      c, name: c.name, detail: esc(GAME.gen(c.governor).name) + (enable ? '将负责该城的营建、征兵和赈济' : '，收回委政后由你管理城务'),
+    }));
+    showBatch(enable ? '批量委政' : '批量收回委政', rows, {
+      back, apply(selected) {
+        let count = 0;
+        for (const { c } of selected) if (c.f === P() && c.governor != null) { c.delegated = enable; count++; }
+        toast(enable ? `已为 ${count} 座城开启委政` : `已收回 ${count} 座城的委政`);
+      },
+    });
+  }
+  function taskGroups() {
+    const towns = GAME.citiesOf(P()), generals = S().generals.filter(serving);
+    return [
+      { type: 'city', title: '缺知州', items: towns.filter(c => c.governor == null), action: 'batch-governor', label: '一键补缺' },
+      { type: 'city', title: '营造空闲', items: towns.filter(c => !c.queue.length), action: 'batch-build', label: '批量营造' },
+      { type: 'city', title: '民心低于 45', items: towns.filter(c => c.loyalty < 45), action: 'batch-relief', label: '批量赈济' },
+      { type: 'loyalty', title: '忠诚低于 40', items: generals.filter(g => g.loyalty < 40), action: 'batch-loyalty', label: '批量赏赐' },
+      { type: 'captive', title: '待处置俘将', items: ourCaptives(), action: 'batch-captive', label: '批量处置' },
+      { type: 'army', title: '路线未走完', items: S().armies.filter(a => a.f === P() && a.path?.length), action: 'armies', label: '查看军团' },
+    ];
+  }
+  const considerMartial = () => `<label class="inline-choice"><input type="checkbox" data-gov-martial ${SET.govIncludeMartial ? 'checked' : ''}>也考虑武将</label>`;
+  function showTasks() {
+    const groups = taskGroups().filter(group => group.items.length);
+    const content = groups.map(({ type, title, items, action, label }) => {
+      const rows = items.map(item => {
+        const button = (act, arg, name, detail) => `<button type="button" class="ledger-link task-link" data-act="${act}" data-arg="${arg}"><strong>${esc(name)}</strong><span class="note">${detail}</span></button>`;
+        if (type === 'city') return button('task-town', item.id, item.name, title === '民心低于 45' ? '民心 ' + fmtAmount(item.loyalty) : '查看内政');
+        if (type === 'army') return button('goto', 'a:' + item.id, GAME.armyName(item), item.mp > 0 ? '可以继续行军' : '本回合行军力已用完');
+        return button('task-general', item.id, item.name, type === 'loyalty' ? '忠诚 ' + fmtAmount(item.loyalty) : esc(facName(item.f)));
+      }).join('');
+      return `<section><div class="task-head"><h2 class="sec">${title} · ${items.length}</h2>
+        <div class="btns">${action === 'batch-governor' ? considerMartial() : ''}${batchButton(action, label)}</div></div><div class="task-links">${rows}</div></section>`;
+    }).join('');
+    openModal(`<h1>待办 ${groups.reduce((sum, group) => sum + group.items.length, 0)}</h1><div class="task-overview">
+      ${content || '<p class="note">当前没有待办。</p>'}</div>`, { width: '760px' });
+  }
+  function governorList(cities) {
+    const rows = cities.map(c => {
+      const g = GAME.gen(c.governor), y = GAME.cityYield(c);
+      const name = g ? esc(g.name) : '知州空缺';
+      const production = `粮 ${fmtAmount(y.food)} · 工 ${fmtAmount(y.prod)} · 钱 ${fmtAmount(y.gold)} · 文 ${fmtAmount(y.sci)}`;
+      const actions = batchButton('city-governor', g ? '更换' : '任命', c.id) +
+        batchButton('city-unassign', '卸任', c.id, g ? '' : '知州空缺') +
+        batchButton('city-delegate', c.delegated ? '收回委政' : '委政', c.id, g ? '' : '请先任命知州');
+      if (phone.matches) return recordCard(
+        `<div class="record-name"><strong>${esc(c.name)}</strong><span class="note">${name} · ${c.delegated ? '已委政' : '未委政'}</span></div>`,
+        `<p class="note">${production}</p>`, actions, `data-gov-city="${c.id}"`);
+      return `<tr data-gov-city="${c.id}"><td>${cityTitle(c)}</td><td>${name}</td><td>${production}</td>
+        <td>${c.delegated ? '已委政' : '未委政'}</td><td class="record-actions-cell">${actions}</td></tr>`;
+    }).join('');
+    const intro = '<div class="btns governor-tools">' + batchButton('batch-governor', '一键补缺') + considerMartial() + '</div>';
+    return intro + (!rows ? '<p class="note">没有符合筛选条件的城池。</p>' : phone.matches ? '<div class="record-list">' + rows + '</div>' :
+      `<table class="t"><tr><th>城池</th><th>现任知州</th><th>当前每季产出</th><th>委政</th><th>操作</th></tr>${rows}</table>`);
+  }
   function showCities() {
     const own = GAME.citiesOf(P());
-    const cities = own.filter(c => cityFilter === 'all' || c.tier === +cityFilter)
+    const cities = own.filter(c => (cityFilter === 'all' || c.tier === +cityFilter) &&
+      (cityPage !== 'overview' || !cityQueueIdle || !c.queue.length))
       .sort((a, b) => (citySort === 'tier' ? b.tier - a.tier : 0) || b.pop - a.pop);
     const tiers = filterTabs('city-filter', '按级别筛选', [['all', '全境'],
       ...DATA.CITY_TIERS.map((tier, i) => [String(i), tier.name])], cityFilter);
     const orders = filterTabs('city-sort', '排序', [['pop', '按户口排序'], ['tier', '按级别排序']], citySort);
-    const delegation = '<button type="button" class="btn red" data-act="delegate-all" data-arg="on">诸州委政</button><button type="button" class="btn" data-act="delegate-all" data-arg="off">诸州收回委政</button>';
+    const pages = filterTabs('city-page', '州府页面', [['overview', '概览'], ['governor', '知州']], cityPage);
+    const actions = `<div class="btns city-batch-tools">${batchButton('batch-build', '批量营造')}${batchButton('batch-relief', '赈济')}${phone.matches ? '' :
+      `<button type="button" class="btn sm" data-act="city-idle-filter" aria-pressed="${cityQueueIdle}">营造空闲</button>`}</div>`;
+    const delegation = batchButton('delegate-all', '诸州委政', 'on') + batchButton('delegate-all', '诸州收回委政', 'off');
+    const open = list => openModal(`<h1>州府一览</h1><div class="city-overview">${pages}${tiers}${list}</div>`,
+      { width: '960px', footer: delegation });
+    if (cityPage === 'governor') { open(governorList(cities)); return; }
+    const queueButton = c => batchButton('city-plan-build', '排营造', c.id, GAME.buildOptions(c).length ? '' : '没有可排入的建筑');
     const empty = '<p class="note">境内暂无此等城池。</p>';
     let list;
     if (phone.matches) {
@@ -2839,16 +3266,16 @@ var UI = (function () {
         const tier = GAME.cityTier(c).name;
         const status = c.delegated ? '委政' : c.governor == null ? '缺知州' : c.queue.length ? '营造中' : '闲';
         const details = pending.get(c);
-        return `<button type="button" class="city-ledger-row ${details ? 'city-pending' : ''}" data-act="goto" data-arg="c:${c.id}" data-city-row="${c.id}" data-city-tier="${tier}">
+        return `<div class="city-row-tools"><button type="button" class="city-ledger-row ${details ? 'city-pending' : ''}" data-act="goto" data-arg="c:${c.id}" data-city-row="${c.id}" data-city-tier="${tier}">
           <span class="city-imprint" aria-hidden="true">${esc(c.name[0])}</span><strong>${esc(c.name)}</strong>
           ${details ? `<span class="city-issue">${details.text}</span>` : `<span class="city-status"><span class="city-tier chip">${tier}</span><span class="chip">${status}</span></span>`}
-          <span class="city-pop">${fmtAmount(c.pop)} 万</span><span class="city-next" aria-hidden="true"></span></button>`;
+          <span class="city-pop">${fmtAmount(c.pop)} 万</span><span class="city-next" aria-hidden="true"></span></button>${queueButton(c)}</div>`;
       };
       const needs = [...pending.keys()].sort((a, b) => pending.get(a).rank - pending.get(b).rank);
       const normal = cities.filter(c => !pending.has(c)).map(row).join('');
-      list = `<div class="city-list-toolbar"><span class="note">${cities.length <= 99 ? GAME.cnNum(cities.length) : cities.length}城 · 待办 ${needs.length} · 委政 ${cities.filter(c => c.delegated).length}</span>
+      list = `<div class="city-list-toolbar"><span class="note">${cities.length <= 99 ? GAME.cnNum(cities.length) : cities.length}城 · 委政 ${cities.filter(c => c.delegated).length}</span>
         <details class="city-order"><summary class="text-action">排序 · ${citySort === 'tier' ? '级别' : '户口'}</summary>${orders}</details></div>
-        ${needs.length ? `<section class="city-tasks"><h2>待办</h2>${needs.map(row).join('')}</section>` : ''}
+        <section class="city-tasks"><div class="task-head"><h2>待办</h2>${batchButton('tasks', $('top-tasks').textContent)}</div>${needs.map(row).join('')}</section>
         ${normal ? `<section class="city-other"><h2>诸城</h2>${normal}</section>` : ''}${cities.length ? '' : empty}`;
     } else {
       const rows = cities.map(c => {
@@ -2856,12 +3283,12 @@ var UI = (function () {
         const loyalty = Math.round(c.loyalty);
         return `<tr class="click" data-act="goto" data-arg="c:${c.id}" style="cursor:pointer"><td><b>${cityTitle(c)}</b></td><td>${fmtAmount(c.pop)}</td>
           <td class="${loyalty < 30 ? 'neg' : ''}">${loyalty}</td><td>${sgn(y.food - y.foodNeed)}</td><td>${fmtAmount(y.prod)}</td><td>${fmtAmount(y.gold)}</td><td>${fmtAmount(y.sci)}</td><td>${c.garrison.length}</td>
-          <td>${q ? cityQueueName(c, q) : '<span class="neg">空闲</span>'}</td><td>${g ? esc(g.name) : ''}</td><td>${c.delegated ? '已委' : '未委'}</td></tr>`;
+          <td>${q ? cityQueueName(c, q) : '<span class="neg">空闲</span>'}</td><td>${g ? esc(g.name) : ''}</td><td>${c.delegated ? '已委' : '未委'}</td><td>${queueButton(c)}</td></tr>`;
       }).join('');
-      list = `${orders}<table class="t city-list"><tr><th>城</th><th>户口（万）</th><th>民心</th><th>粮</th><th>工</th><th>钱</th><th>文</th><th>守军（营）</th><th>营造</th><th>知州</th><th>委政</th></tr>
-        ${rows || '<tr><td colspan="11">' + empty + '</td></tr>'}</table>`;
+      list = `${orders}<table class="t city-list"><tr><th>城</th><th>户口（万）</th><th>民心</th><th>粮</th><th>工</th><th>钱</th><th>文</th><th>守军（营）</th><th>营造</th><th>知州</th><th>委政</th><th>操作</th></tr>
+        ${rows || '<tr><td colspan="12">' + empty + '</td></tr>'}</table>`;
     }
-    openModal(`<h1>州府一览</h1><div class="city-overview">${tiers}${list}</div>`, { width: '900px', footer: delegation });
+    open(actions + list);
   }
   function showArmies(sort) {
     const rows = S().armies.filter(a => a.f === P()).map(a => ({ a, upkeep: GAME.armyUpkeep(a) }));
@@ -2871,6 +3298,8 @@ var UI = (function () {
     const ready = rows.filter(({ a }) => a.path?.length && a.mp > 0).length;
     const march = ready ? `<button type="button" class="btn sm red" data-act="contall-panel">${ready} 军待续 · 全军继续</button>` : '';
     const mobile = phone.matches;
+    const reward = a => batchButton('list-reward-army', '犒军 ' + GAME.rewardCost(a) + ' 贯', a.id,
+      GAME.rewardReady(a) ? fundsShortfall(GAME.fac(P()).gold, GAME.rewardCost(a)) : '两季内已犒赏');
     const items = rows.map(({ a, upkeep }) => {
       const c = GAME.cityAt(a.tile), own = GAME.tileOwner(a.tile);
       const goal = a.path?.at(-1);
@@ -2883,13 +3312,13 @@ var UI = (function () {
         <span class="ledger-head"><strong>${name}</strong><span class="ledger-state">${where}</span></span>
         <span class="ledger-meta"><span>${state}</span><span>${troops} 人</span><span>士气 ${morale}</span></span></summary>
         <div class="ledger-detail"><p class="ledger-meta"><span>${leader}</span><span>${a.units.length} 营</span><span>每季军饷 ${upkeepText(upkeep)}</span></p>
-        <button type="button" class="btn sm" data-act="goto" data-arg="a:${a.id}">查看军团</button></div></details>`;
+        <button type="button" class="btn sm" data-act="goto" data-arg="a:${a.id}">查看军团</button>${reward(a)}</div></details>`;
       return `<tr data-act="goto" data-arg="a:${a.id}" style="cursor:pointer"><td><b>${name}</b></td><td>${a.gen != null ? leader : '—'}</td>
-        <td>${a.units.length}</td><td>${troops}</td><td>${morale}</td><td>${where}</td><td>${state}</td><td class="army-upkeep">${upkeepText(upkeep)}</td></tr>`;
+        <td>${a.units.length}</td><td>${troops}</td><td>${morale}</td><td>${where}</td><td>${state}</td><td class="army-upkeep">${upkeepText(upkeep)}</td><td>${reward(a)}</td></tr>`;
     }).join('');
-    const list = mobile ? items || '<p class="note">暂无军团。</p>' : `<table class="t"><tr><th>军</th><th>主将</th><th>营</th><th>兵力</th><th>士气</th><th>位置</th><th>状态</th><th>每季军饷</th></tr>${items}</table>`;
+    const list = mobile ? items || '<p class="note">暂无军团。</p>' : `<table class="t"><tr><th>军</th><th>主将</th><th>营</th><th>兵力</th><th>士气</th><th>位置</th><th>状态</th><th>每季军饷</th><th>操作</th></tr>${items}</table>`;
     openModal(`<h1>诸军</h1><div class="army-overview ${mobile ? 'ledger' : ''}" data-sort="${sort === 'gold' || sort === 'food' ? sort : ''}">
-      <div class="btns ledger-tabs">${sortButtons}${march}</div><div class="scroll" style="max-height:65vh">${list}</div></div>`, { width: '760px' });
+      <div class="btns ledger-tabs">${sortButtons}${march}${batchButton('batch-army-reward', '犒赏可犒诸军', sort || '')}</div><div class="scroll" style="max-height:65vh">${list}</div></div>`, { width: '760px' });
   }
   function logRow(e) { return `<div class="${e.type}" ${e.tile != null ? `data-act="gototile" data-arg="${e.tile}" style="cursor:pointer"` : ''}><span class="d">${e.d}</span>${esc(e.text)}${e.tile != null ? ' ◎' : ''}</div>`; }
   // 史册：「大事」为逐条记事；「本纪」由 EVENTS.annals() 提供（若有）
