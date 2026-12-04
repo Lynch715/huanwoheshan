@@ -266,11 +266,11 @@ var GAME = (function () {
     return null;
   }
   function seekReason(c, g, kind = seekKind(c)) {
-    if (!kind || seekKind(c) !== kind) return '须往本朝州城，或距本境三格内的敌城';
+    if (!kind || seekKind(c) !== kind) return '只能去本国州城，或离本国领土不超过三格的敌城';
     if (c.seekReady != null && !coalitionDue(c.seekReady)) {
-      return '曾遣人访察，尚须 ' + Math.max(1, Math.round((c.seekReady - S.T) * 90)) + ' 日';
+      return '之前已派人寻访，还要等 ' + Math.max(1, Math.round((c.seekReady - S.T) * 90)) + ' 日';
     }
-    if (g && (g.f !== S.player || !availableIdle(g))) return '须遣闲散将领';
+    if (g && (g.f !== S.player || !availableIdle(g))) return '请派空闲将领';
     return '';
   }
   function orderSeek(gid, cid, kind) {
@@ -436,7 +436,7 @@ var GAME = (function () {
   }
   function customName(value, ignoreRoster = false) {
     const name = String(value ?? '').normalize('NFC').trim();
-    if (!/^[\p{L}\p{M}· ]{1,14}$/u.test(name)) return { reason: '姓名须为一至十四字，仅收文字与间点' };
+    if (!/^[\p{L}\p{M}· ]{1,14}$/u.test(name)) return { reason: '姓名须为 1 到 14 个字符，只能用文字和间隔点' };
     if (DATA.GEN.some(row => row[0] === name)) return { reason: '此名与史实人物相重' };
     if (!ignoreRoster && S?.generals.some(g => g.name === name && !g.hist)) return { reason: '此名已经入册' };
     return { name };
@@ -447,11 +447,11 @@ var GAME = (function () {
     const { tong, wu, zhi, zheng, home, age, female, skill, role, art } = draft;
     const stats = [tong, wu, zhi, zheng];
     const c = opening ? S.cities.find(c => c.name === home && c.origF === 'song') : city(home);
-    if (!c || (opening ? c.origF !== 'song' : c.f !== S.player)) return { reason: '须选宋境州县为籍' };
+    if (!c || (opening ? c.origF !== 'song' : c.f !== S.player)) return { reason: '请选择宋朝境内的州县作为籍贯' };
     if (!stats.every(n => Number.isInteger(n) && n >= 30 && n <= 90) ||
-        (opening && stats.reduce((sum, n) => sum + n, 0) !== 260)) return { reason: '四维各须三十至九十，开局合计二百六十' };
-    if (!['civil', 'military', 'both'].includes(role) || !customSkills(role).includes(skill)) return { reason: '特技须与所选文武相合' };
-    if (opening && role !== 'both' && civil(draft) !== (role === 'civil')) return { reason: '所配四维须与文武相合' };
+        (opening && stats.reduce((sum, n) => sum + n, 0) !== 260)) return { reason: '四项属性各为 30 到 90，开局合计 260' };
+    if (!['civil', 'military', 'both'].includes(role) || !customSkills(role).includes(skill)) return { reason: '特技必须符合所选的文官或武将类型' };
+    if (opening && role !== 'both' && civil(draft) !== (role === 'civil')) return { reason: '属性分配必须符合所选的文官或武将类型' };
     const profile = { ...named, f: S.player, cul: fac(S.player).culture, home: c.id, female: !!female, tong, wu, zhi, zheng, skill, hist: false, custom: true,
       birth: S.year - ([24, 40, 55].includes(age) ? age : 24), status: 'idle' };
     if (art && /^generic\/[a-z_]+[1-4]$/.test(art)) profile.art = art;
@@ -495,7 +495,7 @@ var GAME = (function () {
     if (!profile) return null;
     const g = addGeneral(profile);
     S.hireList = null;
-    log(`${g.name}应榜入仕，听候差遣。`, 'big', city(g.home).tile);
+    log(`${g.name}应募加入朝廷，目前可安排职务。`, 'big', city(g.home).tile);
     return g;
   }
 
@@ -624,30 +624,30 @@ var GAME = (function () {
     const reject = msg => ({ ok: false, msg });
     if (!Object.hasOwn(PACTS, kind) || a === b || a === 'rebel' || b === 'rebel' || !fac(a)?.alive || !fac(b)?.alive) return reject('此约无从议定。');
     const r = getRel(a, b), F = fac(a), B = fac(b);
-    if (r.war) return reject('两国方在交兵，须先议和。');
-    if (pact(a, b, kind)) return reject('前约尚在期限之内。');
-    if (r.brokenBy?.[a] && r.op < 55) return reject(`【${B.name}】念及我方曾背约，须待好感满 55。`);
+    if (r.war) return reject('两国正在交战，必须先议和。');
+    if (pact(a, b, kind)) return reject('原条约还没到期。');
+    if (r.brokenBy?.[a] && r.op < 55) return reject(`【${B.name}】因我方曾违约，须等好感达到 55。`);
     const rule = PACTS[kind], ratio = (totalPower(a) + 1) / (totalPower(b) + 1);
     if (kind === 'market') {
       const own = citiesOf(a), foreign = citiesOf(b);
       const near = own.some(c => foreign.some(d => GEO.dist(c.tile, d.tile) <= 8 ||
         (c.port && d.port && GEO.dist(c.tile, d.tile) <= 48 && c.seas.some(s => d.seas.includes(s)))));
-      if (!near) return reject('两国无邻近州郡，亦无同海相通的港口。');
+      if (!near) return reject('两国没有邻近城池，也没有同一海域的港口。');
       if (r.op < 20) return reject(`【${B.name}】要待两国好感满 20，方许互市。`);
       return { ok: true, msg: `两国开放互市，凡 ${rule.seasons} 季，每国每季得钱 ${rule.income} 贯。` };
     }
     if (kind === 'truce') {
-      if (r.truce > 0) return reject('已有休兵之约，待其期尽再议。');
-      if (r.op < 10 && (ratio < 1.25 || r.op < -20) && B.warWeary < 30) return reject(`【${B.name}】无意罢争，须待关系回暖，或其为兵事所困。`);
-      return { ok: true, msg: `两国约定 ${rule.seasons} 季内不相攻伐。约期之内，彼此不入合纵。背约兴兵，近邦与其盟友将减好感。` };
+      if (r.truce > 0) return reject('已经签有停战条约，到期后可再谈。');
+      if (r.op < 10 && (ratio < 1.25 || r.op < -20) && B.warWeary < 30) return reject(`【${B.name}】不愿停战，要等关系好转或对方战况不利。`);
+      return { ok: true, msg: `两国约定 ${rule.seasons} 季内不互相进攻，双方也不加入针对对方的联盟。违反条约会降低附近国家和对方盟友的好感。` };
     }
-    if (r.ally) return reject('既有盟约，已可相援。');
+    if (r.ally) return reject('双方已经结盟，可以互相支援。');
     if (foe === S.player && (marriageProtects(a) || marriageProtects(b))) {
       const kin = marriageProtects(a) ? F : B;
       return reject(`【${kin.name}】已有宋室姻亲护约，不可立约共防宋。`);
     }
-    if (!commonRivals(a, b).includes(foe)) return reject('须择两国同忌、且至少已与一方交兵之国。');
-    if (r.op < 25 || (ratio < 0.45 && r.op < 45)) return reject(`【${B.name}】尚不愿相援，须增盟好或壮大我军。`);
+    if (!commonRivals(a, b).includes(foe)) return reject('目标必须是两国共同忌惮的国家，而且已与至少一方交战。');
+    if (r.op < 25 || (ratio < 0.45 && r.op < 45)) return reject(`【${B.name}】暂时不愿支援，可以提高双方好感或增强我方实力。`);
     return { ok: true, msg: `凡 ${rule.seasons} 季，若【${fac(foe).name}】向${F.name}或${B.name}兴兵，另一方应约参战。` };
   }
   function signPact(a, b, kind, foe) {
@@ -682,7 +682,7 @@ var GAME = (function () {
     const reason = [...pledges.map(p => p.name), ...(marriage ? ['姻亲护约'] : [])].join('、');
     const breach = pledges.length ? '若另行宣战，须背弃与' + fac(enemy).name + '的' +
       pledges.map(p => `${p.name}（尚余 ${p.seasons} 季）`).join('、') +
-      '，近邦与敌之盟国将减好感' + (a === S.player ? '，合纵之势加重。' : '。') : '';
+      '，附近国家和敌方盟友会降低好感' + (a === S.player ? '，围攻我方的风险会提高。' : '。') : '';
     return { reason, breach };
   }
   function logBlockedDefense(a, ally, reason) {
@@ -748,7 +748,7 @@ var GAME = (function () {
         (allied(a, F.id) || pact(a, F.id, 'defense')?.foe === b) && atWar(b, F.id))) {
       return { kind: 'ally', name: '援救盟国' };
     }
-    return { kind: 'none', name: '无名之师' };
+    return { kind: 'none', name: '没有宣战理由' };
   }
   function landBorders(owned, excluded) {
     const border = new Set();
@@ -868,8 +868,8 @@ var GAME = (function () {
     const home = a === S.player ? returning : b === S.player ? releasing : [];
     const away = a === S.player ? releasing : b === S.player ? returning : [];
     if (wasAtWar && typeof EVENTS !== 'undefined') EVENTS.erShengPeace(a, b);
-    if (home.length) log(`和议既成，${home.map(g => g.name).join('、')}归朝。`, 'dip');
-    if (away.length) log(`依和约遣还${away.map(g => g.name).join('、')}。`, 'dip');
+    if (home.length) log(`议和后，${home.map(g => g.name).join('、')}归朝。`, 'dip');
+    if (away.length) log(`按和约送回${away.map(g => g.name).join('、')}。`, 'dip');
     if (wasAtWar && withPlayer) {
       if (leagueFoe) {
         const entry = S.flags.coalition[leagueFoe] ||= { gifts: [] };
@@ -950,7 +950,7 @@ var GAME = (function () {
     clearLeagueTies(league.members);
     S.flags.league = null;
     if (lostCapital) S.pending.push({ ev: 'info', title: '盟主丧师，诸国离心',
-      text: `王师克取【${fac(league.leader).name}】都城${lostCapital.name}。盟誓既弛，诸国各谋自保。` });
+      text: `我军攻下【${fac(league.leader).name}】都城${lostCapital.name}。联盟瓦解，各国不再联合围攻。` });
   }
   function leaveLeague(f, peace = false) {
     const league = S.flags.league;
@@ -1042,7 +1042,7 @@ var GAME = (function () {
     if (!terms.terms.length) return;
     const gift = answer === 'gift' && F.gold >= terms.cost;
     if (gift) F.gold -= terms.cost;
-    else if (answer === 'gift') log('国帑不足，厚礼未能遣出。', 'dip');
+    else if (answer === 'gift') log('府库的钱不够，未能送出礼物。', 'dip');
     const plus = gift ? terms.opinion : answer === 'explain' && p.justified ? 8 : 0;
     for (const { f, seasons, gifts } of terms.terms) {
       const r = getRel(S.player, f), entry = S.flags.coalition[f];
@@ -1235,7 +1235,7 @@ var GAME = (function () {
       if (supplyStatus(a).ok) a.supplySince = null;
       else if (a.supplySince == null) {
         a.supplySince = S.T;
-        if (a.f === S.player) log(`${armyName(a)}粮道不通，本回尚有余粮。`, 'mil', a.tile);
+        if (a.f === S.player) log(`${armyName(a)}粮道不通，本回合还有存粮。`, 'mil', a.tile);
       }
     }
     S._supplyMs = typeof performance === 'undefined' ? 0 : performance.now() - stamp;
@@ -1562,13 +1562,13 @@ var GAME = (function () {
     return s;
   }
   function routeReason(a, b) {
-    if (!a?.port || !b?.port || !fac(a.f)?.alive || !fac(b.f)?.alive) return '须择两座有主港口';
-    if (a.f === b.f) return '两港同国，毋须开互市海路';
-    if (b.f === 'rebel' || atWar(a.f, b.f)) return '交兵之国不可通商';
-    if (!fac(a.f).met[b.f]) return '两国尚未通使';
+    if (!a?.port || !b?.port || !fac(a.f)?.alive || !fac(b.f)?.alive) return '请选择两座有归属的港口';
+    if (a.f === b.f) return '两个港口属于同一国，无需开通互市航线';
+    if (b.f === 'rebel' || atWar(a.f, b.f)) return '正在交战的国家不能通商';
+    if (!fac(a.f).met[b.f]) return '两国还未建立外交往来';
     if (a.trade.includes(b.id)) return '此海路早已通航';
     if (!a.seas.some(s => b.seas.includes(s))) return '两港不在同一海域';
-    if (!techFx(a.f).tradeRange && GEO.dist(a.tile, b.tile) > 48) return '海路逾四十八程，须先习远洋之术';
+    if (!techFx(a.f).tradeRange && GEO.dist(a.tile, b.tile) > 48) return '航线超过 48 程，必须先研究远洋';
     return '';
   }
   function canRoute(a, b) { return !routeReason(a, b); }
@@ -1578,7 +1578,7 @@ var GAME = (function () {
     const reason = routeReason(a, b);
     if (reason) return { ok: false, msg: reason };
     const slots = tradeSlots(a);
-    if (a.trade.length >= slots) return { ok: false, msg: slots ? `海路已满（${a.trade.length}/${slots} 条）` : '此港尚无可开的海路' };
+    if (a.trade.length >= slots) return { ok: false, msg: slots ? `海路已满（${a.trade.length}/${slots} 条）` : '这座港口没有可开通的航线' };
     a.trade.push(bid);
     getRel(a.f, b.f).op += 5;
     if (a.f === S.player) log(`${a.name}市舶司开辟至【${fac(b.f).name}】${b.name}的海路。`, 'eco');
@@ -1667,9 +1667,9 @@ var GAME = (function () {
   }
   function eliteOrder(a) {
     const c = a && cityAt(a.tile), g = a && gen(a.gen);
-    if (!c || c.f !== 'song' || a.f !== c.f || !c.buildings.barracks || !g) return { reason: '须宋将领军驻于本国有军营之城' };
+    if (!c || c.f !== 'song' || a.f !== c.f || !c.buildings.barracks || !g) return { reason: '必须由宋朝将领带兵驻扎在本国有军营的城池' };
     const kin = g.hist && DATA.YUE_GUARD.has(g.name);
-    if (!kin && !hasTech(c.f, 'beiwei')) return { reason: '主将须属岳家军系，或已研成背嵬法' };
+    if (!kin && !hasTech(c.f, 'beiwei')) return { reason: '主将必须属于岳家军系，或者本国已研究背嵬法' };
     const k = unitCost(c, 'elite');
     if (!kin) for (const key of Object.keys(k)) k[key] = Math.ceil(k[key] * 1.3);
     return { c, k };
@@ -1704,22 +1704,22 @@ var GAME = (function () {
   function trainingArmy(a) { return a.units.some(u => u.training != null); }
   function upgradeInfo(owner, index, automated = false) {
     const u = checkedUnits(owner, automated)?.[index], id = DATA.UPGRADES[u?.t];
-    if (!u || !id) return { msg: '此营无可换之装' };
+    if (!u || !id) return { msg: '这支兵营没有可换的装备' };
     if (u.training != null) return { id, msg: '此营正在换装' };
     const c = owner.units ? cityAt(owner.tile) : owner;
-    if (!c || c.f !== owner.f || !c.buildings.barracks) return { id, msg: '须驻本国有军营之城' };
+    if (!c || c.f !== owner.f || !c.buildings.barracks) return { id, msg: '必须驻扎在本国有军营的城池' };
     if (owner.battleTurn === S.turn || enemyAdjacent(c.tile, c.f)) return { id, msg: '临敌不及换装' };
     const F = fac(c.f), tech = U[id].tech;
     let next = unitCost(c, id);
-    if (id === 'beiwei_guard' && !guardRefitReady(owner)) return { id, msg: '须通背嵬法，并由岳家军系或文武兼资的宋将领军' };
+    if (id === 'beiwei_guard' && !guardRefitReady(owner)) return { id, msg: '必须研究背嵬法，并由岳家军系或文武兼备的宋朝将领带兵' };
     if (id === 'elite') {
       if (c.f !== 'song') return { id, msg: '背嵬军仅宋可练' };
       const eligible = owner.units ? eliteOrder(owner) : null;
-      if (eligible?.reason || (!owner.units && !hasTech(c.f, tech))) return { id, msg: eligible?.reason || '须先通背嵬法' };
+      if (eligible?.reason || (!owner.units && !hasTech(c.f, tech))) return { id, msg: eligible?.reason || '请先研究背嵬法' };
       const ordered = c.queue.filter(q => ['elite', 'change'].includes(q.kind) && q.id === 'elite' && q.army === owner.id).length;
       if (owner.units && owner.units.filter(x => eliteUnit(x.t)).length + ordered >= 3) return { id, msg: '本军背嵬已足三营' };
       next = eligible?.k || Object.fromEntries(Object.entries(next).map(([key, value]) => [key, Math.ceil(value * 1.3)]));
-    } else if (!hasTech(c.f, tech)) return { id, msg: '须先通' + TECH[tech].name };
+    } else if (!hasTech(c.f, tech)) return { id, msg: '必须先研究' + TECH[tech].name };
     const previous = unitCost(c, u.t);
     const cost = Object.fromEntries(['gold','man','horse','iron'].map(k => [k, Math.ceil(Math.max(0, next[k] - previous[k]) * 1.2)]));
     const work = Math.max(1, next.prod - previous.prod);
@@ -1771,7 +1771,7 @@ var GAME = (function () {
       c.trade.length = slots;
       computeInbound();
     }
-    if (c.f === S.player) log(`${c.name}拆去${B[id].name}，以腾营建之地。`, 'eco', c.tile);
+    if (c.f === S.player) log(`${c.name}拆去${B[id].name}，腾出一个建筑位置。`, 'eco', c.tile);
     return true;
   }
   function tierGovernor(c, u) { const g = gen(c.governor); return !!g && g.zheng >= (u.governor || 0); }
@@ -2516,7 +2516,7 @@ var GAME = (function () {
   function moveArmyTo(aid, goal) {
     const a = army(aid);
     if (!a) return { ok: false };
-    if (trainingArmy(a)) return { ok: false, msg: '有营换装，须驻原城' };
+    if (trainingArmy(a)) return { ok: false, msg: '有营正在换装，军团必须留在原城' };
     const p = findPath(a, goal, a.f === S.player ? Infinity : undefined);
     if (!p) return { ok: false, msg: '无路可达' };
     a.path = p;
@@ -3012,7 +3012,7 @@ var GAME = (function () {
       }
       else if (defArmy.units.length === 0) {
         rep.result = c?.garrison.length ? '守方野战军覆没' :
-          rep.allies.d.some(force => force.after > 0) ? '守方本部覆没，援军尚在' : '守军全军覆没';
+          rep.allies.d.some(force => force.after > 0) ? '守方主力全灭，援军仍在' : '守军全军覆没';
         destroyArmy(defArmy, captorFor(0, a.f), rep);
       }
       else if (attWin && !c) {
@@ -3022,7 +3022,7 @@ var GAME = (function () {
       }
     }
     if (a.units.length === 0) {
-      const loss = rep.allies.a.some(force => force.after > 0) ? '攻方本部覆没，援军尚在' : '攻方全军覆没';
+      const loss = rep.allies.a.some(force => force.after > 0) ? '攻方主力全灭，援军仍在' : '攻方全军覆没';
       rep.result = (rep.result ? rep.result + '；' : '') + loss;
       destroyArmy(a, captorFor(1, defF), rep);
     }
@@ -3041,7 +3041,7 @@ var GAME = (function () {
         } else rep.result = '守城未下';
       } else if (!stillDef) {
         rep.result = rep.allies.d.some(force => force.entered && force.after > 0)
-          ? '守方本部覆没，援军守住城池' : '守军尽没，城墙尚坚';
+          ? '守方本部覆没，援军守住城池' : '守军全灭，城墙仍未攻破';
       } else rep.result = rep.result || (attWin ? '攻城小胜' : '攻城不利');
     }
     if (draw && manual?.reason === 'annihilation') rep.result = '两军俱覆';
@@ -3154,7 +3154,7 @@ var GAME = (function () {
   }
   function optText(o) {
     if (o.k === 'stat') return `${STAT_NAME[o.s]} +${o.v}`;
-    return o.k === 'skill' ? `习得特技【${o.s}】` : '才艺已臻其极';
+    return o.k === 'skill' ? `习得特技【${o.s}】` : '各项能力已达上限';
   }
   function validTraining(g, o) {
     if (o?.k === 'stat') return ITEM_STATS.includes(o.s) && g[o.s] < 120 && o.v > 0;
@@ -3181,7 +3181,7 @@ var GAME = (function () {
     const stat = levelStats(g, p.track, p.rolls || [0, 0, 0, 0])[0];
     const alternate = stat && statOption(g, stat, o.k === 'skill' ? 4 : o.v);
     if (alternate) applyLevel(g, alternate);
-    log(`${g.name}原拟精修「${optText(o)}」，今${alternate ? '改为' + optText(alternate) : '诸能皆已至极'}。`, 'info');
+    log(`${g.name}原拟精修「${optText(o)}」，今${alternate ? '改为' + optText(alternate) : '各项能力已达上限'}。`, 'info');
   }
   function applyLevel(g, o) {
     if (o.k === 'stat') g[o.s] = Math.min(120, g[o.s] + o.v);
@@ -3209,7 +3209,7 @@ var GAME = (function () {
     if (!g || g.f !== c.f || g.status !== 'gov' || g.loc !== c.id) return;
     g.govExp = (g.govExp || 0) + amount;
     gainExp(g.id, amount, false, 'govern');
-    if (merit && c.f === S.player) log(`${c.name}${merit}，${g.name}阅历 +${amount}。`, 'eco', c.tile);
+    if (merit && c.f === S.player) log(`${c.name}${merit}，${g.name}经验 +${amount}。`, 'eco', c.tile);
   }
   function settleOccupation(c, before) {
     const capture = c.recentCapture;
@@ -3307,7 +3307,7 @@ var GAME = (function () {
     const own = isItemOldOwner(g, id);
     storeItem(g, id);
     g.loyalty = clamp((g.loyalty ?? 75) - (own ? 15 : 6), 0, 100);
-    log(`${g.name}所佩${itemNames([id])}收归府库。` + (own ? '夺其旧物，心有怏怏。' : ''), 'info');
+    log(`${g.name}所佩${itemNames([id])}收归府库。` + (own ? '对收回原有宝物感到不满。' : ''), 'info');
     emit('change');
     return '';
   }
@@ -3464,11 +3464,11 @@ var GAME = (function () {
   }
   function foundationOrder(tile) {
     const p = frontierAt(tile), F = fac(S.player), a = armyAt(tile);
-    if (p?.kind !== 'foundation') return { ok: false, msg: '此处无可筑之地基' };
+    if (p?.kind !== 'foundation') return { ok: false, msg: '这里没有可建城的地基' };
     if (S.defeat || !F.alive) return { ok: false, msg: '社稷已倾，无力营筑' };
     if (foundationBlocked(p)) return { ok: false, blocked: true, msg: '此地受外军或邻国所制' };
     if (p.days != null) return { ok: false, msg: '城垣正在营筑' };
-    if (a?.f !== S.player) return { ok: false, msg: '须遣军团亲至地基' };
+    if (a?.f !== S.player) return { ok: false, msg: '军团必须到达地基' };
     if (!p.claimed) return { ok: true, action: 'claim' };
     const { cost } = DATA.FRONTIER;
     if (Object.keys(cost).some(k => F[k] < cost[k])) return { ok: false, msg: '钱粮丁口未足' };
@@ -3801,7 +3801,7 @@ var GAME = (function () {
     }
     g.f = 'rebel';
     g.rank = 0;
-    log(`${g.name}抗诏，拥兵自立，所部尽从其叛！`, 'war', armies[0].tile);
+    log(`${g.name}违抗命令，带领全军起兵自立。`, 'war', armies[0].tile);
   }
 
   // ---------- 将领管理 ----------
@@ -3953,7 +3953,7 @@ var GAME = (function () {
   function reinforcementInfo(owner, indices = null, automated = false) {
     const units = checkedUnits(owner, automated);
     if (!units) return { ok: false, msg: '此军不可补员' };
-    if (owner.units && cityAt(owner.tile)?.f !== owner.f) return { ok: false, msg: '须入本国城池方可补员' };
+    if (owner.units && cityAt(owner.tile)?.f !== owner.f) return { ok: false, msg: '进入本国城池后才能补员' };
     if (owner.battleTurn === S.turn || enemyAdjacent(owner.tile, owner.f)) {
       return { ok: false, msg: owner.units && !supplyStatus(owner).ok ? '临敌不及补员，军中又已断粮' : '临敌不及补员' };
     }
@@ -3962,7 +3962,7 @@ var GAME = (function () {
     if (!wounded.length) return { ok: false, msg: '兵员已足' };
     const available = wounded.filter(i => refillReady(units[i]));
     if (!available.length || (indices != null && available.length !== wounded.length)) {
-      return { ok: false, msg: '近一季已补员，须满九十日' };
+      return { ok: false, msg: '最近已补员，要满 90 天才能再次补员' };
     }
     const F = fac(owner.f), cost = { gold: 0, man: 0, horse: 0, iron: 0 };
     const goldFactor = automated && owner.f !== S.player ? difficultyRules().refillGold : 1;
@@ -3992,16 +3992,16 @@ var GAME = (function () {
     if (!units) return { ok: false, msg: '此军不可合营' };
     if (owner.battleTurn === S.turn) return { ok: false, msg: '此回合已交战，未可合营' };
     const selected = unitIndices(units, indices).sort((a, b) => a - b);
-    if (selected.length < 2) return { ok: false, msg: '须选两营或以上' };
-    if (selected.some(i => units[i].training != null)) return { ok: false, msg: '待换装毕方可合营' };
+    if (selected.length < 2) return { ok: false, msg: '至少选择两营' };
+    if (selected.some(i => units[i].training != null)) return { ok: false, msg: '换装完成后才能合营' };
     const type = units[selected[0]].t;
     if (selected.some(i => units[i].t !== type)) return { ok: false, msg: '兵种不同，不可合营' };
-    if (selected.some(i => units[i].s >= 100)) return { ok: false, msg: '须选未满编之营' };
+    if (selected.some(i => units[i].s >= 100)) return { ok: false, msg: '请选择尚未满员的营' };
     const strength = selected.reduce((sum, i) => sum + units[i].s, 0);
     const retained = Math.ceil((strength - 1e-9) / 100);
     if (owner.units && DATA.unitBase(type) === 'navy' && retained < selected.length && GEO.isWater(owner.tile)) {
       const navy = units.filter(u => DATA.unitBase(u.t) === 'navy').length;
-      if ((navy - selected.length + retained) * 3 < units.length - navy) return { ok: false, msg: '合营后舟载不足，须先登岸' };
+      if ((navy - selected.length + retained) * 3 < units.length - navy) return { ok: false, msg: '合营后舟师不足以运载全军，请先登岸' };
     }
     return { ok: true, indices: selected, strength, retained };
   }
@@ -4082,7 +4082,7 @@ var GAME = (function () {
     if (GEO.dist(a.tile, b.tile) !== 1) return fail('两军不相邻');
     const cap = armyCap(a);
     if (a.units.length >= cap) return fail(`本军已满编（${a.units.length}/${cap} 营）`);
-    if (!b.units.length) return fail('彼军已无可并之营');
+    if (!b.units.length) return fail('对方军团没有可合并的兵营');
     const indices = mergeIndices(a, b.units);
     if (!indices.length) return fail(trainingArmy(b) && b.units.every(u => u.training != null) ? '彼军诸营正在换装' : '背嵬已足三营');
     const moved = indices.length, left = b.units.length - moved;
@@ -4171,10 +4171,10 @@ var GAME = (function () {
   function bribeTerms(gid, f = S.player) {
     const g = gen(gid);
     if (!g || g.f === 'rebel' || !fac(g.f)?.alive || !atWar(f, g.f) || !(g.loyalty < 50) ||
-        !['idle', 'army', 'gov', 'court'].includes(g.status)) return { msg: '唯与我朝交兵且忠诚不足五十之将可招' };
+        !['idle', 'army', 'gov', 'court'].includes(g.status)) return { msg: '只能招降正在与我方交战且忠诚低于 50 的将领' };
     const cost = Math.round(500 + Math.max(g.tong, g.wu, g.zheng, g.zhi) * 16 + (g.rank || 0) * 100);
     const chance = clamp(0.45 + (50 - g.loyalty) / 75 + getRel(f, g.f).op / 250, 0.05, 0.85);
-    if (g.bribedT != null && !coalitionDue(g.bribedT + 4)) return { cost, chance, msg: '使者方归，一年内不可再遣' };
+    if (g.bribedT != null && !coalitionDue(g.bribedT + 4)) return { cost, chance, msg: '使者刚回来，一年内不能再次派出' };
     return fac(f).gold < cost ? { cost, chance, msg: '府库不足' } : { cost, chance, ok: true };
   }
   function bribeGeneral(gid, f = S.player) {
@@ -4219,7 +4219,7 @@ var GAME = (function () {
     const by = g.capBy, cost = ransomCost(g), atWarNow = atWar(g.f, by), r = getRel(g.f, by);
     if (!atWarNow && r.op < -30) return { reason: `【${fac(by).name}】怨意未消，不许赎归。` };
     const chance = atWarNow ? clamp(0.35 + r.op / 200 - Math.max(0, warScore(g.f, by)) / 200, 0, 1) : 1;
-    const reason = g.capRansomT != null && Math.round(S.T * 90) - Math.round(g.capRansomT * 90) < 90 ? '一季之内，不可再请赎此将。'
+    const reason = g.capRansomT != null && Math.round(S.T * 90) - Math.round(g.capRansomT * 90) < 90 ? '一季内无法再次提出赎回这名将领。'
       : fac(g.f).gold < cost ? '国库不足。' : '';
     return { cost, chance, reason };
   }
@@ -4334,7 +4334,7 @@ var GAME = (function () {
     if (Math.random() >= terms.chance) {
       const r = getRel(S.player, f);
       r.op = Math.max(-100, r.op - 10);
-      return { ok: false, msg: `离间之计为【${fac(f).name}】所觉，其对我朝好感 −10。` };
+      return { ok: false, msg: `离间计被【${fac(f).name}】发现，该国对我方好感 −10。` };
     }
     const r = getRel(f, withFaction);
     r.op = Math.max(-100, r.op - 30);
@@ -4362,7 +4362,7 @@ var GAME = (function () {
     const r = getRel(f, to);
     let common = false;
     for (const x in S.factions) if (fac(x).alive && atWar(f, x) && atWar(to, x) && x !== 'rebel') common = true;
-    if (r.war) return { ok: false, msg: '交战之国，何谈结盟。' };
+    if (r.war) return { ok: false, msg: '正在交战的国家无法结盟。' };
     if (r.op >= 70 || (r.op >= 40 && common)) {
       liveSupply = null;
       r.ally = true;
@@ -4370,14 +4370,14 @@ var GAME = (function () {
       if (f === S.player && leagueMember(to)) leaveLeague(to);
       return { ok: true, msg: `与【${fac(to).name}】歃血为盟。` };
     }
-    return { ok: false, msg: `【${fac(to).name}】婉拒结盟（需好感 70，或 40 且有共同之敌）。` };
+    return { ok: false, msg: `【${fac(to).name}】婉拒结盟（需好感 70，或 40 且有共同的敌人）。` };
   }
   function vassalTerms(f, power = totalPower(S.player)) {
     if (f === S.player || f === 'rebel' || !fac(f)?.alive || vassalLord(f)) return null;
     const r = getRel(S.player, f), rules = DATA.VASSAL;
-    if (totalPower(f) >= power * rules.power) return { ok: false, msg: '其国力须不足我朝四之一。' };
+    if (totalPower(f) >= power * rules.power) return { ok: false, msg: '对方国力必须低于我方的四分之一。' };
     if (r.op < rules.opinion && (!r.war || aiWantsPeace(f, S.player) <= 0)) {
-      return { ok: false, msg: '须好感满四十，或敌国交兵已久，有意求和。' };
+      return { ok: false, msg: '好感必须达到 40，或对方与我方交战已久且愿意议和。' };
     }
     return { ok: true };
   }
@@ -4423,7 +4423,7 @@ var GAME = (function () {
     factionDies(f, null, true);
     S._playerThreat = null;
     if (p === S.player) log(`【${fac(f).name}】纳土归附，${seats.length} 城编入版籍。`, 'big');
-    else log(`${fac(p).name}并吞${fac(f).name}，${seats.length} 城悉入其版图。`, 'world');
+    else log(`${fac(p).name}吞并${fac(f).name}，${seats.length} 座城池归该国。`, 'world');
     updateVisibility();
     checkVictory();
     return true;
@@ -4488,8 +4488,8 @@ var GAME = (function () {
     if (f === p || f === 'rebel' || !fac(f)?.alive || !fac(p).met[f]) return null;
     const r = getRel(p, f);
     let reason = null;
-    if (r.war || r.op < rules.opinion) reason = '须两国休兵，好感满三十。';
-    else if (!S.court?.clan?.brides) reason = '宗室暂无可下嫁之女。';
+    if (r.war || r.op < rules.opinion) reason = '两国必须停战，且好感达到 30。';
+    else if (!S.court?.clan?.brides) reason = '目前没有可安排联姻的宗室女子。';
     else if (fac(p).gold < rules.cost) reason = '国帑不足。';
     return { ok: reason == null, cost: rules.cost, msg: reason, conflict: reason ? '' : marriageConflict(f) };
   }
@@ -4506,7 +4506,7 @@ var GAME = (function () {
     if (terms.conflict && !confirmed) return { ok: false, msg: terms.conflict };
     fac(S.player).gold -= terms.cost;
     bindMarriage(f, 25);
-    const msg = `宗室女下嫁【${fac(f).name}】，两国结姻亲之好。`;
+    const msg = `宗室女子嫁到【${fac(f).name}】，两国结为姻亲。`;
     log(msg, 'dip');
     return { ok: true, msg };
   }
@@ -4718,7 +4718,7 @@ var GAME = (function () {
       let change = q?.kind === 'change' ? upgradeSubject(c, q) : null;
       if (change && (!change.u || change.owner.tile !== c.tile || change.owner.f !== f)) {
         dequeue(c.id, 0);
-        if (player) log(`${c.name}换装之营已散，军资退归府库。`, 'eco', c.tile);
+        if (player) log(`${c.name}正在换装的营已解散，换装费用已退还府库。`, 'eco', c.tile);
         q = c.queue[0];
         change = q?.kind === 'change' ? upgradeSubject(c, q) : null;
       }

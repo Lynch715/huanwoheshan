@@ -17,12 +17,12 @@ var COURT = (function () {
   ];
   const gong = { name: '赵㬎', title: '宋恭帝', birth: 1271, start: 1274, end: 1277, lean: -15, note: '天子冲龄，寿和太后与群臣共议社稷' };
   const EMPERORS = [
-    { name: '赵构', art: 'emperor_赵构', title: '宋高宗', birth: 1107, start: 1127, end: 1162, lean: -35, note: '南渡未久，朝中和议之声甚盛' },
-    { name: '赵昚', art: 'emperor_赵昚', title: '宋孝宗', birth: 1127, start: 1162, end: 1189, lean: 30, note: '朝野思奋，恢复之议复起' },
+    { name: '赵构', art: 'emperor_赵构', title: '宋高宗', birth: 1107, start: 1127, end: 1162, lean: -35, note: '南渡不久，许多朝臣主张议和' },
+    { name: '赵昚', art: 'emperor_赵昚', title: '宋孝宗', birth: 1127, start: 1162, end: 1189, lean: 30, note: '朝野希望振作，再次讨论收复失地' },
     { name: '赵惇', art: 'emperor_赵惇', title: '宋光宗', birth: 1147, start: 1189, end: 1194, lean: -5, note: '内廷多事，百官观望' },
     { name: '赵扩', art: 'emperor_赵扩', title: '宋宁宗', birth: 1168, start: 1194, end: 1224, lean: 10, note: '权在宰辅，朝议纷纭' },
     { name: '赵昀', art: 'emperor_赵昀', title: '宋理宗', birth: 1205, start: 1224, end: 1264, lean: 5, note: '理学大兴，清议日盛' },
-    { name: '赵禥', art: 'emperor_赵禥', title: '宋度宗', birth: 1240, start: 1264, end: 1274, lean: -15, note: '承平日久，朝中多偷安之议' },
+    { name: '赵禥', art: 'emperor_赵禥', title: '宋度宗', birth: 1240, start: 1264, end: 1274, lean: -15, note: '太平已久，朝中更倾向维持现状' },
   ];
   const LATE_REIGN_NOTE = '朝局未定，百官共议边备与民生';
   const WAR = ['岳飞', '韩世忠', '刘锜', '吴璘', '岳云', '张宪', '牛皋', '杨再兴', '王贵', '李显忠', '张浚', '赵鼎', '虞允文', '辛弃疾', '陆游', '魏胜', '李宝', '毕再遇', '孟珙', '余玠', '文天祥', '王坚', '张珏', '陈亮', '胡铨', '韩侂胄', '岳雷', '吴挺', '赵葵', '李庭芝', '张世杰', '陆秀夫', '王彦', '杜杲', '彭义斌', '向士璧'];
@@ -127,7 +127,7 @@ var COURT = (function () {
   }
   const PLANS = {
     war: { name: '整饬边备', description: '沿此国边境办军粮，军粮多支一成。粮道畅通且仓中有粮时，军团每季另回士气 3' },
-    peace: { name: '遣使求和', description: '专使往来，所议之国许和意愿 +12' },
+    peace: { name: '遣使求和', description: '派使者谈判，对方的议和意愿 +12' },
   };
   const PLAN_SEASONS = 4;
   function activePlan() {
@@ -160,7 +160,7 @@ var COURT = (function () {
       const cause = GAME.casusBelli(P(), target);
       if (cause.kind !== 'none') add(2, cause.name);
       const r = GAME.getRel(P(), target);
-      if (!policy && (r.truce > 0 || GAME.pact(P(), target, 'truce'))) add(-3, '和约尚在，背约有损国信');
+      if (!policy && (r.truce > 0 || GAME.pact(P(), target, 'truce'))) add(-3, '和约还未到期，违约会损害国家信誉');
       if (policy && war && score < 0) add(3, '敌兵方锐，宜固守边备');
       if (!policy && GAME.totalPower(target) > GAME.totalPower(P()) * 1.45) add(-2, '敌军势盛，出师未易');
     } else {
@@ -168,7 +168,7 @@ var COURT = (function () {
       if (F.warWeary >= 30) add(2, '用兵日久，宜休养民力');
       if (score <= -5) add(2, '连战不利，宜求缓兵');
       if (score >= 5) add(-2, '战势方利，诸臣愿乘胜');
-      if (other.warWeary >= 30) add(1, '敌军亦疲，遣使或可成议');
+      if (other.warWeary >= 30) add(1, '敌军也已疲惫，派使者可能谈成和约');
     }
     return { weight, reasons };
   }
@@ -202,12 +202,12 @@ var COURT = (function () {
       c.auth = Math.max(0, c.auth - 12);
       for (const [g] of res.opp) g.loyalty = Math.max(0, g.loyalty - 8);
       c.lean += res.motion === 'war' ? 3 : -3;
-      GAME.log(`陛下乾纲独断，${res.motion === 'war' ? '决意兴兵' : '决意议和'}。反对者${res.opp.length}人，心怀怏怏。`, 'big');
+      GAME.log(`朝廷强行通过了${res.motion === 'war' ? '出兵' : '议和'}提案，${res.opp.length} 名反对的朝臣忠诚下降。`, 'big');
     }
     c.lean = Math.max(-100, Math.min(100, c.lean));
     if (res.policy && (res.pass || forced) && GAME.fac(res.target)?.alive) {
       c.plan = { motion: res.motion, target: res.target, until: S().T + PLAN_SEASONS };
-      GAME.log(`朝廷议定${PLANS[res.motion].name}，专为【${GAME.fac(res.target).name}】，行之 ${PLAN_SEASONS} 季。`, 'dip');
+      GAME.log(`朝廷议定${PLANS[res.motion].name}，，针对【${GAME.fac(res.target).name}】执行 ${PLAN_SEASONS} 季。`, 'dip');
     }
     return res.pass || forced;
   }
@@ -277,7 +277,7 @@ var COURT = (function () {
       c.auth = Math.min(100, c.auth + 3);
     } else if (answer === 'comfort') {
       const F = GAME.fac(P());
-      if (F.gold < rules.comfort) { GAME.log('国帑不足，加官之赏未及颁下。', 'war'); return; }
+      if (F.gold < rules.comfort) { GAME.log('府库的钱不够，未能发放加官的赏钱。', 'war'); return; }
       F.gold -= rules.comfort;
       g.loyalty = Math.min(100, g.loyalty + 15);
       g.powerGuard = (g.powerGuard || 0) + rules.raise;
@@ -344,16 +344,16 @@ var COURT = (function () {
       if (a && to) {
         GAME.setDeputy(a.id, null);
         a.f = to; a.path = []; g.f = to; g.status = 'army'; g.rank = 0;
-        const carried = g.items?.length ? `并携${GAME.itemNames(g.items)}而去。` : '';
-        GAME.log(`${g.name}积怨已久，竟率所部 ${a.units.length} 营叛投【${GAME.fac(to).name}】！${carried}`, 'war', a.tile);
-        s.pending.push({ ev: 'info', title: '将领叛逃', text: `${g.name}久怀不满，今率部众叛投【${GAME.fac(to).name}】。${carried}朝野震动。\n\n臣下失心日久，或萌叛志。可于「将领」赐物抚之，亦可于「朝堂」置御史中丞，纠察百官。` });
+        const carried = g.items?.length ? `同时带走了${GAME.itemNames(g.items)}。` : '';
+        GAME.log(`${g.name}忠诚过低，带着 ${a.units.length} 营投奔了【${GAME.fac(to).name}】！${carried}`, 'war', a.tile);
+        s.pending.push({ ev: 'info', title: '将领叛逃', text: `${g.name}因忠诚过低，带兵投奔了【${GAME.fac(to).name}】。${carried}\n\n可以在「将领」里赏赐忠诚偏低的人，或在「朝堂」任命御史中丞。` });
         S().court.auth = Math.max(0, S().court.auth - 6);
         return;
       }
     }
     GAME.unassign(g.id);
     g.status = 'gone';
-    GAME.log(`${g.name}心灰意冷，挂冠而去。`, 'war');
+    GAME.log(`${g.name}因忠诚过低而辞去了官职。`, 'war');
   }
   function candidates() {
     const s = S(), c = s.court;
@@ -394,16 +394,16 @@ var COURT = (function () {
   const DEFS = {
     court_overmighty: {
       title: p => G(p.gen).name + '拥兵自重',
-      text: p => `${G(p.gen).name}久镇远方，所部颇众。台谏言军心唯知其将，请早议收兵之策。`,
+      text: p => `${G(p.gen).name}长年率领重兵镇守远方。监察官员担心军队只听他的命令，请朝廷尽早处理。`,
       choices: [
-        { t: '诏令还朝', d: '解除兵权，忠诚 −20，奉诏则权威 +3。忠诚低于三十五者或将抗命', fn: p => answerOvermighty(p.gen, 'recall') },
-        { t: '加官安抚', d: p => `费钱 ${DATA.OVERMIGHTY.comfort} 贯，忠诚 +15。此后须领兵逾 ${DATA.OVERMIGHTY.troops + (G(p.gen).powerGuard || 0) + DATA.OVERMIGHTY.raise} 人，朝中方可重议其兵权`, fn: p => answerOvermighty(p.gen, 'comfort') },
+        { t: '诏令还朝', d: '下令交出兵权，忠诚 −20。将领服从时，权威 +3。忠诚低于 35 时，将领可能抗命', fn: p => answerOvermighty(p.gen, 'recall') },
+        { t: '加官安抚', d: p => `花费 ${DATA.OVERMIGHTY.comfort} 贯，忠诚 +15。日后带兵超过 ${DATA.OVERMIGHTY.troops + (G(p.gen).powerGuard || 0) + DATA.OVERMIGHTY.raise} 人时，朝廷才会再议他的兵权`, fn: p => answerOvermighty(p.gen, 'comfort') },
         { t: '暂且隐忍', d: '权威 −4，此人日后愈易恃兵', fn: p => answerOvermighty(p.gen, 'ignore') },
       ],
     },
     releaseCommand: {
       title: '杯酒释兵权',
-      text: () => '有臣请援太祖杯酒释兵权之故事，宴功臣于内殿，以厚禄全君臣之义，而收诸将兵柄。',
+      text: () => '有朝臣建议效仿宋太祖杯酒释兵权，在宫中设宴，用优厚的俸禄换取诸将交还兵权。',
       choices: [
         { t: '设燕收兵柄', d: '伯及以上者解兵权，忠诚 +10，权威 +10。自此武将忠诚所趋 −3', fn: () => {
           for (const g of S().generals) if (serving(g) && g.rank >= 3) {
@@ -428,7 +428,7 @@ var COURT = (function () {
       title: '主和派上书',
       text: () => '连年用兵，府库空虚，主和诸臣联名上书：「兵连祸结，民不聊生。愿陛下遣使议和，与民休息。」',
       choices: [
-        { t: '准奏，遣使议和', d: '与最强之敌议和（需对方同意），主和派忠诚 +5', fn: () => {
+        { t: '同意派使者议和', d: '与实力最强的敌国议和（需要对方同意），主和派忠诚 +5', fn: () => {
           const s = S(); let best = null, bp = -1;
           for (const f in s.factions) if (f !== P() && f !== 'rebel' && GAME.fac(f).alive && GAME.atWar(P(), f)) { const pw = GAME.totalPower(f); if (pw > bp) { bp = pw; best = f; } }
           for (const g of members().map(x => x[0])) if (g.stance === 'peace') g.loyalty += 5;
@@ -438,10 +438,10 @@ var COURT = (function () {
       ],
     },
     court_war: {
-      title: '北伐之议',
+      title: '北伐提议',
       text: () => '主战诸臣慷慨陈词：「中原遗民，南望王师又一年！今兵精粮足，正宜挥师北上，克复神州。」',
       choices: [
-        { t: '嘉其忠勇，厉兵秣马', d: '主战派忠诚 +6，权威 +2（不必立即开战）', fn: () => { for (const g of members().map(x => x[0])) if (g.stance === 'war') g.loyalty += 6; S().court.auth += 2; } },
+        { t: '嘉奖忠勇，整军备战', d: '主战派忠诚 +6，权威 +2（不必立即开战）', fn: () => { for (const g of members().map(x => x[0])) if (g.stance === 'war') g.loyalty += 6; S().court.auth += 2; } },
         { t: '时机未到', d: '主战派忠诚 −6，朝议倾向主和', fn: () => { for (const g of members().map(x => x[0])) if (g.stance === 'war') g.loyalty -= 6; S().court.lean -= 8; } },
       ],
     },
@@ -449,14 +449,14 @@ var COURT = (function () {
       title: '权臣擅权',
       text: p => `宰相${G(p.gen).name}久居相位，门生故吏遍布朝野，台谏噤声，奏章多不得上达天听。`,
       choices: [
-        { t: '罢其相位', d: p => `${G(p.gen).name}去职，权威 −8，其忠诚大降`, fn: p => { const g = G(p.gen); vacate('zaixiang'); g.loyalty -= 30; S().court.auth -= 8; GAME.log(`罢${g.name}相位。`, 'big'); } },
+        { t: '罢免宰相', d: p => `${G(p.gen).name}将离任，权威 −8，该将领的忠诚大幅下降`, fn: p => { const g = G(p.gen); vacate('zaixiang'); g.loyalty -= 30; S().court.auth -= 8; GAME.log(`${g.name}被罢免宰相职务。`, 'big'); } },
         { t: '优容之', d: '权威 −5，钱 +80（权臣进献）', fn: () => { S().court.auth -= 5; GAME.fac(P()).gold += 80; } },
         { t: '任御史中丞以制衡', d: '需在朝堂中任命御史中丞；本次权威 −2', fn: () => { S().court.auth -= 2; } },
       ],
     },
     court_feud: {
       title: '文武相争',
-      text: p => `主战的${G(p.a).name}与主和的${G(p.b).name}于朝堂之上争执不下，互相弹劾。`,
+      text: p => `主战的${G(p.a).name}与主和的${G(p.b).name}在朝堂上争执不下，互相弹劾。`,
       choices: p => [
         { t: `支持${G(p.a).name}`, d: '朝议倾向主战 +12，对方忠诚 −12', fn: () => { S().court.lean += 12; G(p.b).loyalty -= 12; G(p.a).loyalty += 5; } },
         { t: `支持${G(p.b).name}`, d: '朝议倾向主和 +12，对方忠诚 −12', fn: () => { S().court.lean -= 12; G(p.a).loyalty -= 12; G(p.b).loyalty += 5; } },
@@ -469,16 +469,16 @@ var COURT = (function () {
       choices: [
         { t: '虚心纳谏', d: '钱 −40，全国民心略升，进谏者忠诚 +10', fn: p => { GAME.fac(P()).gold -= 40; G(p.gen).loyalty += 10; for (const c of GAME.citiesOf(P())) GAME.changeCityLoyalty(c, 2); } },
         { t: '留中不发', d: '无事', fn: () => {} },
-        { t: '治其谤讪之罪', d: '权威 +4，群臣忠诚 −4', fn: p => { S().court.auth += 4; for (const g of members().map(x => x[0])) g.loyalty -= 4; } },
+        { t: '因诽谤惩处他', d: '权威 +4，群臣忠诚 −4', fn: p => { S().court.auth += 4; for (const g of members().map(x => x[0])) g.loyalty -= 4; } },
       ],
     },
     court_grudge: {
       title: '将相怨望',
-      text: p => `${G(p.gen).name}屡有怨言，自称功高而赏薄。左右密奏，恐其生变。`,
+      text: p => `${G(p.gen).name}多次抱怨赏赐配不上功劳。近臣私下禀报，担心他可能叛变。`,
       choices: [
-        { t: '厚加封赏', d: '钱 −120，其忠诚 +30', fn: p => { GAME.fac(P()).gold -= 120; G(p.gen).loyalty += 30; } },
-        { t: '温言抚慰', d: '其忠诚 +10，权威 −2', fn: p => { G(p.gen).loyalty += 10; S().court.auth -= 2; } },
-        { t: '削其兵权', d: '解除其职务，忠诚 −15，权威 +3', fn: p => { GAME.unassign(p.gen); G(p.gen).loyalty -= 15; S().court.auth += 3; } },
+        { t: '厚加封赏', d: '钱 −120，该将领忠诚 +30', fn: p => { GAME.fac(P()).gold -= 120; G(p.gen).loyalty += 30; } },
+        { t: '温言抚慰', d: '该将领忠诚 +10，权威 −2', fn: p => { G(p.gen).loyalty += 10; S().court.auth -= 2; } },
+        { t: '解除他的兵权', d: '解除这名将领的职务，忠诚 −15，权威 +3', fn: p => { GAME.unassign(p.gen); G(p.gen).loyalty -= 15; S().court.auth += 3; } },
       ],
     },
   };

@@ -38,10 +38,15 @@ var TACTIC = (function () {
   function unitName(f, t) { return DATA.CULTURE_UNIT_NAME[GAME.fac(f).culture]?.[t] || U[t].name; }
   function seal(f) { const F = GAME.fac(f); return `<span class="seal sm" style="background:${F.color}">${F.seal}</span>`; }
   function winProb(r) { return GAME.winChance(r); }
+  function fieldRulesHTML() {
+    return '<li>一方兵力低于战前的 28%、士气低于 12，或同时丢失主将和副将的将旗时，就会溃败。只有主将时，单丢将旗不会导致溃败。</li>' +
+      '<li>攻城时，同一个攻方营必须连续两个回合结束时都占着府衙，而且这两次府衙相邻格都没有敌营，才能靠占领府衙破城。</li>' +
+      '<li>野战最多 20 回合，攻城最多 24 回合。攻方开战时缺粮，战斗最多 12 回合。辎重被焚也会缩短战斗期限。到期后，守方保住还未攻破的城池，野战双方各自收兵。</li>';
+  }
   function commandNotes(side) {
     const g = GAME.gen(side.gen), d = GAME.gen(side.deputy);
     const adviser = GAME.adviserBonus(side);
-    return (g && GAME.weakCommand(g) < 1 ? '<div class="neg">主将不知兵</div>' : '') +
+    return (g && GAME.weakCommand(g) < 1 ? '<div class="neg">主将不擅长领兵</div>' : '') +
       (d ? `<div class="note">${GAME.civil(d) ? '参军' : '副将'} ${esc(d.name)}${GAME.civil(d) ? ' · 计策 ' + (adviser >= 0 ? '+' : '−') + Math.abs(Math.round(adviser * 100)) + '%' : ''}</div>` : '');
   }
   function lineupCounters(own, enemy) {
@@ -49,7 +54,7 @@ var TACTIC = (function () {
     if (!main) return '';
     const rows = own.units.map((u, i) => {
       const { label, rate } = DATA.matchup(u.t, main);
-      return `<li data-counter="${label}">${i + 1} 营 · ${esc(unitName(own.f, u.t))} <b title="平原交锋胜面 ${rate}%" class="${rate > 65 ? 'pos' : rate < 35 ? 'neg' : ''}">${label}</b></li>`;
+      return `<li data-counter="${label}">${i + 1} 营 · ${esc(unitName(own.f, u.t))} <b title="平原交锋胜算 ${rate}%" class="${rate > 65 ? 'pos' : rate < 35 ? 'neg' : ''}">${label}</b></li>`;
     }).join('');
     return `<section class="lineup-counters"><b>各营对位 · 敌军主力 ${esc(unitName(enemy.f, main))}</b><ul>${rows}</ul></section>`;
   }
@@ -114,7 +119,7 @@ var TACTIC = (function () {
       list.push({ id: x.id, name: x.name, chance: clamp(ch, 0.05, 0.85), desc: x.desc + (et ? '：' + et : ''), fail: x.fail + (ft ? '：' + ft : ''),
         mods, failMods, ok: test(n), why: x.why || '形势不合', hist: x.hist });
     }
-    return { list, g, eg, note: !g ? (side === 'att' ? '偏师无主将，无从施计。' : '守军无主将，计策难成') : null };
+    return { list, g, eg, note: !g ? (side === 'att' ? '偏师无主将，无从施计。' : '守军没有主将，计策较难成功') : null };
   }
 
   // 计策列表：只列可施之策，不合形势者收起
@@ -130,7 +135,7 @@ var TACTIC = (function () {
       `<span class="plan-head"><b>${x.name}</b>${x.ok ? `<span class="cost">${Math.round(x.chance * 100)}%</span>` : ''}</span><span class="note">${x.desc}</span>`,
       'plan-' + x.id, x.ok ? '' : x.why);
     return `<div class="plans">${ok.length ? ok.map(btn).join('') : '<span class="note">眼下形势，无计可施。</span>'}</div>` +
-      (no.length ? `<button type="button" class="btn text-action plan-more" data-more="1" aria-expanded="${showAllPlans}">${showAllPlans ? '收起' : '展开'} 不合形势之策 ${no.length} 条</button>` + (showAllPlans ? `<div class="plans">${no.map(btn).join('')}</div>` : '') : '');
+      (no.length ? `<button type="button" class="btn text-action plan-more" data-more="1" aria-expanded="${showAllPlans}">${showAllPlans ? '收起' : '展开'} 当前不能用的计策 ${no.length} 条</button>` + (showAllPlans ? `<div class="plans">${no.map(btn).join('')}</div>` : '') : '');
   }
   // ---------- 战前军议 ----------
   function terrainRowsHTML(rows) {
@@ -164,16 +169,16 @@ var TACTIC = (function () {
         ${side(B.defArmy ? GAME.armyName(B.defArmy) : c.name + '守军', eg, B.defF, B.D.units, `兵 ${fmt(GAME.sumStr(B.D.units))}　士气 ${Math.round(B.D.morale)}${c ? '　城防 ' + Math.round(c.wall) : ''}`)}</div>
         <div class="note" style="text-align:center">战场 · ${GEO.passAt(tile)?.name || terr.name}${GEO.river[tile] ? ' · 临河' : ''}${c ? '　攻城战' : ''}${B.water ? '　水战' : ''}${commandNotes(B.A)}${commandNotes(B.D)}</div>
         ${B.fortMult > 1 ? '<div class="note" style="text-align:center">守方 · 筑垒 +10%</div>' : ''}
-        <div class="odds"><span>胜面</span><div class="obar"><i style="width:${Math.round(pExp * 100)}%"></i></div><b>${Math.round(pExp * 100)}%</b></div>
+        <div class="odds"><span>胜算</span><div class="obar"><i style="width:${Math.round(pExp * 100)}%"></i></div><b>${Math.round(pExp * 100)}%</b></div>
         ${terrainRowsHTML(GAME.battleTerrainRows(B, plan?.mods))}
         ${lineupCounters(B.A, B.D)}
-        <div class="note" style="text-align:center">预计我军折损约 ${Math.round(pv.lossA * 100)}%，敌军折损约 ${Math.round(Math.min(0.95, pv.lossD) * 100)}%${plan ? `（计成时；计策成功率 ${Math.round(plan.chance * 100)}%）` : ''}</div>
-        <div class="sec">计策 <span class="r note">${P.note || (eg ? `我将智 ${g.zhi} 对敌将智 ${eg.zhi}` : '敌无主将，计策易成')}</span></div>
+        <div class="note" style="text-align:center">预计我军折损约 ${Math.round(pv.lossA * 100)}%，敌军折损约 ${Math.round(Math.min(0.95, pv.lossD) * 100)}%${plan ? `（计策成功时，计策成功率 ${Math.round(plan.chance * 100)}%）` : ''}</div>
+        <div class="sec">计策 <span class="r note">${P.note || (eg ? `我将智 ${g.zhi} 对敌将智 ${eg.zhi}` : '敌方没有主将，计策更容易成功')}</span></div>
         ${planGrid(P.list, pick)}</div>
         <div class="choices tac-actions">
-          <button class="btn choice${canManual ? '' : ' red'}" data-go="auto">${plan ? '施' + plan.name + '，' : ''}委将决战<small>由主将临机指挥，即刻分晓</small></button>
-          ${canManual ? `<button class="btn choice red" data-go="manual">${plan ? '施' + plan.name + '，' : ''}临阵指挥<small>亲自布阵调度，于六角战场上逐营交锋</small></button>` : ''}
-          <button class="btn choice text-action" data-go="cancel">按兵不动<small>暂不交战，军队留在原地</small></button>
+          <button class="btn choice${canManual ? '' : ' red'}" data-go="auto">${plan ? '施' + plan.name + '，' : ''}自动决战<small>由主将指挥，立即结算战斗</small></button>
+          ${canManual ? `<button class="btn choice red" data-go="manual">${plan ? '施' + plan.name + '，' : ''}临阵指挥<small>亲自布阵，在六角战场上指挥各营</small></button>` : ''}
+          <button class="btn choice text-action" data-go="cancel">暂不出战<small>暂不交战，军队留在原地</small></button>
         </div>`;
       const el = overlay(h);
       el.onclick = e => {
@@ -239,8 +244,8 @@ var TACTIC = (function () {
         <button type="button" class="btn text-action" id="field-more" aria-label="更多" aria-expanded="false">⋯ 更多</button>
         <div class="field-menu" id="field-menu" hidden></div>
       </div>
-      <div id="field-dispatch" hidden><button type="button" id="field-brief" class="btn text-action">阵中纪事</button>
-        <span id="field-fast" aria-label="从速呈报敌营军情" hidden>速</span>
+      <div id="field-dispatch" hidden><button type="button" id="field-brief" class="btn text-action">战况记录</button>
+        <span id="field-fast" aria-label="敌军回放已提速" hidden>速</span>
         <button type="button" id="field-skip" class="btn text-action" hidden>快进</button></div>
       </header>
       <div class="tboard"><canvas id="tcv" aria-label="六角战场"></canvas><span class="field-north" aria-label="上北下南">北</span>
@@ -275,7 +280,7 @@ var TACTIC = (function () {
       <div id="field-duel" class="field-duel" role="dialog" aria-modal="true" aria-label="斗将" hidden>
         <section><h2>斗将</h2><div id="field-duel-bouts"></div>
         <div class="btns"><button class="btn red" data-duel="next">再斗一合</button>
-          <button class="btn" data-duel="leave">收兵回阵</button><button class="btn red" data-duel="close">掩卷</button></div></section>
+          <button class="btn" data-duel="leave">结束斗将</button><button class="btn red" data-duel="close">关闭</button></div></section>
       </div>`, true);
     el.classList.add('large-field');
     const $ = selector => el.querySelector(selector);
@@ -866,7 +871,7 @@ var TACTIC = (function () {
           ({ id, spec, cells: [...st.tacticTargets(me, id).keys()] }));
         pane.innerHTML = actions.map(({ id, spec, cells }) => {
           const why = own.points < 1 ? '计点不足' : own.used >= 2 ? '本回用计已足' :
-            spec.once && own.once.has(id) ? '本战已用' : '此时无可施计之处';
+            spec.once && own.once.has(id) ? '本战已用' : '现在没有可用计策的目标';
           const chance = cells.length ? `<small>约 ${Math.round(st.tacticChance(me, id) * 100)}% 可成</small>` : '';
           return orderButton(`class="btn" data-field-tactic="${id}"`, `<b>${esc(spec.name)}</b><span>${esc(spec.text)}</span>${chance}`,
             panel.id + '-tactic-' + id, cells.length ? '' : why);
@@ -883,7 +888,7 @@ var TACTIC = (function () {
         const skills = st.skills(me);
         pane.innerHTML = skills.length ? skills.map(({ id, name, text, g, used, available }) =>
           orderButton(`class="btn" data-field-skill="${esc(id)}"`, `<b>${esc(name)} · ${esc(g.name)}</b><span>${esc(text)}</span>`,
-            panel.id + '-skill-' + id, available ? '' : used ? '本战已用' : '将旗未近，或缺可用之地')).join('') :
+            panel.id + '-skill-' + id, available ? '' : used ? '本战已用' : '将旗离得太远，或没有合适的地形')).join('') :
           '<p class="note">阵中暂无可发战技的将领。</p>';
         pane.onclick = e => {
           const choice = e.target.closest('[data-field-skill]');
@@ -901,17 +906,17 @@ var TACTIC = (function () {
     }
     function showLog() {
       const rows = latest ? [latest, ...st.history.slice().reverse()] : st.history.slice().reverse();
-      openSheet('阵中纪事', rows.length ? '<ol class="field-log-book">' + rows.map(line => '<li>' + esc(line) + '</li>').join('') + '</ol>' :
-        '<p class="note">尚无战况。</p>');
+      openSheet('战况记录', rows.length ? '<ol class="field-log-book">' + rows.map(line => '<li>' + esc(line) + '</li>').join('') + '</ol>' :
+        '<p class="note">暂无战况记录。</p>');
     }
     function moreMenu() {
       const menu = $('#field-menu'), show = menu.hidden;
       if (!show) { dismissMenu(); return; }
       const action = (id, title) => `<button class="btn text-action" type="button" data-field-more="${id}">${title}</button>`;
-      menu.innerHTML = (st.started ? action('auto', '委将决战') +
-        (me === 1 && st.city ? '' : action('retreat', '鸣金撤退')) + action('log', '阵中纪事') +
+      menu.innerHTML = (st.started ? action('auto', '自动决战') +
+        (me === 1 && st.city ? '' : action('retreat', '撤退')) + action('log', '战况记录') +
         `<button class="btn text-action" type="button" data-field-more="threat" aria-pressed="${showThreats}">敌威 ${showThreats ? '显' : '隐'}</button>` : '') +
-        `<button class="btn text-action" type="button" data-field-more="grid" aria-pressed="${gridLines}">格线 ${gridLines ? '已显' : '已隐'}</button>` +
+        `<button class="btn text-action" type="button" data-field-more="grid" aria-pressed="${gridLines}">显格线 ${gridLines ? '已显' : '已隐'}</button>` +
         action('help', '战场说明') + `<span class="field-speed-label">临阵动画</span><div class="filter-tabs field-speeds" role="group" aria-label="临阵动画">${
           UI.fieldSpeeds.map(([speed, label]) => `<button class="btn" type="button" data-field-speed="${speed}" aria-pressed="${speed === UI.fieldSpeed()}">${label}</button>`).join('')}</div>`;
       menu.hidden = false;
@@ -929,8 +934,10 @@ var TACTIC = (function () {
       if (!action || replay) return;
       if (action === 'auto' || action === 'retreat') confirmCommand(action);
       else if (action === 'log') showLog();
-      else if (action === 'help') openSheet('战场说明', '<p>先择我营，再点可至之地而行。点敌营可先察预计折损，再点同处便出击。</p>' +
-        '<p>尚有营待令，须在三秒内两按「结束本回合」。</p><p>按 Enter 收本回合，Tab 择下一营，Esc 罢选。选中可撤令之营，按 Z 可收回方才的行军令。布阵时按 1 至 5 可易阵。敌营行动时，按空格或点战场可快进。</p>');
+      else if (action === 'help') openSheet('战场说明', '<p>先选中我方一营，再点能到达的格子行军。点敌营可查看预计折损，再点一次即可出击。</p>' +
+        '<p>还有营待命时，请在三秒内按两次「结束本回合」。</p>' +
+        '<p>按 Enter 结束本回合，按 Tab 选下一营，按 Esc 取消选择。按 Z 撤回所选营上一次符合撤回条件的行军令。布阵时按 1 到 5 可换阵。敌军行动时，可按空格或点战场快进。</p>' +
+        '<ul>' + fieldRulesHTML() + '</ul>');
       else {
         if (action === 'grid') gridLines = UI.fieldGrid(!gridLines);
         if (action === 'threat') showThreats = !showThreats;
@@ -939,11 +946,11 @@ var TACTIC = (function () {
     };
     function confirmCommand(action) {
       const auto = action === 'auto';
-      const text = auto ? '此战余下诸回合，尽付主将临机调度。既委之，便不可收回。' :
-        (me ? '鸣金即作战败，诸营退往可守之地。' : '鸣金即作战败，诸营退回出战之地。') +
-        '已折兵马照计，士气受挫。阵中所擒诸将，仍依战果处置。';
-      openSheet(auto ? '委将决战' : '鸣金撤退', '<p class="story">' + text + '</p>', pad +
-        `<button class="btn red" type="button" id="field-confirm-command">${auto ? '交由主将' : '鸣金撤退'}</button>`);
+      const text = auto ? '从现在起由主将指挥，确认后无法收回指挥权。' :
+        (me ? '撤退会判为战败，军队会退到可以驻守的地方。' : '撤退会判为战败，军队会退回出战前的格子。') +
+        '已有折损会计入战果，士气会下降，战斗中被俘的将领按战果处理。';
+      openSheet(auto ? '自动决战' : '撤退', '<p class="story">' + text + '</p>', pad +
+        `<button class="btn red" type="button" id="field-confirm-command">${auto ? '交由主将' : '撤退'}</button>`);
       $('#field-confirm-command').onclick = () => {
         closeSheet(false); clearAim(); clearPreview();
         if (auto) st.auto();
@@ -1019,7 +1026,7 @@ var TACTIC = (function () {
         b.className = 'btn'; b.type = 'button'; b.textContent = name; b.dataset.fieldAction = id; b.onclick = action;
         pane.append(b);
       };
-      if (lastMover && st.canUndo(lastMover)) button('悔一步', 'undo', restoreMove);
+      if (lastMover && st.canUndo(lastMover)) button('撤回行军', 'undo', restoreMove);
       if (!selected || selected.side !== me || selected.routed) return;
       const list = st.duelTargets(selected), walls = st.ladderTargets(selected);
       if (!selected.done || st.reach(selected).size) button('待命', 'wait', () => {
@@ -1060,7 +1067,7 @@ var TACTIC = (function () {
       $('#field-skip').hidden = !replay;
       $('#field-fast').hidden = !replay?.accelerated;
       brief.disabled = !ready;
-      brief.textContent = latest || st.log[0] || '阵中纪事';
+      brief.textContent = latest || st.log[0] || '战况记录';
       $('#field-more').disabled = !!replay || st.over;
       $('.field-overview').disabled = !!replay;
       $('.field-form').hidden = st.started;
@@ -1101,10 +1108,10 @@ var TACTIC = (function () {
         if (inspect.side !== me && st.holding(inspect)) {
           const ours = st.alive(me);
           const guard = ours.some(u => FIELD.dist(u.pos, inspect.pos) === 1) ? '短兵相接，固守不退' :
-            ours.some(u => guardRange(inspect).attack.has(u.pos)) ? '据阵固守' : '据守待战，敌未近不出';
+            ours.some(u => guardRange(inspect).attack.has(u.pos)) ? '据阵固守' : '原地防守，敌人靠近后才出击';
           info.textContent += ' · ' + guard;
         }
-      } else info.textContent = !st.started ? '点选我军一营，择地列阵' : '点选我军一营';
+      } else info.textContent = !st.started ? '选中我方一营，再选格子布阵' : '点选我军一营';
       $('#tlog').textContent = [latest, ...st.log].filter(Boolean).join('\n');
       const flags = $('#field-flags');
       flags.replaceChildren();
@@ -1202,11 +1209,11 @@ var TACTIC = (function () {
       syncControlLayer();
       const { winner, reason } = st.result;
       const win = (me === 0 && winner === 'att') || (me === 1 && winner === 'def');
-      const text = reason === 'hall' ? '府衙已定，城池遂下。' :
-        reason === 'annihilation' ? winner === 'none' ? '两军俱覆。' : win ? '敌阵兵尽，此战告捷。' : '我军阵中兵尽。' :
+      const text = reason === 'hall' ? '攻方占领府衙，城池失守。' :
+        reason === 'annihilation' ? winner === 'none' ? '双方均已失去全部兵力。' : win ? '敌军已全灭，我方获胜。' : '我方兵力已全部损失。' :
         winner === 'none' ? '两军相持，各自收兵。' :
-        reason === 'supplies' ? '攻势已尽，守军固城。' :
-        win ? '敌军阵脚大乱，鸣金退走。' : '我军阵线不支，鸣金收兵。';
+        reason === 'supplies' ? '战斗到期，守方保住城池。' :
+        win ? '敌军溃败并撤离战场。' : '我军战败并撤离战场。';
       overlayEnd(text, win ? 'win' : winner === 'none' ? 'draw' : 'lose', () => {
         if (sandTransition) return;
         unfold(true, () => {
@@ -1495,7 +1502,7 @@ var TACTIC = (function () {
       if ((key === 'enter' || key === 'tab') && e.target.closest?.('button, a, input, select, textarea')) return;
       if (key === 'enter') { e.preventDefault(); endRound(); }
       if (key === 'tab' && !e.shiftKey) { e.preventDefault(); nextUnit(); }
-      if (key === 'z') { e.preventDefault(); restoreMove(); }
+      if (key === 'z') { e.preventDefault(); if (selected === lastMover) restoreMove(); }
     };
     window.addEventListener('keydown', boardKeys);
     update();
@@ -1530,13 +1537,13 @@ var TACTIC = (function () {
         <div class="odds"><span>守住</span><div class="obar"><i style="width:${Math.round(pExp * 100)}%"></i></div><b>${Math.round(pExp * 100)}%</b></div>
         ${terrainRowsHTML(GAME.battleTerrainRows(B, plan?.mods))}
         ${lineupCounters(B.D, B.A)}
-        <div class="note" style="text-align:center">预计我军折损约 ${Math.round(Math.min(0.95, pv.lossD) * 100)}%，敌军折损约 ${Math.round(pv.lossA * 100)}%${plan ? `（计成时；计策成功率 ${Math.round(plan.chance * 100)}%）` : ''}</div>
-        <div class="sec">守策 <span class="r note">${!g ? '守军无主将，计策难成' : eg ? `我将智 ${g.zhi} 对敌将智 ${eg.zhi}` : '敌无主将，计策易成'}</span></div>
+        <div class="note" style="text-align:center">预计我军折损约 ${Math.round(Math.min(0.95, pv.lossD) * 100)}%，敌军折损约 ${Math.round(pv.lossA * 100)}%${plan ? `（计策成功时，计策成功率 ${Math.round(plan.chance * 100)}%）` : ''}</div>
+        <div class="sec">守策 <span class="r note">${!g ? '守军没有主将，计策较难成功' : eg ? `我将智 ${g.zhi} 对敌将智 ${eg.zhi}` : '敌方没有主将，计策更容易成功'}</span></div>
         ${planGrid(P.list, pick)}</div>
         <div class="choices tac-actions">
-          ${canManual ? `<button class="btn choice red" data-go="manual">${plan ? '施' + plan.name + '，' : ''}亲自${c ? '守城' : '迎战'}<small>于六角战场上调度各营，敌军先攻</small></button>` : ''}
-          <button class="btn choice${canManual ? '' : ' red'}" data-go="auto">${plan ? '施' + plan.name + '，' : ''}交由守将<small>自动结算，即刻分晓</small></button>
-          ${left > 0 ? `<button class="btn choice" data-go="all">本回合其余 ${left + 1} 战皆交守将<small>不再逐一过问</small></button>` : ''}
+          ${canManual ? `<button class="btn choice red" data-go="manual">${plan ? '施' + plan.name + '，' : ''}亲自${c ? '守城' : '迎战'}<small>在六角战场指挥各营，由敌军先行动</small></button>` : ''}
+          <button class="btn choice${canManual ? '' : ' red'}" data-go="auto">${plan ? '施' + plan.name + '，' : ''}交由守将<small>立即自动结算</small></button>
+          ${left > 0 ? `<button class="btn choice" data-go="all">本回合剩下的 ${left + 1} 场战斗全部交由守将<small>跳过其余防守选择</small></button>` : ''}
         </div>`;
       const el = overlay(h);
       el.onclick = e => {
@@ -1564,12 +1571,12 @@ var TACTIC = (function () {
     if (winner !== 'draw') AUDIO.play(winner === 'win' ? 'win' : 'lose');
     const box = document.createElement('div');
     box.className = 'tresult ' + (winner === 'win' ? 'win' : 'lose');
-    box.innerHTML = `<div class="stamp">${winner === 'win' ? '捷' : winner === 'lose' ? '败' : '和'}</div><div>${esc(text)}</div><button class="btn red">收兵回营</button>`;
+    box.innerHTML = `<div class="stamp">${winner === 'win' ? '捷' : winner === 'lose' ? '败' : '和'}</div><div>${esc(text)}</div><button class="btn red">查看战报</button>`;
     UI.layoutText(box);
     document.getElementById('tac').appendChild(box);
     const button = box.querySelector('button');
     button.onclick = cb;
     button.focus({ preventScroll: true });
   }
-  return { prebattle, defend, field, plansFor, close, terrainRowsHTML };
+  return { prebattle, defend, field, plansFor, close, terrainRowsHTML, fieldRulesHTML };
 })();

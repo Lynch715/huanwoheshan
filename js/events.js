@@ -201,7 +201,7 @@ var EVENTS = (function () {
   };
   const endingEvent = (id, keepPlaying = '继续经营') => ({
     ...ENDINGS[id],
-    choices: [{ t: keepPlaying, fn: () => {} }, { t: '就此封笔', fn: () => {} }],
+    choices: [{ t: keepPlaying, fn: () => {} }, { t: '结束本局', fn: () => {} }],
   });
 
   function peaceTerms(other) {
@@ -290,7 +290,7 @@ var EVENTS = (function () {
     erShengEffects({ happy: grand ? 4 : 1, gold: grand ? -300 : 0, auth: grand ? 3 : 0, war: stillHeld ? -3 : 0 });
     const welcome = weiDeathDue() ? `朝廷奉迎四具梓宫于${welcomingPlace()}` : `朝廷迎韦太后于${welcomingPlace()}`;
     const coffins = weiDeathDue() ? '太后、徽宗与二后梓宫' : '徽宗与二后梓宫';
-    recordErSheng(`${welcome}，${grand ? '以隆礼奉安' : '从简奉安'}${coffins}。` +
+    recordErSheng(`${welcome}，${grand ? '隆重安葬' : '从简安葬'}${coffins}。` +
       (stillHeld ? `${YUAN_SHENG}尚在北方。` : ''));
   }
   function gatherErSheng(site, cause) {
@@ -323,7 +323,7 @@ var EVENTS = (function () {
     e.dual = mode === 'honor' && G().year < 1162;
     e.courtYear = e.dual ? G().year : null;
     erShengEffects(mode === 'honor' ? { happy: 8, war: 5 } : { happy: 4, peace: 3 });
-    recordErSheng(`${YUAN_SHENG}生还，${mode === 'honor' ? '朝廷尊为太上皇，迎居别宫' : '朝廷厚礼封王，奉居外第'}。${family}`);
+    recordErSheng(`${YUAN_SHENG}生还，${mode === 'honor' ? '朝廷尊为太上皇，安排另宫居住' : '朝廷厚礼封王，奉居外第'}。${family}`);
     awardAchievements(annalsState());
   }
   function settleErShengCoffin(grand) {
@@ -333,7 +333,7 @@ var EVENTS = (function () {
     e.honor = 'coffin';
     if (family) returnWei();
     erShengEffects({ happy: grand ? 3 : 1, gold: grand ? -200 : 0, auth: grand ? 2 : 0 });
-    recordErSheng(`钦宗梓宫还朝，${grand ? '有司备隆礼奉安' : '有司从简奉安'}。${family}`);
+    recordErSheng(`钦宗梓宫还朝，${grand ? '举行隆重的安葬仪式' : '有司从简安葬'}。${family}`);
     awardAchievements(annalsState());
   }
   function erShengRansomTerms(other) {
@@ -457,8 +457,8 @@ var EVENTS = (function () {
         `宋金既定和书，金人许韦太后南还。天子出迎${welcomingPlace()}，奉太后还宫。徽宗与显肃郑后、懿节邢后三具梓宫亦自北至。`) +
         (erSheng().qin === 'held' ? `\n\n${YUAN_SHENG}犹留北庭。朝中有人请并迎渊圣，而和书未载，执兵诸臣为之怏怏。` : ''),
       choices: [
-        { t: '隆礼迎奉，奉安梓宫', d: () => '钱 −300 · 全国民心 +4 · 权威 +3' + (erSheng().qin === 'held' ? ' · 主战诸臣忠诚 −3' : ''), fn: () => welcomeWei(true) },
-        { t: '从简迎奉', d: () => '全国民心 +1' + (erSheng().qin === 'held' ? ' · 主战诸臣忠诚 −3' : ''), fn: () => welcomeWei(false) },
+        { t: '举行隆重仪式，安葬先帝', d: () => '钱 −300 · 全国民心 +4 · 权威 +3' + (erSheng().qin === 'held' ? ' · 主战诸臣忠诚 −3' : ''), fn: () => welcomeWei(true) },
+        { t: '简化迎接仪式', d: () => '全国民心 +1' + (erSheng().qin === 'held' ? ' · 主战诸臣忠诚 −3' : ''), fn: () => welcomeWei(false) },
       ],
     },
     erShengReturn: {
@@ -472,8 +472,8 @@ var EVENTS = (function () {
         (G().year < 1162 ? '\n\n渊圣乃今上之兄，尝亲御大宝。若奉入行在，兄弟之礼固不可废，两宫名分又将何以定之？' :
           '\n\n渊圣尝亲御大宝。若奉入行在，宗庙之礼与两宫之分，当先议定。'),
       choices: p => [
-        { t: '尊为太上皇，迎居别宫', d: () => '全国民心 +8 · 主战诸臣忠诚 +5' + (G().year < 1162 ? ' · 此后二帝并尊' : ''), fn: () => settleErShengReturn('honor') },
-        { t: '礼遇优厚，封王居外，不预朝政', d: '全国民心 +4 · 主和诸臣忠诚 +3', fn: () => settleErShengReturn('prince') },
+        { t: '尊为太上皇，安排另宫居住', d: () => '全国民心 +8 · 主战诸臣忠诚 +5' + (G().year < 1162 ? ' · 此后同时尊奉两位皇帝' : ''), fn: () => settleErShengReturn('honor') },
+        { t: '封王并安排在宫外居住，不参与朝政', d: '全国民心 +4 · 主和诸臣忠诚 +3', fn: () => settleErShengReturn('prince') },
         ...(!erSheng().deferred && p.cause !== 'ransom' ? [{
           t: '暂缓迎归，留于前线州郡安置', d: '全国民心 −3 · 主战诸臣忠诚 −5 · 三年后再议', fn: () => settleErShengReturn('defer'),
         }] : []),
@@ -489,8 +489,8 @@ var EVENTS = (function () {
           `${northFamily()}亦随${p.cause === 'fallen' ? '使者' : '王师'}南归。`) : '') +
         '若迎入行在，礼官请定奉安之仪。',
       choices: [
-        { t: '隆礼奉安', d: '全国民心 +3 · 钱 −200 · 权威 +2', fn: () => settleErShengCoffin(true) },
-        { t: '从简奉安', d: '全国民心 +1', fn: () => settleErShengCoffin(false) },
+        { t: '举行隆重的安葬仪式', d: '全国民心 +3 · 钱 −200 · 权威 +2', fn: () => settleErShengCoffin(true) },
+        { t: '从简安葬', d: '全国民心 +1', fn: () => settleErShengCoffin(false) },
       ],
     },
     erShengCourt: {
@@ -498,10 +498,10 @@ var EVENTS = (function () {
       portraits: ['qin'],
       text: `太上皇${YUAN_SHENG}既居别宫，群臣封事相继。或请凡大政先禀渊圣，或言国有今上，政令不可出于两宫。若听其各援一宫，则朝议益纷。请陛下裁之。`,
       choices: [
-        { t: '申明尊卑，安抚太上', d: '权威 −2 · 民心如故', fn: () => {
+        { t: '明确朝廷名分，安抚太上皇', d: '权威 −2 · 民心不变', fn: () => {
           erShengEffects({ auth: -2 }); recordErSheng('诏百司各守名分，遣礼臣慰奉太上皇。');
         } },
-        { t: '严惩妄议', d: '权威 +2 · 主战诸臣忠诚 −4', fn: () => {
+        { t: '惩处议论的人', d: '权威 +2 · 主战诸臣忠诚 −4', fn: () => {
           erShengEffects({ auth: 2, war: -4 }); recordErSheng('诏治借两宫之名摇动朝议者。');
         } },
       ],
@@ -510,7 +510,7 @@ var EVENTS = (function () {
       title: '钦宗凶问',
       portraits: ['qin'],
       text: '北使入朝，始告渊圣皇帝崩于北方。天子闻兄凶问，命百官举哀。边臣亦请整饬甲兵，以慰北望之人。',
-      choices: [{ t: '举哀，谕告诸军', d: '全国民心 −2 · 主战诸臣忠诚 +3 · 全军士气 +5', fn: () => {
+      choices: [{ t: '举行悼念仪式，通知各军', d: '全国民心 −2 · 主战诸臣忠诚 +3 · 全军士气 +5', fn: () => {
         erSheng().obituary = true;
         erShengEffects({ happy: -2, war: 3, morale: 5 });
         recordErSheng('渊圣凶问至，朝廷发丧，谕告诸军。');
@@ -527,7 +527,7 @@ var EVENTS = (function () {
           const { g, rule } = GAME.campSpoils(p.point);
           return `丁口 +${rule.man}${g ? '，' + g.name + '来归，可任军职' : ''}`;
         }, fn: p => GAME.resolveCampSpoils(p.point, 'recruit') },
-        { t: '收缴寨藏', d: p => {
+        { t: '收缴山寨宝物', d: p => {
           const { item } = GAME.campSpoils(p.point);
           return item ? `【${DATA.ITEMS[item].name}】入府库 · ${DATA.ITEMS[item].desc}` :
             `钱 +${DATA.FRONTIER.bonusGold}，铁 +${DATA.FRONTIER.bonusIron}`;
@@ -536,9 +536,9 @@ var EVENTS = (function () {
     },
     jinpai: {
       title: '十二道金牌',
-      text: () => '郾城一战，金兀术拐子马、铁浮屠尽为岳家军所破，中原父老箪食壶浆以迎王师。然朝中秦桧力主和议，奏请急发十二道金字牌，催岳飞班师。\n\n岳飞北望中原，上表请乘胜北进。\n\n陛下，此诏发与不发，在此一念。',
+      text: () => '郾城一战，岳家军打败了金兀术的拐子马和铁浮屠，中原百姓带着酒饭迎接宋军。秦桧主张议和，请你连发十二道金牌，催岳飞撤军。\n\n岳飞上书，请求继续北进。你要发出金牌吗？',
       choices: [
-        { t: '发金牌，召岳飞班师，与金议和', d: () => `岁币${GAME.tributeText(JINPAI_TRIBUTE.amt, JINPAI_TRIBUTE.turns)}。和约 ${GAME.peaceTruce('song', 'jin', { truce: 40 })} 季，岳家军南撤。` + peaceTerms('jin'), fn: () => {
+        { t: '发金牌，召岳飞回师，与金国议和', d: () => `岁币${GAME.tributeText(JINPAI_TRIBUTE.amt, JINPAI_TRIBUTE.turns)}。和约 ${GAME.peaceTruce('song', 'jin', { truce: 40 })} 季，岳家军南撤。` + peaceTerms('jin'), fn: () => {
           GAME.makePeace('song', 'jin', { ...JINPAI_TRIBUTE }, { truce: 40 });
           erShengPeace('song', 'jin', true);
           for (const a of G().armies.filter(a => a.f === 'song')) {
@@ -546,14 +546,14 @@ var EVENTS = (function () {
             if (o !== 'song') { const c = nearestOwnCity('song', a.tile); const t = freeTileNear(c.tile, 3); if (t >= 0) { a.tile = t; a.path = []; } }
           }
           G().flags.qin = 'power'; G().flags.morale = -3;
-          G().pending.push({ ev: 'info', title: '御前须知', text: '和议既成，宋金暂息兵戈。陛下可乘此际修圩田、设书院、辟海路。待钱粮既足，乃可再图北伐。\n\n· 择一城，可在「内政」营建、于「军务」募兵组军。\n· 滨海州郡置市舶司，可与南洋、天竺、大食通商。\n· 和期未满而兴师，邻邦与彼之盟国恐多非议。\n\n十年生聚，十年教训，河山终当归我。' });
-          GAME.log('诏岳飞班师。绍兴和议成，宋金以淮水—大散关为界。', 'big');
+          G().pending.push({ ev: 'info', title: '开局提示', text: '宋朝和金国暂时停战。可以趁这段时间修圩田、建书院、开通航线，积累钱粮后再考虑北伐。\n\n· 选中城池，在「内政」中营建，在「军务」中征兵和组建军团。\n· 沿海城池建好市舶司后，可以与南洋、天竺和大食通商。\n· 和约到期前开战会降低邻国和对方盟友的好感。' });
+          GAME.log('朝廷下令岳飞回师。宋金达成绍兴和议，以淮河到大散关一线为界。', 'big');
         } },
-        { t: '金牌留中不发，命岳飞乘胜北进', d: '战事继续，岳家军士气大振；主和诸臣必有反扑', fn: () => {
+        { t: '扣下金牌，让岳飞继续北进', d: '战事继续，岳家军士气大振；主和派朝臣会反对', fn: () => {
           for (const a of G().armies.filter(a => a.f === 'song')) a.morale = 100;
           G().flags.qin = 'angry'; G().flags.qinTurn = G().T + 2; G().flags.morale = 3;
-          G().pending.push({ ev: 'info', title: '御前须知', marchGuide: true, text: '岳家军已逼汴京，然金兀术主力犹在，诸路金军伺隙而发。\n\n· 点选军队，右键目标即可行军或进攻。欲克其城，宜先破城外之军。\n· 择一城，可在「内政」营建、于「军务」募兵组军。\n· 于「科技」择一门研习，于「将领」择贤臣出知州郡。\n· 每三年春开科取士，名臣或自科场来。\n\n愿陛下早复山河。' });
-          GAME.log('金牌留中不发。诏岳飞乘胜北进，直捣黄龙。岳飞上表谢恩：「臣愿提兵北上，迎还二圣，收复故疆。」', 'big');
+          G().pending.push({ ev: 'info', title: '开局提示', marchGuide: true, text: '岳家军已逼近汴京，金兀术的主力仍在附近，其他金军也可能进攻。\n\n· 点选军队，右键目标即可行军或进攻。攻城前，建议先打退城外的敌军。\n· 点选城池，在「内政」中营建、「军务」中征兵与组建军团。\n· 在「科技」里选择研究方向，在「将领」里任命知州。\n· 每三年春季举行科举，历史上的名臣会陆续登场。' });
+          GAME.log('朝廷扣下金牌，命岳飞继续北进。岳飞上表：「臣愿提兵北上，迎还二圣，收复故疆。」', 'big');
         } },
       ],
     },
@@ -561,13 +561,13 @@ var EVENTS = (function () {
       title: '秦桧构陷',
       text: () => '宰相秦桧连上奏章，指岳飞拥兵自重、跋扈难制，请以「莫须有」之罪下狱。主和派群臣附议，朝堂汹汹。\n\n韩世忠当廷质问：「『莫须有』三字，何以服天下？」',
       choices: [
-        { t: '罢黜秦桧，一意北伐', d: '秦桧去位，主战派当政；民心大振，金国震怒', fn: () => {
+        { t: '罢免秦桧，继续北伐', d: '秦桧离职，主战派掌权，民心大幅提高，金国不满', fn: () => {
           const q = genByName('秦桧'); if (q && q.status !== 'dead') { GAME.unassign(q.id); q.status = 'gone'; }
           G().flags.qin = 'gone'; G().flags.morale = 6;
           GAME.getRel('song', 'jin').op -= 20;
           GAME.log('诏罢秦桧相位，贬居永州。朝野称快，「还我河山」之声遍于江淮。', 'big');
         } },
-        { t: '留用秦桧，以安朝局', d: '秦桧善于理财，每年额外入钱；但民心略降', fn: () => {
+        { t: '留用秦桧，稳定朝局', d: '秦桧善于理财，每年额外入钱；但民心略降', fn: () => {
           G().flags.qin = 'kept'; G().flags.morale = 0;
           GAME.log('诏留秦桧于相位，岳飞仍掌兵权。朝堂暗流涌动。', 'info');
         } },
@@ -577,23 +577,23 @@ var EVENTS = (function () {
       title: c => '克复' + GAME.city(c.city).name,
       text: c => { const cc = GAME.city(c.city); return `王师入${cc.name}，城中户口约 ${cc.pop} 万。将士请示：如何处置城中百姓与府库？`; },
       choices: [
-        { t: '出榜安民，开仓赈济', d: c => `钱 -${GAME.city(c.city).pop * 8}，民心 +20`, fn: c => { const cc = GAME.city(c.city); fac(P()).gold -= cc.pop * 8; changeLoyalty(cc, 20); cc.unrest = Math.max(0, cc.unrest - 15); } },
-        { t: '犒赏三军，清点府库', d: '无额外得失', fn: () => {} },
-        { t: '纵兵劫掠', d: c => `钱 +${GAME.city(c.city).pop * 25}，人口 -2，民心大降`, fn: c => { const cc = GAME.city(c.city); fac(P()).gold += cc.pop * 25; cc.pop = Math.max(1, cc.pop - 2); changeLoyalty(cc, -15); cc.unrest += 20; } },
+        { t: '发布安民告示，开仓赈济', d: c => `钱 -${GAME.city(c.city).pop * 8}，民心 +20`, fn: c => { const cc = GAME.city(c.city); fac(P()).gold -= cc.pop * 8; changeLoyalty(cc, 20); cc.unrest = Math.max(0, cc.unrest - 15); } },
+        { t: '犒赏三军，清点府库', d: '没有额外影响', fn: () => {} },
+        { t: '允许士兵抢掠', d: c => `钱 +${GAME.city(c.city).pop * 25}，人口 -2，民心大降`, fn: c => { const cc = GAME.city(c.city); fac(P()).gold += cc.pop * 25; cc.pop = Math.max(1, cc.pop - 2); changeLoyalty(cc, -15); cc.unrest += 20; } },
       ],
     },
     battleCaptive: {
       title: '阵前获将',
       text: p => `敌将${p.name}已押至军前。${p.loot?.length ? `缴得${GAME.itemNames(p.loot)}，已入府库。` : ''}诸将请定去留。此人或可为我用，然心志未明，须审其言。`,
       choices: [
-        { t: '晓以恩义，试令来降', d: '俘将越忠于故主、越有智略，越难招降', fn: p => {
+        { t: '劝说俘将投降', d: '俘将越忠于故主、越有智略，越难招降', fn: p => {
           const g = battlePrisoner(p.gen);
           if (!g) return;
           const chance = GAME.clamp(0.95 - Math.max(0, g.zhi - 45) / 120 - Math.max(0, g.loyalty - 75) / 150, 0.25, 0.95);
           const joined = r() < chance && GAME.recruitCaptive(p.gen, P());
           GAME.log(joined ? `${p.name}愿归本朝，候补军职。` : `${p.name}暂无归意，仍收军中。`, 'war');
         } },
-        { t: '依军法处斩', d: '若敌国尚存，其好感 −25，胜军士气 +10', fn: p => {
+        { t: '依军法处斩', d: '若敌国仍存在，好感 −25，胜军士气 +10', fn: p => {
           const g = battlePrisoner(p.gen);
           if (!g) return;
           const enemy = g.f;
@@ -601,7 +601,7 @@ var EVENTS = (function () {
           if (alive(enemy)) GAME.getRel(P(), enemy).op = Math.max(-100, GAME.getRel(P(), enemy).op - 10);
           moraleAfterBattle(p.army, 10);
         } },
-        { t: '释归故国', d: '若敌国尚存，其好感 +12。朝议倾和，主和朝臣忠诚 +4', fn: p => {
+        { t: '释放并送回原籍', d: '若敌国仍存在，好感 +12。朝议倾和，主和朝臣忠诚 +4', fn: p => {
           if (!battlePrisoner(p.gen)) return;
           GAME.releaseCaptive(p.gen);
           const court = G().court;
@@ -618,35 +618,35 @@ var EVENTS = (function () {
       title: '大将负创',
       text: p => `${p.name}力战负创。医者请留之调养，创愈方可复领兵。`,
       choices: [
-        { t: '遣良医调治', d: '钱 −45，伤期缩短一季', fn: p => {
+        { t: '请医生治疗', d: '钱 −45，伤期缩短一季', fn: p => {
           const g = playerGeneral(p.gen);
           if (!g || !(g.wound > 0) || fac(P()).gold < 45) return;
           fac(P()).gold -= 45;
           g.wound = Math.max(0, g.wound - 1);
           recoverBattleWounds();
         } },
-        { t: '令归家养伤', d: '按原期休养', fn: () => {} },
+        { t: '令归家养伤', d: '按原定时间休养', fn: () => {} },
       ],
     },
     battleDeath: {
       title: '大将死事',
       text: p => `${p.name}殿后拒敌，终不复还。军报已至，众请收敛遗骸，记其军功于册。`,
-      choices: [{ t: '收葬立籍', d: '依军中旧例安葬', fn: () => {} },
-        { t: '赐帛恤其家', d: '钱 −40，权威 +2', fn: () => { fac(P()).gold -= 40; courtAuthority(2); } }],
+      choices: [{ t: '登记并安葬', d: '按军中惯例安葬', fn: () => {} },
+        { t: '给家属发放抚恤', d: '钱 −40，权威 +2', fn: () => { fac(P()).gold -= 40; courtAuthority(2); } }],
     },
     battleUnderdog: {
       title: '以少制众',
       text: p => `${p.name}所部未及敌军之半，奋战而胜。诸州争传捷书，请录其功以劝部伍。`,
-      choices: [{ t: '有司叙功', d: '主将经验 +70，邻近我城民心 +4，权威 +2', fn: p => {
+      choices: [{ t: '登记战功并嘉奖', d: '主将经验 +70，邻近我城民心 +4，权威 +2', fn: p => {
         const g = playerGeneral(p.gen), c = owned(p.city, P());
         if (g) GAME.gainExp(g.id, 70);
         if (c) changeLoyalty(c, 4);
         courtAuthority(2);
-      } }, { t: '颁缗犒士', d: '钱 −40，兵源 +10', fn: () => { fac(P()).gold -= 40; fac(P()).man += 10; } }],
+      } }, { t: '拨款犒赏士兵', d: '钱 −40，兵源 +10', fn: () => { fac(P()).gold -= 40; fac(P()).man += 10; } }],
     },
     battleOccupation: {
       title: p => `${p.name}城破`,
-      text: p => `王师入${p.name}，户口尚众，诸坊闭户以待军令。可禁军中扰民，发帑犒师，亦可迁其豪族并籍余赀。`,
+      text: p => `王师入${p.name}，户口尚众，诸坊闭户以待军令。可禁军中扰民，发帑犒师，亦可迁走当地豪族并籍余赀。`,
       choices: [
         { t: '秋毫无犯', d: '民心 +18，动乱 −12', fn: p => {
           const c = owned(p.city, P());
@@ -654,13 +654,13 @@ var EVENTS = (function () {
           changeLoyalty(c, 18);
           c.unrest = Math.max(0, c.unrest - 12);
         } },
-        { t: '发帑犒军', d: '钱 −90，克城军士气 +22', fn: p => {
+        { t: '拨款犒军', d: '钱 −90，攻城军士气 +22', fn: p => {
           const a = playerArmy(p.army);
           if (!a || !owned(p.city, P()) || fac(P()).gold < 90) return;
           fac(P()).gold -= 90;
           moraleAfterBattle(a.id, 22);
         } },
-        { t: '迁其豪族', d: '钱 +140，民心 −12，动乱 +10', fn: p => {
+        { t: '迁走当地豪族', d: '钱 +140，民心 −12，动乱 +10', fn: p => {
           const c = owned(p.city, P());
           if (!c) return;
           fac(P()).gold += 140;
@@ -679,7 +679,7 @@ var EVENTS = (function () {
           g.loyalty = GAME.clamp(g.loyalty + 10, 0, 100);
           changeLoyalty(c, 5);
         } },
-        { t: '令其整饬守具', d: '本城恢复 18 城防', fn: p => {
+        { t: '让知州修复防御工事', d: '本城恢复 18 城防', fn: p => {
           const c = owned(p.city, P());
           if (c) c.wall = Math.min(GAME.maxWall(c), c.wall + 18);
         } },
@@ -689,12 +689,12 @@ var EVENTS = (function () {
       title: '失城问罪',
       text: p => `${p.name}已失，溃卒赴关，守臣去向不一。${p.governor ? `朝议请核知州${p.governor}守备之责。` : '朝议请按验军籍，追查守备诸臣。'}`,
       choices: [
-        { t: '遣台臣核责', d: p => p.gen == null ? '权威 +2' : '权威 +2，知州仍在任用者忠诚 −12', fn: p => {
+        { t: '派监察官调查责任', d: p => p.gen == null ? '权威 +2' : '权威 +2，在任知州忠诚 −12', fn: p => {
           const g = playerGeneral(p.gen);
           if (g) g.loyalty = GAME.clamp(g.loyalty - 12, 0, 100);
           courtAuthority(2);
         } },
-        { t: '收抚溃卒，再议处分', d: '粮 −55，兵源 +8', fn: () => {
+        { t: '收拢败军，随后处理责任', d: '粮 −55，兵源 +8', fn: () => {
           const f = fac(P());
           if (f.food >= 55) { f.food -= 55; f.man += 8; }
         } },
@@ -703,34 +703,34 @@ var EVENTS = (function () {
     battleFame: {
       title: '以谋名军',
       text: p => `${p.name}屡以奇策得手，近又用${p.plan}，军吏相传其法。请奖其能，令诸军取法。`,
-      choices: [{ t: '录其筹策', d: p => p.skill ? `习得【${p.skill}】` : '记名嘉勉，经验 +60', fn: p => {
+      choices: [{ t: '采用将领的战术建议', d: p => p.skill ? `习得【${p.skill}】` : '登记并嘉奖，经验 +60', fn: p => {
         const g = playerGeneral(p.gen);
         if (!g) return;
         if (p.skill && !GAME.hasSkill(g, p.skill) && GAME.skillList(g).length < 3) GAME.applyLevel(g, { k: 'skill', s: p.skill });
         else GAME.gainExp(g.id, 60);
-      } }, { t: '付学官编入武经讲义', d: '文教 +45，权威 +1', fn: () => { fac(P()).sci += 45; courtAuthority(1); } }],
+      } }, { t: '让学官编入兵学讲义', d: '文教 +45，权威 +1', fn: () => { fac(P()).sci += 45; courtAuthority(1); } }],
     },
     battleStalled: {
       title: '屯兵坚城之下',
       text: p => `${p.name}久攻未克，前队折损。偏将请撤下重整，军中亦有请发帑犒疲卒者。`,
       choices: [
-        { t: '发帑整军', d: '钱 −60，本部士气 +14', fn: p => {
+        { t: '拨款整顿军队', d: '钱 −60，本部士气 +14', fn: p => {
           if (!playerArmy(p.army) || fac(P()).gold < 60) return;
           fac(P()).gold -= 60;
           moraleAfterBattle(p.army, 14);
         } },
-        { t: '暂收营伍', d: '本部士气 +4', fn: p => moraleAfterBattle(p.army, 4) },
+        { t: '暂时收拢部队', d: '本部士气 +4', fn: p => moraleAfterBattle(p.army, 4) },
       ],
     },
     battleRally: {
       title: '收拢败卒',
       text: () => '战后散卒陆续还营，沿路多有人扶病求归。军前报请，或给粟收留，或令乡县领归。',
       choices: [
-        { t: '给粟收拢', d: '粮 −50，兵源 +10', fn: () => {
+        { t: '发粮收拢兵员', d: '粮 −50，兵源 +10', fn: () => {
           const f = fac(P());
           if (f.food >= 50) { f.food -= 50; f.man += 10; }
         } },
-        { t: '遣归休养', d: '邻近我城民心 +3', fn: p => {
+        { t: '让士兵回乡休养', d: '邻近我城民心 +3', fn: p => {
           const c = owned(p.city, P());
           if (c) changeLoyalty(c, 3);
         } },
@@ -738,9 +738,9 @@ var EVENTS = (function () {
     },
     hdjd: {
       title: '还于旧都',
-      text: () => '汴京克复！宗庙社稷、艮岳宫阙，虽经兵燹，犹见旧观。群臣议：是否还都汴京，以示恢复中原之志？',
+      text: () => '汴京克复！宗庙社稷、艮岳宫阙，虽经兵燹，犹见旧观。群臣议：是否迁都汴京，以示恢复中原之志？',
       choices: [
-        { t: '还都汴京', d: '都城迁至汴京，全国民心长期 +4', fn: () => {
+        { t: '迁都汴京', d: '都城迁至汴京，全国民心长期 +4', fn: () => {
           const next = ownedName('汴京', P());
           if (!next) return;
           GAME.setCapital(next);
@@ -764,8 +764,8 @@ var EVENTS = (function () {
       title: '寻访回报',
       text: p => `${GAME.gen(p.scout).name}自${GAME.city(p.city).name}回报，已访得${GAME.gen(p.gen).name}。此人愿听朝廷礼聘。`,
       choices: [
-        { t: '礼聘入仕', d: '录为本朝将领', fn: p => GAME.settleSeek(p, true) },
-        { t: '暂不录用', d: '下次再访，必可相见', fn: p => GAME.settleSeek(p, false) },
+        { t: '招募为将领', d: '录为本朝将领', fn: p => GAME.settleSeek(p, true) },
+        { t: '暂不录用', d: '可以再次寻访', fn: p => GAME.settleSeek(p, false) },
       ],
     },
     historicalRecommend: {
@@ -775,16 +775,16 @@ var EVENTS = (function () {
         return `${source}奏举其${title}${target}，请朝廷召见。`;
       },
       choices: [
-        { t: '准其所荐', d: '所举之人即入仕，荐者忠诚 +5', fn: p => settleRecommendation(p, true) },
-        { t: '不准', d: '荐者忠诚 −5', fn: p => settleRecommendation(p, false) },
+        { t: '录用推荐人选', d: '立即录用人选，推推荐者忠诚 +5', fn: p => settleRecommendation(p, true) },
+        { t: '不录用', d: '推荐者忠诚 −5', fn: p => settleRecommendation(p, false) },
       ],
     },
     oldOfficial: {
       title: '旧吏请降',
       text: p => `${GAME.city(p.city).name}初定，旧吏${GAME.gen(p.gen).name}奉籍来见，愿为新朝效力。`,
       choices: [
-        { t: '纳其所献，留用旧吏', d: '得文臣一员，忠诚 45', fn: p => settleFormerOfficial(p, true) },
-        { t: '不授官，遣归乡里', d: '', fn: p => settleFormerOfficial(p, false) },
+        { t: '接受献礼，留用旧官员', d: '录用一名文臣，忠诚 45', fn: p => settleFormerOfficial(p, true) },
+        { t: '不任官，让他回乡', d: '', fn: p => settleFormerOfficial(p, false) },
       ],
     },
     coalitionQuestion: {
@@ -801,34 +801,34 @@ var EVENTS = (function () {
             [...durations].map(([seasons, names]) => `${names.join('、')} ${seasons} 季内不从合纵`).join('；');
           return `费钱 ${cost} 贯，各国好感 +${opinion}${wait ? '，' + wait : ''}`;
         }, fn: p => GAME.answerCoalition(p, 'gift') },
-        { t: '上表陈情', d: p => p.justified ? '出师有名，各国好感 +8' : '出师无可陈之名，此议不增好感', fn: p => GAME.answerCoalition(p, 'explain') },
-        { t: '置之不理', d: '使臣空返，诸国可于一季后会盟', fn: p => GAME.answerCoalition(p, 'ignore') },
+        { t: '说明出兵理由', d: p => p.justified ? '有出兵理由，各国好感 +8' : '没有足以说明的出兵理由，好感不变', fn: p => GAME.answerCoalition(p, 'explain') },
+        { t: '不予处理', d: '使者空手返回，各国一季后可以结盟', fn: p => GAME.answerCoalition(p, 'ignore') },
       ],
     },
     leagueMuster: {
       title: '诸国会盟',
       text: p => `【${fac(p.leader).name}】执诸国牛耳，与${p.members.filter(f => f !== p.leader).map(f => fac(f).name).join('、')}歃血为盟。探报诸国约于${p.delay === 1 ? '下季' : '两季之后'}同日犯境，宜早为之备。`,
-      choices: [{ t: '朕知之', fn: () => {} }],
+      choices: [{ t: '知道了', fn: () => {} }],
     },
     vassalAnnex: {
       title: p => fac(p.from).name + '请纳土',
       text: p => `【${fac(p.from).name}】奉藩有年，今遣使携版籍至阙，愿尽纳山川城邑，编户为我朝之民。`,
       choices: [
-        { t: '准其纳土归附', d: '诸城并入我朝，计入一统', fn: p => GAME.annexVassal(p.from) },
-        { t: '仍令奉藩如故', d: '保有其国，照旧进贡', fn: () => {} },
+        { t: '同意对方归附', d: '对方城池全部归我方，计入统一进度', fn: p => GAME.annexVassal(p.from) },
+        { t: '保留藩属关系', d: '对方保留领地，继续进贡', fn: () => {} },
       ],
     },
     marriageRequest: {
       title: p => fac(p.from).name + '遣使求亲',
       text: p => `【${fac(p.from).name}】挟兵威遣使至阙，请我朝下嫁宗室女。群臣以为此议有损国体，然边患未息，亦有主张姑为缓计者。`,
       choices: p => [
-        { t: '许之', d: p => {
+        { t: '同意联姻', d: p => {
             const terms = GAME.marriageRequestTerms(p.from);
             const effect = terms.war ? '两军仍战，彼国议和意愿 +20' : `彼国 ${terms.protection} 季内不犯边`;
             return `宗室女 −1，嫁妆 ${terms.cost} 贯，好感 +30。${effect}。权威 −6，朝议偏和 10，主战者忠诚 −5${terms.enabled ? '' : '。国帑不足'}${terms.conflict ? '。' + terms.conflict : ''}`;
           }, disabled: p => !GAME.marriageRequestTerms(p.from).enabled, fn: p => GAME.answerMarriageRequest(p.from, 'accept') },
-        { t: '严词拒之', d: '好感 −30，权威 +4，主战者忠诚 +5。彼国或于两季内举兵', fn: p => GAME.answerMarriageRequest(p.from, 'refuse') },
-        { t: '以岁币代之', d: p => `${GAME.tributeText(p.amt ?? GAME.marriageTribute(p.from), DATA.MARRIAGE.tributeSeasons)}，好感 +10`,
+        { t: '明确拒绝求亲', d: '好感 −30，权威 +4，主战者忠诚 +5。对方可能在两季内宣战', fn: p => GAME.answerMarriageRequest(p.from, 'refuse') },
+        { t: '改付岁币', d: p => `${GAME.tributeText(p.amt ?? GAME.marriageTribute(p.from), DATA.MARRIAGE.tributeSeasons)}，好感 +10`,
           fn: p => GAME.answerMarriageRequest(p.from, 'tribute', p.amt) },
         ...(GAME.marriageRequestTerms(p.from).conflict ? [{ t: '暂缓议婚', fn: () => {} }] : []),
       ],
@@ -837,16 +837,16 @@ var EVENTS = (function () {
       title: p => fac(p.from).name + '嗣君，宋室之甥也',
       text: p => `【${fac(p.from).name}】新君，我宗室女之子也。今奉表认亲，愿受册奉藩，岁修职贡。`,
       choices: [
-        { t: '准其奉藩', d: '册为藩属，输贡从征', fn: p => GAME.acceptMarriageHeir(p.from) },
-        { t: '仍叙姻亲之好', fn: () => {} },
+        { t: '同意册封为藩属', d: '成为藩属，定期进贡并协助作战', fn: p => GAME.acceptMarriageHeir(p.from) },
+        { t: '维持联姻关系', fn: () => {} },
       ],
     },
     allycall: {
       title: '盟邦求援',
       text: p => `盟国【${fac(p.ally).name}】遭【${fac(p.enemy).name}】攻伐，遣使求援。`,
       choices: [
-        { t: '依约出兵', d: '向其敌宣战，盟好 +20', fn: p => { GAME.declareWar(P(), p.enemy, false, true); GAME.getRel(P(), p.ally).op += 20; } },
-        { t: '婉言推辞', d: '盟约解除，好感大降', fn: p => { const rr = GAME.getRel(P(), p.ally); rr.ally = false; rr.op -= 35; } },
+        { t: '依约出兵', d: '向对方的敌国宣战，盟好 +20', fn: p => { GAME.declareWar(P(), p.enemy, false, true); GAME.getRel(P(), p.ally).op += 20; } },
+        { t: '婉拒出兵', d: '盟约解除，好感大降', fn: p => { const rr = GAME.getRel(P(), p.ally); rr.ally = false; rr.op -= 35; } },
       ],
     },
     defenseCall: {
@@ -857,8 +857,8 @@ var EVENTS = (function () {
         return [
           { t: '依约出兵', d: `向${fac(p.enemy).name}宣战，盟好 +20${reason ? '。' + reason + '在先，暂不可出兵。' + breach : ''}`,
             disabled: !!reason, fn: () => GAME.answerDefense(p, true) },
-          reason ? { t: '以先约为重', d: '共守约照旧，记事存查', fn: () => GAME.answerDefense(p, false) } :
-            { t: '拒不发兵', d: '共守约解除，盟好 −35，记为背约', fn: () => GAME.answerDefense(p, false) },
+          reason ? { t: '优先遵守已经签订的条约', d: '共守约继续有效', fn: () => GAME.answerDefense(p, false) } :
+            { t: '拒绝出兵', d: '共守约解除，盟好 −35，记为背约', fn: () => GAME.answerDefense(p, false) },
         ];
       },
     },
@@ -867,14 +867,14 @@ var EVENTS = (function () {
       text: p => p.longxing ? '江淮交兵日久，行阵疲敝，沿边百姓屡离故土。金使持书至阙，愿议叔侄之礼，减岁币而罢两国戍兵。诸臣各陈可否：一谓休民为急，一谓关河未复，不宜以此时伏甲。和战之议，请陛下决之。' : `【${fac(p.from).name}】使臣入朝，愿罢兵言和` + (p.trib ? `，并输贡${GAME.tributeText(p.trib, 20)}。` : '。') +
         (erShengRansomTerms(p.from) ? `\n\n金使另陈，若宋许添岁币，愿以放归${YUAN_SHENG}为约。` : ''),
       choices: p => [
-        { t: '许和', d: p => `两国休兵 ${GAME.peaceTruce(P(), p.from)} 季。` +
+        { t: '同意议和', d: p => `两国休兵 ${GAME.peaceTruce(P(), p.from)} 季。` +
           (p.longxing ? `宋付金${GAME.tributeText(20, 24)}。` : '') + peaceTerms(p.from), fn: p => {
           if (!alive(p.from) || !GAME.atWar(P(), p.from)) return;
           const tribute = p.longxing ? { from: P(), to: p.from, amt: 20, turns: 24 } :
             p.trib ? { from: p.from, to: P(), amt: p.trib, turns: 20 } : null;
           GAME.makePeace(P(), p.from, tribute);
         } },
-        { t: '不许，战事继续', d: '', fn: () => {} },
+        { t: '拒绝议和，继续交战', d: '', fn: () => {} },
         ...(!p.longxing && erShengRansomTerms(p.from) ? [{
           t: '以岁币赎还渊圣', d: erShengRansomText(erShengRansomTerms(p.from), '渊圣'), fn: () => ransomErSheng(p.from),
         }] : []),
@@ -884,7 +884,7 @@ var EVENTS = (function () {
       title: p => fac(p.from).name + '请盟',
       text: p => `【${fac(p.from).name}】遣使，愿与我朝结为盟好，共御外侮。`,
       choices: [
-        { t: '结盟', d: '一方被攻，另一方将应召参战', fn: p => { GAME.getRel(P(), p.from).ally = true; GAME.log(`与【${fac(p.from).name}】结盟。`, 'dip'); } },
+        { t: '结盟', d: '一方受到攻击时，可以请另一方参战', fn: p => { GAME.getRel(P(), p.from).ally = true; GAME.log(`与【${fac(p.from).name}】结盟。`, 'dip'); } },
         { t: '谢绝', d: '', fn: p => { GAME.getRel(P(), p.from).op -= 5; } },
       ],
     },
@@ -892,7 +892,7 @@ var EVENTS = (function () {
       title: p => GAME.city(p.city).name + '水患',
       text: p => `${GAME.city(p.city).name}连日暴雨，江河泛滥，田庐漂没，饥民遍野。`,
       choices: [
-        { t: '发帑赈济', d: '钱 -80，民心 +8', fn: p => { const c = GAME.city(p.city); fac(P()).gold -= 80; GAME.setCityLoyalty(c, c.loyalty + 8); } },
+        { t: '拨款赈济', d: '钱 -80，民心 +8', fn: p => { const c = GAME.city(p.city); fac(P()).gold -= 80; GAME.setCityLoyalty(c, c.loyalty + 8); } },
         { t: '令地方自救', d: '人口 -2，民心 -15', fn: p => { const c = GAME.city(p.city); c.pop = Math.max(1, c.pop - 2); GAME.setCityLoyalty(c, c.loyalty - 15); } },
       ],
     },
@@ -902,20 +902,20 @@ var EVENTS = (function () {
       choices: [
         { t: '开常平仓放粮', d: '粮 -60，民心 +6', fn: p => { const c = GAME.city(p.city); fac(P()).food -= 60; GAME.setCityLoyalty(c, c.loyalty + 6); } },
         { t: '减免赋税', d: '钱 -40，民心 +3', fn: p => { const c = GAME.city(p.city); fac(P()).gold -= 40; GAME.setCityLoyalty(c, c.loyalty + 3); } },
-        { t: '捐资赈灾，平粜济民', d: '钱 −160，民心 +12', fn: p => {
+        { t: '拨款赈灾，平价卖粮', d: '钱 −160，民心 +12', fn: p => {
           if (fac(P()).gold < 160) return;
           fac(P()).gold -= 160;
           changeLoyalty(GAME.city(p.city), 12);
         } },
-        { t: '置之不理', d: '人口 -1，民心 -12', fn: p => { const c = GAME.city(p.city); c.pop = Math.max(1, c.pop - 1); GAME.setCityLoyalty(c, c.loyalty - 12); } },
+        { t: '不予处理', d: '人口 -1，民心 -12', fn: p => { const c = GAME.city(p.city); c.pop = Math.max(1, c.pop - 1); GAME.setCityLoyalty(c, c.loyalty - 12); } },
       ],
     },
     pirates: {
       title: '海寇犯境',
       text: p => `海寇数十艘劫掠${GAME.city(p.city).name}沿海，商舶不敢出港。`,
       choices: [
-        { t: '遣水军剿灭', d: '钱 -60，城中新增舟师一营', fn: p => { fac(P()).gold -= 60; GAME.city(p.city).garrison.push(GAME.mkUnit('navy', 90)); } },
-        { t: '招安海寇', d: '钱 -30，好坏参半', fn: p => { const c = GAME.city(p.city); fac(P()).gold -= 30; if (r() < 0.5) c.garrison.push(GAME.mkUnit('navy', 70)); else GAME.setCityLoyalty(c, c.loyalty - 6); } },
+        { t: '派水军讨伐', d: '钱 -60，城中新增舟师一营', fn: p => { fac(P()).gold -= 60; GAME.city(p.city).garrison.push(GAME.mkUnit('navy', 90)); } },
+        { t: '招安海寇', d: '钱 -30，有一半机会招募舟师，否则民心下降', fn: p => { const c = GAME.city(p.city); fac(P()).gold -= 30; if (r() < 0.5) c.garrison.push(GAME.mkUnit('navy', 70)); else GAME.setCityLoyalty(c, c.loyalty - 6); } },
         { t: '闭港自守', d: '本城海贸中断', fn: p => { GAME.city(p.city).trade = []; } },
       ],
     },
@@ -923,7 +923,7 @@ var EVENTS = (function () {
       title: '名士求见',
       text: p => { const g = GAME.gen(p.gen); return `有${g.name}者，${p.mil ? '弓马娴熟，通晓兵法' : '博学多才，素有治声'}，投书阙下，自陈愿效驱驰。\n\n统 ${g.tong}　武 ${g.wu}　智 ${g.zhi}　政 ${g.zheng}` + (g.skill ? `　特技【${g.skill}】` : ''); },
       choices: [
-        { t: '礼聘入朝', d: '钱 -50', fn: p => { fac(P()).gold -= 50; GAME.gen(p.gen).status = 'idle'; } },
+        { t: '出钱聘为朝臣', d: '钱 -50', fn: p => { fac(P()).gold -= 50; GAME.gen(p.gen).status = 'idle'; } },
         { t: '不予录用', d: '', fn: p => { GAME.gen(p.gen).status = 'gone'; } },
       ],
     },
@@ -931,37 +931,37 @@ var EVENTS = (function () {
       title: p => GAME.city(p.city).name + '疫疠',
       text: p => `${GAME.city(p.city).name}疫疠渐炽，里巷闭户，市井寥落。医者请置药局，给贫民汤剂，又令病家暂勿出入。府吏言仓帑皆有常额，须请旨发之；若只令各乡自救，恐沿河诸邑亦闻疫耗。`,
       choices: [
-        { t: '捐资赈灾，设药局救民', d: '钱 −150，本城损户，疫止于城', fn: p => {
+        { t: '捐资赈灾，设药局救民', d: '钱 −150，本城户口减少，疫情不会蔓延', fn: p => {
           if (fac(P()).gold < 150) { plagueLoss(p, 4, 10, true); return; }
           fac(P()).gold -= 150;
           plagueLoss(p, 2, 4, false);
         } },
-        { t: '令诸县各自安辑', d: '本城及邻城损户、民心下降', fn: p => plagueLoss(p, 4, 10, true) },
+        { t: '让各地自行处理', d: '本城和邻城的户口、民心都会下降', fn: p => plagueLoss(p, 4, 10, true) },
       ],
     },
     tribute: {
       title: p => fac(p.from).name + '来朝',
       text: p => `【${fac(p.from).name}】遣使泛海而来，进献方物，愿通朝贡。`,
       choices: [
-        { t: '厚赐回礼，怀柔远人', d: '钱 -30，好感 +20', fn: p => { fac(P()).gold -= 30; GAME.getRel(P(), p.from).op += 20; } },
-        { t: '受其贡物', d: '钱 +40', fn: p => { fac(P()).gold += 40; } },
+        { t: '送上回礼，改善关系', d: '钱 -30，好感 +20', fn: p => { fac(P()).gold -= 30; GAME.getRel(P(), p.from).op += 20; } },
+        { t: '收下贡品', d: '钱 +40', fn: p => { fac(P()).gold += 40; } },
       ],
     },
     wanyanliang: {
       title: '完颜亮南侵',
       text: () => '金主完颜亮弑君自立，迁都燕京，扬言「提兵百万西湖上，立马吴山第一峰」，尽起诸道兵马南下，号称六十万！',
-      choices: [{ t: '命诸将严阵以待', d: '', fn: () => {} }],
+      choices: [{ t: '命各军做好防守准备', d: '', fn: () => {} }],
     },
     temujin: {
       title: '铁木真称汗',
-      text: () => '漠北驰报，乞颜部铁木真一统蒙古诸部，会于斡难河源，诸部共尊为「成吉思汗」。北地诸邦闻风戒备。',
+      text: () => '漠北传来消息：乞颜部铁木真统一蒙古诸部，于斡难河源大会，被尊为「成吉思汗」。草原之上，一股前所未有的力量正在崛起。',
       choices: [{ t: '知道了', d: '', fn: () => {} }],
     },
     temujinSong: {
       title: '铁木真来归',
       text: () => '斡难河已入我版图。乞颜部少年铁木真率部众来归，愿为大宋守边。此人雄才大略，非池中之物。',
       choices: [
-        { t: '授以节度使，令守北疆', d: '获得将领铁木真', fn: () => {
+        { t: '任为节度使，镇守北疆', d: '获得将领铁木真', fn: () => {
           const g = genByName('铁木真');
           if (g?.status === 'captive' && g.capBy === P()) GAME.defectCaptive(g);
           else if (g && ['idle', 'future', 'gone'].includes(g.status)) { g.f = P(); g.status = 'idle'; g.loc = null; }
@@ -975,8 +975,8 @@ var EVENTS = (function () {
     endingProsperity: endingEvent('endingProsperity'),
     endingMaritime: endingEvent('endingMaritime'),
     endingRetreat: endingEvent('endingRetreat'),
-    endingUnify: { ...ENDINGS.endingUnify, choices: [{ t: '展卷论功', fn: () => {} }] },
-    endingDefeat: { ...ENDINGS.endingDefeat, choices: [{ t: '展卷论功', fn: () => {} }] },
+    endingUnify: { ...ENDINGS.endingUnify, choices: [{ t: '查看结算', fn: () => {} }] },
+    endingDefeat: { ...ENDINGS.endingDefeat, choices: [{ t: '查看结算', fn: () => {} }] },
     info: {
       title: p => p.title, text: p => p.text, choices: [{ t: '知道了', d: '', fn: () => {} }],
     },
@@ -995,26 +995,26 @@ var EVENTS = (function () {
     greatPowerRise: {
       title: p => DATA.GREAT_POWERS[p.from].headline,
       text: p => `${DATA.GREAT_POWERS[p.from].story}\n\n鸿胪寺奏，其国自此列于诸强。可于鸿胪寺察其国势。`,
-      choices: [{ t: '阅毕', fn: () => {} }],
+      choices: [{ t: '知道了', fn: () => {} }],
     },
     greatPowerBorder: {
       title: '边报 · 列强接境',
       text: p => `边吏驰报，【${fac(p.from).name}】疆界今与我朝相接。朝廷可遣使修好，亦可先饬近城缮垣。`,
       choices: [
-        { t: '遣使通好', d: `好感 +18，八季之内不相犯`, fn: p => GAME.greatPowerBorderOrder(p.from, true) },
-        { t: '整饬边备', d: '接境州城城防 +40，好感 −12', fn: p => GAME.greatPowerBorderOrder(p.from, false) },
+        { t: '派使者改善关系', d: `好感 +18，八季内互不进攻`, fn: p => GAME.greatPowerBorderOrder(p.from, true) },
+        { t: '整顿边防', d: '接境州城城防 +40，好感 −12', fn: p => GAME.greatPowerBorderOrder(p.from, false) },
       ],
     },
     yueVolunteers: {
       title: '父老迎师',
-      text: () => `王师北出，汴京城南父老携浆酒相迎。诸乡推壮士数百，愿执戈随岳将军，并献渡口津梁之图。然其家室尚在金境，若尽驱之赴阵，恐反累乡里。军前请旨：当授之兵甲，抑令各还村社，为王师通问？`,
+      text: () => `宋军北进时，汴京城南的百姓前来迎接。几百名乡勇愿加入岳家军，还带来了渡口和桥梁的地图。家人仍在金国境内，随军出征可能连累乡里。你要收编他们，还是请他们留下照看乡里并传递消息？`,
       choices: [
-        { t: '收为义勇', d: p => `粮 −80，${GAME.city(p.city)?.name || '本城'}增步卒、弓弩各一营`, fn: p => {
+        { t: '收为义勇', d: p => `粮 −80，${GAME.city(p.city)?.name || '本城'}增加步卒、弓弩各一营`, fn: p => {
           const c = owned(p.city, 'song');
           if (c && fac('song').food >= 80) { fac('song').food -= 80; reinforce(c, ['inf', 'bow']); }
-          else GAME.log('义勇暂归乡社，俟粮饷齐备再议。', 'info');
+          else GAME.log('义军先回乡，粮食备齐后再考虑收编。', 'info');
         } },
-        { t: '令护乡里', d: p => `${GAME.city(p.city)?.name || '本城'}民心 +8，粮 +50`, fn: p => {
+        { t: '请义军留守乡里', d: p => `${GAME.city(p.city)?.name || '本城'}民心 +8，粮 +50`, fn: p => {
           const c = owned(p.city, 'song');
           if (c) { changeLoyalty(c, 8); fac('song').food += 50; }
         } },
@@ -1024,11 +1024,11 @@ var EVENTS = (function () {
       title: '朱子讲学',
       text: () => '朱熹寓书于朝，言教不明则俗不厚，愿集诸生讲明经义，复师友问学之风。诸郡士子负箧而来，讲舍为之一空。有司请扩太学以延名儒，或先付诸郡书院试行三年，再观其成。国用方广，取舍当由宸断。',
       choices: [
-        { t: '开太学，礼延诸儒', d: '钱 −180，京城设书院并增文教 90', fn: p => {
+        { t: '开办太学，聘请学者', d: '钱 −180，京城设书院并增文教 90', fn: p => {
           const c = owned(p.city, P());
           if (c && fac(P()).gold >= 180) { fac(P()).gold -= 180; c.buildings.academy = 1; fac(P()).sci += 90; }
         } },
-        { t: '先令郡学开讲', d: '文教 +35', fn: () => { fac(P()).sci += 35; } },
+        { t: '先在地方学校开课', d: '文教 +35', fn: () => { fac(P()).sci += 35; } },
       ],
     },
     kaixiCampaign: {
@@ -1041,7 +1041,7 @@ var EVENTS = (function () {
           F.gold -= 120; F.food -= 160;
           GAME.declareWar('song', 'jin'); reinforce(c, ['inf', 'cav', 'siege']);
         } },
-        { t: '休兵护边', d: '边城民心 +6，金国好感 +8', fn: p => {
+        { t: '停战并守住边境', d: '边城民心 +6，金国好感 +8', fn: p => {
           const c = owned(p.city, 'song');
           if (c) changeLoyalty(c, 6);
           if (alive('jin')) GAME.getRel('song', 'jin').op += 8;
@@ -1052,12 +1052,12 @@ var EVENTS = (function () {
       title: '权相壅蔽',
       text: p => `${GAME.gen(p.gen).name}位居机要，百司多仰其门。近日边郡奏牍数月不达，台谏欲论，辄有人以私书相阻。亦有百官言其素习财计，骤夺其权，恐诸务无所归。今当分其所掌，广听群言，还是姑令仍任？`,
       choices: [
-        { t: '分其职掌，令台谏直奏', d: '其忠诚 −18；京城民心 +7', fn: p => {
+        { t: '分派他的职务，让监察官直接上报', d: '该朝臣忠诚 −18；京城民心 +7', fn: p => {
           const g = GAME.gen(p.gen), c = capital(P());
           if (g && active(g) && g.f === P()) g.loyalty = Math.max(0, g.loyalty - 18);
           if (c) changeLoyalty(c, 7);
         } },
-        { t: '姑委其事，以观后效', d: '钱 +90；京城民心 −6', fn: () => {
+        { t: '暂时留任，观察表现', d: '钱 +90；京城民心 −6', fn: () => {
           fac(P()).gold += 90;
           const c = capital(P()); if (c) changeLoyalty(c, -6);
         } },
@@ -1071,7 +1071,7 @@ var EVENTS = (function () {
           const c = capital(P());
           if (c && fac(P()).gold >= 100) { fac(P()).gold -= 100; changeLoyalty(c, 10); }
         } },
-        { t: '命二王习政，暂缓册立', d: '文教 +40；京城民心 −4', fn: () => {
+        { t: '让两位王爷先学习政务，暂不册立储君', d: '文教 +40；京城民心 −4', fn: () => {
           fac(P()).sci += 40;
           const c = capital(P()); if (c) changeLoyalty(c, -4);
         } },
@@ -1081,11 +1081,11 @@ var EVENTS = (function () {
       title: '市舶议抽解',
       text: p => `${GAME.city(p.city).name}市舶司呈籍，言蕃舶云集，香药、珠犀之货盈仓。度支请加抽解，以济军国急用；海商则陈，自渡海以来风涛难测，征敛过重，明岁船舶恐改泊别港。库吏捧簿而立，所征轻重，请朝廷裁定。`,
       choices: [
-        { t: '增抽一岁，权济军需', d: '钱 +150；港城民心 −8', fn: p => {
+        { t: '加征一年税，补充军费', d: '钱 +150；港城民心 −8', fn: p => {
           const c = owned(p.city, P());
           if (c) { fac(P()).gold += 150; changeLoyalty(c, -8); }
         } },
-        { t: '从轻抽解，通商招徕', d: '钱 +45；港城民心 +8', fn: p => {
+        { t: '降低税率，吸引商人', d: '钱 +45；港城民心 +8', fn: p => {
           const c = owned(p.city, P());
           if (c) { fac(P()).gold += 45; changeLoyalty(c, 8); }
         } },
@@ -1095,12 +1095,12 @@ var EVENTS = (function () {
       title: '黄河复徙',
       text: p => `连旬大雨，河堤夜决，黄流背故道而走。${GAME.city(p.city).name}急报田庐多没，旧渡已在沙碛，邻县粮舟无处泊岸。水官请发卒夫修堤，乡老则言强挽水势恐重决，当循新道而安其民。奏牍同至，赈工难以两全。`,
       choices: [
-        { t: '拨帑护堤，设仓赈济', d: '钱 −140；民心 +6', fn: p => {
+        { t: '拨款护堤，设仓赈济', d: '钱 −140；民心 +6', fn: p => {
           const c = owned(p.city, P());
           if (c && fac(P()).gold >= 140) { fac(P()).gold -= 140; changeLoyalty(c, 6); }
           else if (c) { c.pop = Math.max(1, c.pop - 1); changeLoyalty(c, -8); }
         } },
-        { t: '顺水迁民，另置新渡', d: '人口 −1，民心 −8', fn: p => {
+        { t: '迁走住户，另建渡口', d: '人口 −1，民心 −8', fn: p => {
           const c = owned(p.city, P()); if (c) { c.pop = Math.max(1, c.pop - 1); changeLoyalty(c, -8); }
         } },
       ],
@@ -1109,10 +1109,10 @@ var EVENTS = (function () {
       title: '天竺僧入朝',
       text: () => '有天竺僧自海舶至，携梵经数箧，历陈其国风土、水行里程，兼言药草施用之法。礼官请馆于京寺，使通译校书；行人则请厚给路粮，令其归时传我修好之意。僧俟于殿外，行装未解，愿听命而行。',
       choices: [
-        { t: '馆于京寺，延译其书', d: '钱 −60，文教 +95', fn: () => {
+        { t: '安置在京城寺院，聘人翻译书籍', d: '钱 −60，文教 +95', fn: () => {
           const F = fac(P()); if (F.gold >= 60) { F.gold -= 60; F.sci += 95; }
         } },
-        { t: '给粮遣归，厚结邻好', d: '粮 −40，来处好感 +18', fn: p => {
+        { t: '给粮送他们回去，改善邻国关系', d: '粮 −40，来处好感 +18', fn: p => {
           const F = fac(P()); if (F.food >= 40 && alive(p.from)) { F.food -= 40; GAME.getRel(P(), p.from).op += 18; }
         } },
       ],
@@ -1121,13 +1121,13 @@ var EVENTS = (function () {
       title: '地动坏城',
       text: p => `${GAME.city(p.city).name}深夜地动，钟鼓自鸣，城垣有圮处，民庐倾仆甚众。天明有司清点户口，伤者露处街衢。修城急则役夫不得归顾妻子，先赈民则城隙未塞，盗贼或得乘间。地方请发一策，以定先后。`,
       choices: [
-        { t: '先救庐舍', d: '钱 −75，粮 −45；民心 +5，城防 −12', fn: p => {
+        { t: '先救护城中住户', d: '钱 −75，粮 −45；民心 +5，城防 −12', fn: p => {
           const c = owned(p.city, P()), F = fac(P()); if (!c) return;
           c.wall = Math.max(0, c.wall - 12);
           if (F.gold >= 75 && F.food >= 45) { F.gold -= 75; F.food -= 45; changeLoyalty(c, 5); }
           else changeLoyalty(c, -6);
         } },
-        { t: '急葺城垣', d: '钱 −60；民心 −8', fn: p => {
+        { t: '紧急修补城墙', d: '钱 −60；民心 −8', fn: p => {
           const c = owned(p.city, P()), F = fac(P()); if (!c) return;
           if (F.gold >= 60) F.gold -= 60; else c.wall = Math.max(0, c.wall - 12);
           changeLoyalty(c, -8);
@@ -1138,10 +1138,10 @@ var EVENTS = (function () {
       title: '彗出北辰',
       text: () => '司天官奏：夜有彗星见于北方，光芒扫过紫微，三更方没。街陌传言四起，京畿有民罢市而归。台谏以为宜减膳求言，弭民间疑惧；亦有人请晓谕州县，此星自有躔度，不必兴土木禳之。',
       choices: [
-        { t: '减膳求直言', d: '钱 −35，京城民心 +6', fn: () => {
+        { t: '削减宫中用度，听取直言', d: '钱 −35，京城民心 +6', fn: () => {
           const c = capital(P()); if (c && fac(P()).gold >= 35) { fac(P()).gold -= 35; changeLoyalty(c, 6); }
         } },
-        { t: '命太史据历推占', d: '文教 +24，京城民心 −3', fn: () => {
+        { t: '让太史按历法推算', d: '文教 +24，京城民心 −3', fn: () => {
           fac(P()).sci += 24; const c = capital(P()); if (c) changeLoyalty(c, -3);
         } },
       ],
@@ -1150,11 +1150,11 @@ var EVENTS = (function () {
       title: '边将请战',
       text: p => `${GAME.city(p.city).name}飞骑来奏，言据哨探所报，${fac(p.enemy).name}边寨新撤一军，关河未冻，正可遣偏师前出。监军忧守卒不足、后援难继，请勿轻动。可增一营、输数旬粮以壮其势，亦可戒诸军安守部伍。`,
       choices: [
-        { t: '付粮增兵，准其整军', d: '粮 −85；边城添轻骑一营', fn: p => {
+        { t: '拨粮增兵，同意整顿军队', d: '粮 −85；边城添轻骑一营', fn: p => {
           const c = owned(p.city, P()), F = fac(P());
           if (c && GAME.atWar(P(), p.enemy) && F.food >= 85) { F.food -= 85; reinforce(c, ['cav']); }
         } },
-        { t: '令执成算，坚壁候援', d: '边城民心 +4', fn: p => {
+        { t: '按原计划坚守，等候援军', d: '边城民心 +4', fn: p => {
           const c = owned(p.city, P()); if (c) changeLoyalty(c, 4);
         } },
       ],
@@ -1163,11 +1163,11 @@ var EVENTS = (function () {
       title: '商贾献策',
       text: p => `${GAME.city(p.city).name}豪商进言：农隙车马闲置，愿出私财招聚脚户，使外郡余货入市。所请者，官给牙帖，减其关征。父老以为开市诚便，惟恐豪右专其利、细民不得交易。请议其约，乃许行之。`,
       choices: [
-        { t: '许开公市，令百商共入', d: '钱 −80；本城设草市，民心 +4', fn: p => {
+        { t: '开办集市，允许商户进入', d: '钱 −80；本城设草市，民心 +4', fn: p => {
           const c = owned(p.city, P()), F = fac(P());
           if (c && !c.buildings.market && F.gold >= 80) { F.gold -= 80; c.buildings.market = 1; changeLoyalty(c, 4); }
         } },
-        { t: '照常行商，受其输助', d: '钱 +70，民心 −3', fn: p => {
+        { t: '维持现有交易，接受商人出资', d: '钱 +70，民心 −3', fn: p => {
           const c = owned(p.city, P()); if (c) { fac(P()).gold += 70; changeLoyalty(c, -3); }
         } },
       ],
@@ -1176,12 +1176,12 @@ var EVENTS = (function () {
       title: '民间献宝',
       text: p => `有乡人于故宅整地，得【${DATA.ITEMS[p.item].name}】，封裹而进。郡吏考其铭识，云系前朝传物，主人但愿为官府所用。可颁赏收存，赐与${GAME.gen(p.gen).name}；亦可旌其义行，还其所藏，使子孙自守。`,
       choices: [
-        { t: '受其所献，赐予臣下', d: p => DATA.ITEMS[p.item].desc, fn: p => {
+        { t: '收下宝物，赏给朝臣', d: p => DATA.ITEMS[p.item].desc, fn: p => {
           const g = playerGeneral(p.gen);
           if (!g || G().itemsTaken[p.item] || !GAME.equipItem(g, p.item)) return;
           GAME.log(`${g.name}获赐${GAME.itemNames([p.item])}。`, 'big');
         } },
-        { t: '旌表其义，宝仍归民', d: '京城民心 +4', fn: () => {
+        { t: '表彰捐献者，把宝物留给原主', d: '京城民心 +4', fn: () => {
           const c = capital(P()); if (c) changeLoyalty(c, 4);
         } },
       ],
@@ -2768,7 +2768,7 @@ var EVENTS = (function () {
   function describeEffects(effects, p) {
     return Object.entries(effects).map(([k, n]) => {
       if (!(k in effectNames) || !Number.isFinite(n)) throw new Error('事件效果有误 ' + k);
-      if (k === 'retire') return '本人解职归田，退出仕籍';
+      if (k === 'retire') return '这名将领辞去职务并离开朝廷';
       if (k === 'peace') return '两国息兵' + (alive(p.from) ? GAME.peaceTruce(P(), p.from, { truce: n }) : n) + '季';
       return effectNames[k] + (n > 0 ? ' +' : ' −') + Math.abs(n);
     }).join('，');
@@ -2836,88 +2836,88 @@ var EVENTS = (function () {
   const HISTORY_CHOICES = [
     historyLine(1147, 1, 'secondCross', '东征军过海', { news: true, foreign: ['crusader','france','hre'] },
       '西来舶主请凭公牒护货，译者则愿往诸港，探问兵后道路。', [
-        ['给牒通商，收其舶税', { gold: 55, auth: -1 }], ['遣译者持节问道', { gold: -35, opinion: 10 }]]),
+        ['发通商文书，收取船税', { gold: 55, auth: -1 }], ['派译员带上凭证，询问路线', { gold: -35, opinion: 10 }]]),
     historyLine(1153, 0, 'jinCapital', '燕京新都', { news: true, foreign: ['jin'] },
       '金人迁治，往来文书皆须改道。有司议遣使更定程驿，边臣请先访北地道里。', [
-        ['致书新都', { gold: -35, opinion: 9 }], ['购求道里图经', { gold: -25, sci: 45 }]]),
+        ['写信给新都的朝廷', { gold: -35, opinion: 9 }], ['购买沿途地图和地方志', { gold: -25, sci: 45 }]]),
     historyLine(1156, 2, 'hogen', '京都两院之争', { news: true, foreign: ['japan'] },
       '日本客舟留泊，请给归程之粮。国子监亦请留其通汉字者，校所携旧钞。', [
-        ['给粮送归', { food: -45, opinion: 10 }], ['馆其书手', { gold: -35, sci: 55 }]]),
+        ['发粮送他们回去', { food: -45, opinion: 10 }], ['安置随行的抄写员', { gold: -35, sci: 55 }]]),
     historyLine(1162, 0, 'xinReturn', '辛弃疾南归', { seats: { 济南:'jin', 建康:'song' }, service: { 辛弃疾:'song' } },
       '辛弃疾自山东南归，具陈义军离合，随行者多无田可归。是籍其壮者为兵，还是先给田粮安家？', [
-        ['给饷录壮士', { gold: -55, man: 14, loyalty: 3 }], ['给粮安其家', { food: -65, happy: 6, loyalty: 6 }]]),
+        ['发军饷，录用壮士', { gold: -55, man: 14, loyalty: 3 }], ['给家属发粮安置', { food: -65, happy: 6, loyalty: 6 }]]),
     historyLine(1163, 1, 'fuli', '隆兴北伐议符离', { seats: { 寿州:'song', 徐州:'jin' }, service: { 张浚:'song' }, war: ['song','jin'] },
       '张浚奏淮北军情。师出符离一路，进则转饷路长，留屯则可护新集之民。诸将请定进止。', [
-        ['发粮接济前军', { food: -85, man: 14, loyalty: 4 }], ['先固淮上诸寨', { gold: -45, wall: 18, happy: 3 }]]),
+        ['给前线军队送粮', { food: -85, man: 14, loyalty: 4 }], ['先加固淮河沿岸的营寨', { gold: -45, wall: 18, happy: 3 }]]),
     historyLine(1177, 1, 'angkorRaid', '真腊告警', { news: true, foreign: ['khmer','champa'] },
       '南海商舶见江口戒严，载米者愿赴急，载货者请改泊别澳。', [
-        ['赈米以济远人', { food: -55, opinion: 12 }], ['允其转售，收商税', { gold: 50, opinion: -3 }]]),
+        ['发米帮助远道来的人', { food: -55, opinion: 12 }], ['允许转售并收取商税', { gold: 50, opinion: -3 }]]),
     historyLine(1185, 1, 'kamakura', '镰仓掌兵', { news: true, foreign: ['japan'] },
       '东国武家握兵柄，京都朝仪仍旧。市舶司请定渡海商人所持书牒。', [
-        ['遣通事往问关津', { gold: -35, opinion: 10 }], ['准海商自具保状', { gold: 50, auth: -1 }]]),
+        ['派译员打听关口和渡口的情况', { gold: -35, opinion: 10 }], ['准许海商自行提交担保书', { gold: 50, auth: -1 }]]),
     historyLine(1187, 3, 'jerusalem', '耶路撒冷军报', { news: true, foreign: ['fatimid','crusader'] },
       '圣城兵革未息，东返驼队中有避乱之家，亦有熟识西市之人。', [
-        ['发粟收容流寓', { food: -60, happy: 6 }], ['馆译人录西域程途', { gold: -40, sci: 55 }]]),
+        ['发粮安置流民', { food: -60, happy: 6 }], ['安置译员，请他们记录西域路程', { gold: -40, sci: 55 }]]),
     historyLine(1189, 1, 'thirdCross', '诸王再举东征', { news: true, foreign: ['crusader','england','france','hre'] },
       '海道多征舟，商人求并船远行。馆伴请访西国使者，问诸港可泊之处。', [
-        ['给资遣使', { gold: -40, opinion: 12 }], ['许商人合舶输货', { gold: 50, auth: -1 }]]),
+        ['拨款派出使者', { gold: -40, opinion: 12 }], ['允许商人合用船只运货', { gold: 50, auth: -1 }]]),
     historyLine(1195, 3, 'qingyuan', '庆元论学', { seats: { 临安:'song' }, service: { 朱熹:'song' } },
       '近臣攻道学者渐众，请以所习经说别士人进退。朱熹门人惧及师友，上书自明。', [
-        ['诏学官听各家讲说', { auth: -2, sci: 60, loyalty: 6 }], ['令有司覆核选籍', { auth: 3, loyalty: -6 }]]),
+        ['命学官听取各家学说', { auth: -2, sci: 60, loyalty: 6 }], ['让主管官员复核名单', { auth: 3, loyalty: -6 }]]),
     historyLine(1204, 1, 'fourthCross', '拂菻城下', { news: true, foreign: ['byz','venice','crusader'] },
       '拂菻来客携旧抄求寄，海商则请厚酬引水人，绕兵船行货。', [
-        ['收其旧抄，廪给来客', { food: -50, sci: 60 }], ['给凭改道行商', { gold: 55, auth: -1 }]]),
+        ['收存旧抄本，为来客提供口粮', { food: -50, sci: 60 }], ['发凭证，允许改道经商', { gold: 55, auth: -1 }]]),
     historyLine(1208, 2, 'jiading', '嘉定和议', { seats: { 楚州:'song', 汴京:'jin' }, war: ['song','jin'], from: 'jin' },
       '开禧兵后，宋金边民俱疲。金使至淮上言和，欲先定礼物、罢边兵。守臣亦言守备稍修，尚可持重。', [
-        ['出帑遣使，约罢边兵', { gold: -100, peace: 20 }], ['留使更议，募兵护边', { gold: -45, man: 12 }]]),
+        ['拨款派使者，商定边境停战', { gold: -100, peace: 20 }], ['留下使者继续谈判，招兵守边', { gold: -45, man: 12 }]]),
     historyLine(1215, 1, 'charter', '英王与诸侯立约', { news: true, foreign: ['england'] },
       '西客传其国君臣以书约束征敛。太学请译所闻，商旅则请问津税新例。', [
-        ['令学官访其条目', { gold: -35, sci: 50 }], ['遣使问商税', { gold: -25, opinion: 8 }]]),
+        ['让学官调查具体条目', { gold: -35, sci: 50 }], ['派使者询问商税', { gold: -25, opinion: 8 }]]),
     historyLine(1219, 2, 'khwarazmRoad', '河中商路', { news: true, foreign: ['khwarazm','mongol'] },
       '西来贾人所携商引已难通行，愿以所知道路换取归资。边吏亦请留其善马者。', [
-        ['给资录山川', { gold: -35, sci: 55 }], ['给粮募为驿卒', { food: -45, man: 11 }]]),
+        ['拨款记录山川地貌', { gold: -35, sci: 55 }], ['发粮并招为驿卒', { food: -45, man: 11 }]]),
     historyLine(1227, 2, 'tangutFall', '河西来报', { news: true, foreign: ['xia','mongol'] },
       '河西兵尘起，边市有人持蕃汉旧籍来求食，有人愿就地编户。', [
-        ['购其典籍', { gold: -45, sci: 65 }], ['开廪安集编户', { food: -60, man: 8, happy: 4 }]]),
+        ['购买对方的书籍', { gold: -45, sci: 65 }], ['开仓发粮，安置在册住户', { food: -60, man: 8, happy: 4 }]]),
     historyLine(1229, 0, 'jaffa', '雅法约成', { news: true, foreign: ['crusader','fatimid','hre'] },
       '西海暂息兵，往朝圣地者复上路。商人请给公凭，僧侣中亦有能译诸国语者。', [
-        ['许复商行', { gold: 50, auth: -1 }], ['延译人通书问', { gold: -40, opinion: 10 }]]),
+        ['允许恢复经营', { gold: 50, auth: -1 }], ['聘译员协助通信', { gold: -40, opinion: 10 }]]),
     historyLine(1231, 2, 'koreaBorder', '高丽北境', { news: true, foreign: ['goryeo','mongol'] },
       '海东客船抵岸，称沿江人家离散。守臣请赈渡海之民，或致书问其虚实。', [
-        ['给粮置舍', { food: -55, happy: 6 }], ['遣使问讯', { gold: -35, opinion: 10 }]]),
+        ['发粮并安排住所', { food: -55, happy: 6 }], ['派使者打听消息', { gold: -35, opinion: 10 }]]),
     historyLine(1233, 2, 'joinAgainstJin', '联蒙攻金之议', { seats: { 襄阳:'song', 蔡州:'jin' }, war: ['mongol','jin'], from:'mongol', peaceWith:'mongol' },
       '金师困于中原，北使议夹攻蔡州，求通我粮道。边臣或欲连兵，或虑金亡而北军即与我接境。', [
-        ['输粮相助，约使通问', { food: -90, opinion: 15 }], ['留粮守襄，益戍一营', { food: -45, inf: 1, opinion: -5 }]]),
+        ['运粮支援，约定派使者联络', { food: -90, opinion: 15 }], ['留下军粮守襄阳，增派一营守军', { food: -45, inf: 1, opinion: -5 }]]),
     historyLine(1234, 1, 'luoyang', '端平入洛之议', { seats: { 襄阳:'song' }, lost:'jin', beyond:'洛阳' },
       '金亡，议者请自淮、汉进取洛阳。河南久经兵燹，路无宿储，若止师不进，又恐坐失机会。', [
-        ['给转饷，募前军向洛', { food: -95, man: 18 }], ['留戍汉上，修仓城', { gold: -55, wall: 20, happy: 3 }]]),
+        ['拨付运输军饷，招兵前往洛阳', { food: -95, man: 18 }], ['留军戍守汉水一带，修理仓城', { gold: -55, wall: 20, happy: 3 }]]),
     historyLine(1236, 1, 'batuWest', '长子军西去', { news: true, foreign: ['mongol','rus','bulgar','cuman','hungary','poland'] },
       '北方诸王子集军西行，旧驿多征马。商旅请以货赎道，行人欲遣译骑访知诸部向背。', [
-        ['拨缗遣译骑', { gold: -35, opinion: 11 }], ['许其更道卖货', { gold: 50, auth: -1 }]]),
+        ['拨款派骑兵护送译员', { gold: -35, opinion: 11 }], ['允许改道卖货', { gold: 50, auth: -1 }]]),
     historyLine(1240, 3, 'kyiv', '基辅陷后', { news: true, foreign: ['rus','mongol'] },
       '自西北来者述城中工匠离散，愿随商队东行。其老弱亦求附籍。', [
-        ['厚给匠食，录其技业', { food: -50, sci: 55 }], ['赎其流户，给籍安居', { gold: -50, happy: 7 }]]),
+        ['多给工匠口粮，记录他们的技艺', { food: -50, sci: 55 }], ['出钱赎回流民，登记安置', { gold: -50, happy: 7 }]]),
     historyLine(1258, 0, 'baghdad', '巴格达书厄', { news: true, foreign: ['abbasid','mongol'] },
       '两河书贾携抄本入商队，行囊有数，不能尽载。使臣问所当先取。', [
-        ['以缗购历算图书', { gold: -50, sci: 70 }], ['先给流人归粮', { food: -60, happy: 7 }]]),
+        ['出钱购买历法和算学书籍', { gold: -50, sci: 70 }], ['先发给流民回乡的口粮', { food: -60, happy: 7 }]]),
     historyLine(1259, 2, 'diaoyu', '钓鱼城军报', { seats: { 重庆:'song' }, service: { 蒙哥:'mongol' }, war: ['song','mongol'], fieldDeath: true },
       '蜀中奏至，蒙哥亲征钓鱼城，殁于军中。守臣请乘其诸部未定招集乡兵，转运司则请先息夫役。', [
-        ['出帑募川中义兵', { gold: -65, man: 16 }], ['赈恤挽夫，令归治田', { food: -55, happy: 8 }]]),
+        ['拨款在四川招募义兵', { gold: -65, man: 16 }], ['救济运输民夫，让他们回乡种田', { food: -55, happy: 8 }]]),
     historyLine(1260, 2, 'ainJalut', '艾因贾鲁交兵', { news: true, foreign: ['fatimid','mongol'] },
       '叙利亚诸城消息不一，商队止于通衢。若使译人先行，可问关津，若收滞货，可济商困。', [
-        ['厚给译人，使通关问', { gold: -40, opinion: 12 }], ['收货转售以济商旅', { gold: 45, auth: -1 }]]),
+        ['多给译员报酬，派他们出关联络', { gold: -40, opinion: 12 }], ['收购货物转卖，帮助商旅', { gold: 45, auth: -1 }]]),
     historyLine(1263, 1, 'publicFields', '公田之议', { seats: { 临安:'song' }, service: { 贾似道:'song' } },
       '贾似道议买浙西田，以租入供军。田价若轻，民必失所，若仍和籴，又费官帑。有司具两策请裁。', [
-        ['试买公田，收租济饷', { gold: -45, food: 105, happy: -5 }], ['仍循和籴，从市给价', { gold: -75, food: 65, happy: 4 }]]),
+        ['试着购置公田，用租金补充军费', { gold: -45, food: 105, happy: -5 }], ['继续按市价收购粮食', { gold: -75, food: 65, happy: 4 }]]),
     historyLine(1268, 2, 'xiangfan', '襄樊待援', { news: true, seats: { 襄阳:'song' } },
       '守臣报汉水舟行日艰，所乏者粮与守城卒。仓舟能载之物有限，请择先后。', [
-        ['发粮舟接济军民', { food: -80, happy: 9 }], ['调卒实城', { man: -10, inf: 1, wall: 12 }]]),
+        ['派粮船接济军民', { food: -80, happy: 9 }], ['调兵充实守军', { man: -10, inf: 1, wall: 12 }]]),
     historyLine(1274, 3, 'hakata', '博多海防', { news: true, foreign: ['japan','mongol'] },
       '北来舟师出海，日本诸津留客船备守。明州市舶司议如何接应归舶。', [
-        ['给还乡舶水粮', { food: -50, opinion: 10 }], ['访潮汐港澳，录为海图', { gold: -40, sci: 60 }]]),
+        ['给返乡的船只补充水和粮', { food: -50, opinion: 10 }], ['调查潮汐和港湾，绘成海图', { gold: -40, sci: 60 }]]),
     historyLine(1275, 0, 'wenRises', '文天祥起兵', { seats: { 赣州:'song' }, service: { 文天祥:'song' }, war: ['song','mongol'] },
       '文天祥请集义士勤王，乡里输财赴募。众未习行阵，给饷即行与留州整伍，两说未决。', [
-        ['发饷应募，集兵赴援', { gold: -75, man: 16, loyalty: 5 }], ['益赣州守备，徐图进取', { food: -55, inf: 1, zheng: 1 }]]),
+        ['发军饷招兵，集合队伍支援', { gold: -75, man: 16, loyalty: 5 }], ['加强赣州防守，再考虑进军', { food: -55, inf: 1, zheng: 1 }]]),
   ];
   const historyDispatch = new Map();
   for (const row of HISTORY_CHOICES) {
@@ -2977,114 +2977,114 @@ var EVENTS = (function () {
     const v = G().flags.lastVictory;
     return recent(v) && playerGeneral(v.gen) && { gen: v.gen };
   }, '捷书既达，{人}先呈阵亡军士之籍，继呈将佐功状。赏格有限，当自何者始？',
-    ['厚恤军士之家', { gold: -55, man: 12 }], ['擢主将，命校阵图', { tong: 1, loyalty: 5, auth: -1 }]);
+    ['增加士兵家属的抚恤', { gold: -55, man: 12 }], ['提拔主将，让他校订阵图', { tong: 1, loyalty: 5, auth: -1 }]);
   situation('proudRanks', '胜卒争席', '有士气九十以上且主将曾获胜的军团', () =>
     armyWhere(a => a.morale >= 90 && GAME.gen(a.gen)?.wins > 0), '凯旋之卒入市求酒，恃功争坐上席。军正以违令上闻，主将请以新功宽之。',
-    ['申明军令', { morale: -6, auth: 3 }], ['赐酒于营，责将自约', { gold: -45, loyalty: 5 }]);
+    ['重申军令', { morale: -6, auth: 3 }], ['给军营送酒，要求将领自律', { gold: -45, loyalty: 5 }]);
   situation('longInvestment', '围城缺薪', '同一宋城连续受攻已满一季，攻势间隔不逾两季，最近一季仍有攻城', cs =>
     townWhere(cs, c => c.siegeStart != null && G().T - c.siegeStart >= 1 && recent({t:c.siegeLast},1)),
     '{城}屡受围攻，炊烟渐稀。守臣请发夫输薪，百姓则求开仓就食，省却往来之劳。',
-    ['发夫输薪固守', { man: -8, wall: 20 }], ['赈粟宽城中之役', { food: -65, happy: 8 }]);
+    ['派民夫运柴，继续坚守', { man: -8, wall: 20 }], ['发粮救济，减轻城中劳役', { food: -65, happy: 8 }]);
   situation('newOaths', '新附乡约', '两年内归宋的异国城池', cs =>
     townWhere(cs, c => c.recentCapture?.from !== P() && c.recentCapture && G().T - c.recentCapture.t <= 8),
     '{城}初附，诸姓不肯遽出旧户籍，请先明赋役之数。守臣欲择乡老为保，用其言取信。',
-    ['缓征而验户', { gold: -55, happy: 9 }], ['即日立保，募乡兵', { man: 12, happy: -4 }]);
+    ['延缓征收，核对户籍', { gold: -55, happy: 9 }], ['当天设保，招募乡兵', { man: 12, happy: -4 }]);
   situation('faminePrice', '米贵闭籴', '国粮不足四十', cs => fac(P()).food < 40 && ownTown(cs),
     '{城}米廛空闭，里长候于县门求籴。官仓亦乏，可出钱求邻郡粟，亦可暂借富户之积。',
-    ['以帑钱籴米', { gold: -65, food: 100 }], ['向大户借粟', { food: 65, happy: -4 }]);
+    ['用府库的钱买米', { gold: -65, food: 100 }], ['向大户借粮', { food: 65, happy: -4 }]);
   situation('emptyVault', '府藏见底', '府钱不足六十', cs => fac(P()).gold < 60 && ownTown(cs),
     '度支展出库簿，常费将无所出。{城}商户愿预输一季课钱，条件是放宽牙税；亦可移卖仓粟。',
-    ['出粟平粜', { food: -65, gold: 75 }], ['预借商课，许其议价', { gold: 85, auth: -3 }]);
+    ['从仓库取粮平价出售', { food: -65, gold: 75 }], ['向商人预借税款，允许议价', { gold: 85, auth: -3 }]);
   situation('arrears', '戍卒索饷', '国库亏空且有士气不足七十的军团', () =>
     fac(P()).gold < 0 && armyWhere(a => a.morale < 70), '戍卒持券问饷，军吏恐聚而生怨。权给口粮可以济急，亦可令不堪久戍者归田。',
-    ['给粮抵饷', { food: -55, morale: 10 }], ['汰冗籍，发还乡资', { man: -6, gold: 40, morale: 4 }]);
+    ['发粮抵扣军饷', { food: -55, morale: 10 }], ['裁减冗员，发放回乡路费', { man: -6, gold: 40, morale: 4 }]);
   situation('overmighty', '边将自专', '掌兵之将野心过七十且忠诚未及七十五', () =>
     officerWhere(g => g.status === 'army' && g.amb > 70 && g.loyalty < 75),
     '{人}未经枢府覆奏，自辟幕职。台官欲追问所由，边臣却言临敌易令难行。',
-    ['收回辟署之权', { auth: 4, loyalty: -8 }], ['宽其一任，责以成效', { loyalty: 8, auth: -2 }]);
+    ['收回自行任命人员的权力', { auth: 4, loyalty: -8 }], ['允许再试一次，按成效考核', { loyalty: 8, auth: -2 }]);
   situation('rivalOfficers', '两营争长', '有两位立场不同的现役主将', () => {
     const gs = G().generals.filter(g => g.f === P() && g.status === 'army');
     const a = gs.find(g => gs.some(h => h.stance && g.stance && h.stance !== g.stance));
     return a && { gen: a.id, army: a.loc };
   }, '{人}与别营主将各持一议，军书相诘，莫肯先署。是命一人总其事，还是付军正会勘？',
-    ['令其总署，专责成败', { loyalty: 6, tong: 1, auth: -2 }], ['遣军正勘核两营', { gold: -35, auth: 3, morale: -2 }]);
+    ['指定负责人，由他承担成败', { loyalty: 6, tong: 1, auth: -2 }], ['派军纪官调查两营', { gold: -35, auth: 3, morale: -2 }]);
   situation('oldCampaigner', '宿将请药', '在职史实将领年满五十八', () =>
     officerWhere(g => g.hist && G().year-g.birth >= 58), '{人}老病，执笔久则手颤，所记边事尚详。随侍言其愿口授旧闻，医官请先解繁务。',
-    ['延医给假', { gold: -40, loyalty: 10 }], ['令属吏笔受所述', { sci: 50, loyalty: -3 }]);
+    ['聘医生并准假休养', { gold: -40, loyalty: 10 }], ['让属官记录他的口述', { sci: 50, loyalty: -3 }]);
   situation('lastMemorial', '故臣遗表', '一年内有当朝史实人物身故', () => {
     const f = G().flags.lastOfficerDeath;
     return recent(f,4) && GAME.gen(f.gen)?.status === 'dead' && { gen: f.gen };
   }, '{人}身后，家人奉上未竟之表，并旧日案牍一箧。史馆请收其稿，故吏愿先为遗属市田。',
-    ['赐田恤孤', { gold: -55, auth: 3 }], ['抄录遗表入史馆', { gold: -25, sci: 55 }]);
+    ['拨田救助孤儿', { gold: -55, auth: 3 }], ['抄录遗表，存入史馆', { gold: -25, sci: 55 }]);
   situation('guestTraders', '番商寄帑', '本港已有海贸航线', cs => townWhere(cs, c => c.port && c.trade.length),
     '{城}番商借民仓寄货，雨侵香药，主客相讼。市舶吏请立官仓收直，亦可令客商自行具保。',
-    ['设仓，官为掌钥', { gold: -45, happy: 7 }], ['准商保货，按契收钱', { gold: 55, happy: -3 }]);
+    ['设立仓库，由官府保管钥匙', { gold: -45, happy: 7 }], ['准许商人保管货物，按约收费', { gold: 55, happy: -3 }]);
   situation('finishedLearning', '新法颁行', '一季内刚完成一项研究', cs => recent(G().flags.lastStudy,1) && { ...ownTown(cs), tech: G().flags.lastStudy.id },
     '格物新得「{学}」，{城}工师请领官样传习。学宫却言成书未校，恐各地所传异同。',
-    ['先出官样', { gold: -40, happy: 6 }], ['付书局校定', { food: -35, sci: 55 }]);
+    ['先由官府给出样式', { gold: -40, happy: 6 }], ['交给书局校订', { food: -35, sci: 55 }]);
   situation('siteRumour', '道旁旧迹', '我朝已探明尚未踏访的奇遇', cs => {
     const site = G().sites.find(x => !x.used && !x.gens?.length && !Object.keys(x.cd || {}).length && G().explored[x.tile] && nearCity(P(),x.tile,7));
     const c = site && nearestOwnCity(P(),site.tile);
     return c && { city:c.id, site:site.name };
   }, '{城}驿卒报近郊有「{迹}」，行人说其来历各异。请使儒生采录，或令乡民护其地以候后访。',
-    ['给资访求旧闻', { gold: -30, sci: 45 }], ['免其地役，令民看守', { gold: -20, happy: 4 }]);
+    ['出钱寻访往事', { gold: -30, sci: 45 }], ['免除当地劳役，请居民看守', { gold: -20, happy: 4 }]);
   situation('wanderers', '流户叩关', '厌战过十五或有新占城', cs =>
     (fac(P()).warWeary > 15 || cs.some(c => c.recentCapture && G().T-c.recentCapture.t < 4)) && ownTown(cs),
     '流户扶老至{城}，愿占闲田。其间有能执弓者，亦有扶犁者，请分别安置。',
-    ['给种还耕', { food: -55, happy: 7 }], ['募壮者为乡兵', { gold: -40, man: 13 }]);
+    ['发粮种，让农户恢复耕种', { food: -55, happy: 7 }], ['招募壮丁为乡兵', { gold: -40, man: 13 }]);
   situation('bandits', '乡道失行', '本城民心低于五十或动乱过十五', cs => townWhere(cs,c => c.loyalty < 50 || c.unrest > 15),
     '{城}负贩者结伴方敢出门。乡老请设巡铺，县尉则欲招纳饥寒入伙之人，使相保归农。',
-    ['雇巡丁守道', { gold: -40, auth: 2, wall: 8 }], ['发粟招归', { food: -50, happy: 7 }]);
+    ['雇人巡守道路', { gold: -40, auth: 2, wall: 8 }], ['发粮招人回乡', { food: -50, happy: 7 }]);
   situation('landEngrossed', '大户并田', '本城户口至少八万', cs => townWhere(cs,c => c.pop >= 8),
     '{城}数村佃户递状，称旧田典尽，连祖墓亦在他人契下。检契须费时日，富室愿出粟助官以息讼。',
-    ['给食留诉，逐契核验', { food: -45, happy: 7 }], ['收粟，责富室许佃', { food: 60, auth: -2 }]);
+    ['提供口粮并受理诉状，逐份核对契约', { food: -45, happy: 7 }], ['收粮，要求富户把地租给农民', { food: 60, auth: -2 }]);
   situation('copperDrain', '海舶载钱', '有港口和集市', cs => townWhere(cs,c => c.port && c.buildings.market),
     '{城}铺户以铜钱难得告急，港中舶货却多以贯计价。若严验出港，则商税亦减。',
-    ['严验出港钱贯', { gold: -40, happy: 6 }], ['许折货计税', { gold: 55, happy: -3 }]);
+    ['严格检查出港船只携带的铜钱', { gold: -40, happy: 6 }], ['允许按货物折算税额', { gold: 55, happy: -3 }]);
   situation('feverHamlets', '邻坊相染', '本城人口过八万且民心低于六十五', cs => townWhere(cs,c => c.pop > 8 && c.loyalty < 65),
     '{城}数坊相继报病，药铺前候者日众。县官请就坊给药，仓官请先给不能执业之家口粮。',
-    ['买药延医入坊', { gold: -55, happy: 8 }], ['按籍给口粮', { food: -45, happy: 5 }]);
+    ['买药并请医生到各坊看诊', { gold: -55, happy: 8 }], ['按户籍发放口粮', { food: -45, happy: 5 }]);
   situation('goodHarvest', '谷贱伤农', '秋季且国粮超过四百', cs => G().season === 2 && fac(P()).food > 400 && ownTown(cs),
     '{城}谷熟，场上新粟堆积，商贩所给不偿耕本。常平吏请籴入，度支却欲以余粮济军。',
-    ['加价收籴', { gold: -65, food: 90, happy: 3 }], ['给军粮，减本季转饷', { food: -65, gold: 65 }]);
+    ['提高粮食收购价', { gold: -65, food: 90, happy: 3 }], ['发本地粮食作军粮，减少本季运输费用', { food: -65, gold: 65 }]);
   situation('shortGarrison', '守籍多虚', '本城守军不足三营', cs => townWhere(cs,c => c.garrison.length < 3),
     '{城}更卒轮值，城楼多缺守者。有司请拨人实伍，或先缮城门，聚守卒于要处。',
-    ['拨丁实伍', { man: -10, inf: 1 }], ['雇匠缮门', { gold: -40, wall: 15 }]);
+    ['拨出丁口补充守军', { man: -10, inf: 1 }], ['雇工匠修城门', { gold: -40, wall: 15 }]);
   situation('wallCracks', '雨后城隙', '城防比上限少十五以上', cs => townWhere(cs,c => GAME.maxWall(c)-c.wall >= 15),
     '{城}守吏遍巡城脚，数处夯土松裂。差夫急补可省钱，给值雇工则春田少误。',
-    ['募工给值', { gold: -50, wall: 20 }], ['按籍差夫', { happy: -4, wall: 16 }]);
+    ['雇工并支付工钱', { gold: -50, wall: 20 }], ['按户籍征调民夫', { happy: -4, wall: 16 }]);
   situation('idleScholars', '待阙之臣', '本朝有闲职且政略七十五以上的臣僚', () =>
     officerWhere(g => g.status === 'idle' && g.zheng >= 75), '{人}久候差遣，旅居费重。此人愿领校书之职，亦可给券还乡访察民事。',
-    ['廪给校勘', { gold: -35, sci: 40, loyalty: 3 }], ['授券访察乡曲', { food: -30, zheng: 1 }]);
+    ['拨款请他校订书籍', { gold: -35, sci: 40, loyalty: 3 }], ['发口粮凭证，请他了解乡里情况', { food: -30, zheng: 1 }]);
   situation('countySchool', '郡庠缺师', '本城建有书院', cs => townWhere(cs,c => c.buildings.academy),
     '{城}诸生所习经说不一，教谕请延宿儒会讲。州学粮廪有限，亦可令诸生分赴乡塾讲授。',
-    ['具礼延师', { gold: -45, sci: 65 }], ['给粮散教乡里', { food: -40, happy: 6 }]);
+    ['备礼聘请教师', { gold: -45, sci: 65 }], ['发口粮，请学生到各乡教书', { food: -40, happy: 6 }]);
   situation('springSeed', '春耕借种', '春季且本城人口至少三万', cs => G().season === 0 && townWhere(cs,c => c.pop >= 3),
     '{城}春田已解，贫户有牛无种。仓吏欲出陈粟贷之，里正愿代为市种而请暂宽课钱。',
-    ['借仓粟作种', { food: -45, happy: 6 }], ['缓其征，听乡里自市', { gold: -30, happy: 4 }]);
+    ['从仓库借粮种给农户', { food: -45, happy: 6 }], ['缓征税费，让乡里自行购买粮种', { gold: -30, happy: 4 }]);
   situation('winterClothes', '冬衣未至', '冬季有驻军', cs => G().season === 3 && townWhere(cs,c => c.garrison.length),
     '{城}守卒旧袍多敝，军监请先缮军衣。乡中织户愿输布，求以官粟易之。',
-    ['以粮易布', { food: -45, happy: 5 }], ['出钱雇工，兼募缝补之人', { gold: -50, man: 10 }]);
+    ['用粮食换布', { food: -45, happy: 5 }], ['出钱雇人做军衣，也招募缝补工', { gold: -50, man: 10 }]);
   situation('riverFerry', '两岸争渡', '本城临河', cs => townWhere(cs,c => GEO.river[c.tile]),
     '{城}两岸争收渡钱，军使过河亦须久候。若设官渡须常给篙工，若付乡社则可省县费。',
-    ['官给篙工，免过渡钱', { gold: -40, happy: 6 }], ['令乡社认渡纳课', { gold: 45, auth: -1 }]);
+    ['官府雇船工，免收渡费', { gold: -40, happy: 6 }], ['让乡社经营渡口并交税', { gold: 45, auth: -1 }]);
   situation('governorBooks', '知州呈簿', '本城有在任知州', cs => townWhere(cs,c => c.governor != null),
     '{城}知州核积年欠券，民户久亡而额尚存。可一并除籍，也可先追豪户替输之契。',
-    ['尽销亡户旧额', { gold: -40, happy: 7 }], ['覆契追缴大户', { gold: 60, happy: -3 }]);
+    ['注销无人在籍户的欠款', { gold: -40, happy: 7 }], ['复核契约，向大户追缴', { gold: 60, happy: -3 }]);
   situation('grainSurplus', '陈粟满廪', '国粮超过八百', cs => fac(P()).food > 800 && ownTown(cs),
     '{城}仓中经年之粟将陈，仓吏请趁晴日出粜。沿道役夫却愿折领旧粮，免给工钱。',
-    ['平价粜民', { food: -70, gold: 40, happy: 3 }], ['给役夫折工值', { food: -55, gold: 55 }]);
+    ['平价卖粮给百姓', { food: -70, gold: 40, happy: 3 }], ['给民夫发粮抵工钱', { food: -55, gold: 55 }]);
   situation('frontierMart', '榷场换马', '有相识而未交战的陆邻', cs => {
     const f = Object.keys(fac(P()).met).find(f => f !== P() && alive(f) && !GAME.atWar(P(),f) && GAME.nearPlayer(f,6));
     return f && { ...ownTown(cs), from:f };
   }, '边市有部人驱马而至，请准以绢相易。市官欲先率其税，译者谓薄征可以长通音问。',
-    ['从轻征算，遣译致问', { gold: -20, opinion: 9 }], ['照额收税', { gold: 45, opinion: -3 }]);
+    ['降低税额，派译员联络', { gold: -20, opinion: 9 }], ['按原税额收税', { gold: 45, opinion: -3 }]);
   situation('portPilots', '港汊易道', '本城为港口', cs => townWhere(cs,c => c.port),
     '{城}老梢工言沙汊已移，客舶依旧图易搁。置标须出官费，亦可许梢工受直引船。',
-    ['立标画水道', { gold: -40, sci: 45 }], ['给引船之凭，收牙税', { gold: 35, happy: -2 }]);
+    ['设航标并绘制水道图', { gold: -40, sci: 45 }], ['给引航船工发凭证，收取经纪税', { gold: 35, happy: -2 }]);
   situation('summerCanal', '夏渠分水', '夏季且本城临河', cs => G().season === 1 && townWhere(cs,c => GEO.river[c.tile]),
     '{城}上乡筑堰，水不及下田。县官请重开旧渠，田主愿出粟自分灌期。',
-    ['发工浚渠', { gold: -45, happy: 7 }], ['从其分期，收粟入仓', { food: 50, auth: -1 }]);
+    ['派人疏浚渠道', { gold: -45, happy: 7 }], ['接受按期分水的提议，收粮入仓', { food: 50, auth: -1 }]);
 
   function personal(id, name, title, text, ...choices) {
     declare({ id, group: 'person', title, text, choices, people: [name], weight: 6,
@@ -3095,47 +3095,47 @@ var EVENTS = (function () {
       } });
   }
   personal('yueRoll', '岳飞', '岳家军点名', '岳飞呈军籍，老卒之子多请隶旧营。有人善骑，有人愿奉母归耕，将军不忍一概点发。',
-    ['许将军亲试而录', { gold: -40, tong: 1, man: 6 }], ['释独子归养，给其家粟', { food: -45, loyalty: 8 }]);
+    ['让将军亲自考核并录用', { gold: -40, tong: 1, man: 6 }], ['让独子回乡赡养家人，给家里发粮', { food: -45, loyalty: 8 }]);
   personal('yueCounsel', '岳飞', '帐下议粮', '岳飞奏兵行赖粮，请使将佐各习转输。度支以为将佐分心，欲专付熟吏。',
-    ['使将佐习计', { food: -35, zheng: 2 }], ['给吏佐以专军务', { gold: -45, tong: 1, loyalty: 3 }]);
+    ['让将领学习粮草调运', { food: -35, zheng: 2 }], ['配给属官协助军务', { gold: -45, tong: 1, loyalty: 3 }]);
   personal('hanDrum', '韩世忠', '梁夫人桴鼓', '韩世忠追述黄天荡旧战，梁夫人执桴击鼓，江上诸舟闻声相应。今有司请录其事，水军则欲取其节奏教新卒。',
-    ['命世忠亲授鼓节', { gold: -35, tong: 2 }], ['录梁夫人事付史馆', { sci: 35, loyalty: 6 }]);
+    ['请韩世忠亲授击鼓号令', { gold: -35, tong: 2 }], ['把梁夫人的事迹交史馆记录', { sci: 35, loyalty: 6 }]);
   personal('hanRetire', '韩世忠', '韩将军请闲', '韩世忠以久历行阵，请少息肩。其部曲尚愿从之，朝廷若留，当明所以留之之礼。',
-    ['厚礼留任，令训后进', { gold: -65, loyalty: 9 }], ['许其归休，以成其志', { retire: 1, auth: 4 }]);
+    ['优待留任，请他训练新人', { gold: -65, loyalty: 9 }], ['同意他回乡休养', { retire: 1, auth: 4 }]);
   personal('liuDrill', '刘锜', '顺昌旧伍', '刘锜请取顺昌守御旧法，教新兵轮番更戍。师旅方集，若力专城守，则野外驰驱之业须缓。',
-    ['练步阵以固垒', { food: -45, tong: 2 }], ['命其编守御条目', { gold: -30, zhi: 1, sci: 25 }]);
+    ['训练步兵布阵，加强防守', { food: -45, tong: 2 }], ['让他编写防守要领', { gold: -30, zhi: 1, sci: 25 }]);
   personal('wuLegacy', '吴璘', '仙人关旧牍', '吴璘检得亡兄吴玠守蜀旧牍，内列关隘、雨雪与运粮所费。其墨迹将泐，请择熟地形者补图。',
-    ['使吴璘躬自校绘', { gold: -40, zhi: 2 }], ['存原牍入阁，旌其兄功', { sci: 30, loyalty: 6 }]);
+    ['让吴璘亲自校订图稿', { gold: -40, zhi: 2 }], ['保存原件，表彰他兄长的功劳', { sci: 30, loyalty: 6 }]);
   personal('wuFields', '吴璘', '军田借水', '吴璘言山口运粮甚艰，若使军民共修沟堰，则戍卒可就近得食。然修渠之日，操练必减。',
-    ['令其督修军田', { gold: -50, food: 60, zheng: 1 }], ['仍专守御，发粟犒军', { food: -45, tong: 1, loyalty: 4 }]);
+    ['让他督办军田', { gold: -50, food: 60, zheng: 1 }], ['继续专注防守，发粮犒军', { food: -45, tong: 1, loyalty: 4 }]);
   personal('yuBoats', '虞允文', '江面舟籍', '虞允文请访舟人，逐一核其船之吃水、转舵所须。江防与商渡常争舟，簿成当先付何司？',
-    ['付军府，令允文校阅', { gold: -40, tong: 2 }], ['付转运司，先济民渡', { food: -30, zheng: 1, loyalty: 4 }]);
+    ['交给军府，请虞允文审阅', { gold: -40, tong: 2 }], ['交给转运司，优先解决百姓渡河问题', { food: -30, zheng: 1, loyalty: 4 }]);
   personal('xinEssay', '辛弃疾', '论恢复形势', '辛弃疾陈南北形势，请择识边者同议。议者欲刊其说以广见闻，枢府恐军情泄露，欲留中细读。',
-    ['令其入对论兵', { gold: -35, zhi: 2 }], ['摘其民事付州县', { sci: 40, loyalty: 3 }]);
+    ['请他进宫讨论军事', { gold: -35, zhi: 2 }], ['把有关民政的建议交给州县', { sci: 40, loyalty: 3 }]);
   personal('xinRiders', '辛弃疾', '骑卒选练', '辛弃疾言诸营马步异宜，募得乡勇宜分材而使。州县忧抽去壮丁，请先薄募。',
-    ['委其自择将校', { gold: -50, tong: 1, loyalty: 4 }], ['少募而精试其艺', { food: -40, wu: 2 }]);
+    ['允许他自己选拔军官', { gold: -50, tong: 1, loyalty: 4 }], ['少量招募，仔细考核技艺', { food: -40, wu: 2 }]);
   personal('luMaps', '陆游', '山川行记', '陆游请访驿程山川，以补图经所缺。若亲历其地可识民情，若留馆校前人舆记则成书较速。',
-    ['给传往来，察乡俗', { gold: -40, zheng: 2 }], ['令居馆勘旧本', { food: -30, sci: 35, loyalty: 3 }]);
+    ['提供出行凭证，让他调查风俗', { gold: -40, zheng: 2 }], ['让他留在书馆校勘旧本', { food: -30, sci: 35, loyalty: 3 }]);
   personal('zhuGranary', '朱熹', '社仓息米', '朱熹论乡社储粟，言青黄不接之时尤宜出贷。州县愿领其事，乡老却忧吏胥因而扰民。',
-    ['付乡老，令熹按籍', { food: -60, zheng: 2, loyalty: 3 }], ['先令州学讲明其法', { gold: -30, sci: 45, zhi: 1 }]);
+    ['交乡里长者承办，请朱熹核对名册', { food: -60, zheng: 2, loyalty: 3 }], ['先在州学讲解实行办法', { gold: -30, sci: 45, zhi: 1 }]);
   personal('chenEssay', '陈亮', '论事取士', '陈亮进论，谓士当知当世之务。学官欲令其设问于郡学，近臣欲留之阙下，备问边情。',
-    ['试以边事，留备顾问', { gold: -40, zhi: 2 }], ['令讲论于郡学', { food: -35, sci: 45, loyalty: 3 }]);
+    ['让他处理边境事务，留下做顾问', { gold: -40, zhi: 2 }], ['请他在地方学校讲学', { food: -35, sci: 45, loyalty: 3 }]);
   personal('mengCamps', '孟珙', '营屯安户', '孟珙言归附之众有父母妻子，若只籍壮丁，老弱将无所归。军司请筑屯安家，转运司请先给归粮。',
-    ['令其分屯授田', { gold: -55, zheng: 2, man: 5 }], ['先给归粮，缓行编籍', { food: -50, loyalty: 8 }]);
+    ['让他分设屯田点，分配土地', { gold: -55, zheng: 2, man: 5 }], ['先发回乡口粮，暂缓登记户籍', { food: -50, loyalty: 8 }]);
   personal('mengDefence', '孟珙', '江汉守图', '孟珙展图，请沿江诸屯互报水涨水落。军吏熟于烽候，舟人熟于滩碛，两者皆可为师。',
-    ['委珙总阅烽候', { gold: -40, tong: 2 }], ['给舟师食，访诸水程', { food: -45, zhi: 1, sci: 25 }]);
+    ['让孟珙统管烽火哨所', { gold: -40, tong: 2 }], ['给舟师口粮，调查水路', { food: -45, zhi: 1, sci: 25 }]);
   personal('yuJieHills', '余玠', '山城择址', '余玠延父老论山城，首问泉脉、耕地，可容几家，再问险易。军中催请速筑，匠者欲先遍视诸山。',
-    ['许遍访山民', { gold: -40, zhi: 2 }], ['先筑小垒以验其法', { food: -45, tong: 1, loyalty: 4 }]);
+    ['允许走访各地山民', { gold: -40, zhi: 2 }], ['先建一座小堡检验方案', { food: -45, tong: 1, loyalty: 4 }]);
   personal('wenSeal', '文天祥', '义士呈籍', '文天祥携乡士名籍入奏，所陈有文才者，亦有愿守土者。留之幕下与分任乡事，各有其用。',
-    ['令其择士佐幕', { gold: -45, tong: 1, man: 5 }], ['分往郡县，约束乡役', { food: -35, zheng: 1, loyalty: 4 }]);
+    ['让他挑选幕僚', { gold: -45, tong: 1, man: 5 }], ['分派到州县，管理当地徭役', { food: -35, zheng: 1, loyalty: 4 }]);
   personal('luxiuBooks', '陆秀夫', '行朝图籍', '陆秀夫请将州县版籍另缮副本，免一处有警而文书俱失。吏手不足，礼典与户籍须择一先录。',
-    ['先备户籍以便治民', { gold: -45, zheng: 2 }], ['先录礼典以存朝仪', { gold: -35, auth: 2, loyalty: 5 }]);
+    ['先整理户籍，方便治理', { gold: -45, zheng: 2 }], ['先记录礼仪典章，保存朝廷仪式', { gold: -35, auth: 2, loyalty: 5 }]);
   personal('zhangFleet', '张世杰', '舟中习令', '张世杰言海上相去虽近，风声常夺人语，应使诸舟各识旗号。旧将请先选善舟之卒为教头。',
-    ['委其亲校舟师', { food: -45, tong: 2 }], ['给赏择教头', { gold: -45, man: 8, loyalty: 4 }]);
+    ['让他亲自检查舟师', { food: -45, tong: 2 }], ['发放赏钱，选出教头', { gold: -45, man: 8, loyalty: 4 }]);
   personal('fanEnvoy', '范成大', '使行所见', '范成大愿将沿途耳目所及写为一编。馆阁要录风土，道路司则需簿记关津里数。',
-    ['命详记关津', { gold: -35, zhi: 2 }], ['许采风土成书', { sci: 40, loyalty: 4 }]);
+    ['让他详细记录关口和渡口', { gold: -35, zhi: 2 }], ['允许调查风土并编成书', { sci: 40, loyalty: 4 }]);
   personal('yangPlain', '杨万里', '州县直言', '杨万里疏言吏牍辗转，细民一诉经岁不决。若容直陈，可省淹滞，亦须增人覆核。',
-    ['许径陈而命其覆案', { gold: -45, zheng: 2 }], ['先录积案以备朝议', { sci: 35, loyalty: 4 }]);
+    ['允许直接上奏，请他复核案件', { gold: -45, zheng: 2 }], ['先登记积案，供朝廷讨论', { sci: 35, loyalty: 4 }]);
 
   // 地方杂奏分题设冷却。即使远交断绝、名臣凋零，小国仍有不依赖特定人物的地方事务。
   function local(id, family, title, text, ...choices) {
@@ -3149,117 +3149,117 @@ var EVENTS = (function () {
       condition: (guest ? '有通问的和平外邦' : '我朝尚有州城') + '，' + family + '类未在冷却' });
   }
   local('frostSilk','农事','晚霜伤桑','{城}蚕户将收新叶，一夜有霜。邻乡尚有桑园，肯出叶者求兑官粮，肯出钱者求缓春税。',
-    ['出粟易叶', { food: -45, happy: 6 }], ['听其缓输春税', { gold: -30, happy: 4 }]);
+    ['用粮换茶叶', { food: -45, happy: 6 }], ['允许缓交春税', { gold: -30, happy: 4 }]);
   local('hailTiles','灾异','雹穿民瓦','{城}城外雹下如豆，茅屋多漏。窑户请领工钱烧瓦，乡社欲先借仓中盖席度雨。',
-    ['给匠钱烧瓦', { gold: -45, happy: 7 }], ['发仓席，役卒助补', { man: -5, happy: 5 }]);
+    ['出钱请工匠烧瓦', { gold: -45, happy: 7 }], ['从仓库发放席子，派士兵帮忙修补', { man: -5, happy: 5 }]);
   local('fallenOak','灾异','社木夜折','{城}社前老木夜半折断，乡人惊而罢市。县尉欲支木于桥，父老请留材修社屋。',
-    ['以材修桥，免征桥料', { gold: 30, happy: -2 }], ['听民修社，给工食', { food: -30, happy: 5 }]);
+    ['用公家材料修桥，免征民间桥料', { gold: 30, happy: -2 }], ['让百姓修社庙，给工人口粮', { food: -30, happy: 5 }]);
   local('doubleEar','灾异','一茎两穗','{城}农人以一茎两穗之禾进献，吏欲绘图称瑞，老农只愿留种再试。',
-    ['命画工记之，旌其乡', { gold: -30, auth: 2 }], ['还禾试种，给牛耕之费', { gold: -35, sci: 40 }]);
+    ['请画工画下来，表彰当地百姓', { gold: -30, auth: 2 }], ['退还稻种供试种，补贴牛耕费用', { gold: -35, sci: 40 }]);
   local('strangeStone','风俗','泉旁有石','{城}樵者掘得纹石，远望似字，观者塞路。县官请收藏，石工愿买来为乡桥作础。',
-    ['拓其纹送学官辨视', { gold: -25, sci: 40 }], ['付石工为桥础', { happy: 4, auth: -1 }]);
+    ['拓印花纹，送学官辨认', { gold: -25, sci: 40 }], ['交给石工用作桥基', { happy: 4, auth: -1 }]);
   local('nightLight','灾异','泽畔夜光','{城}夜行者见水泽间时有微光，传为神灯。驿卒不肯独行，请置候火，或遣学官往察。',
-    ['设更火安行人', { gold: -35, happy: 5 }], ['遣人实录见闻', { food: -25, sci: 35 }]);
+    ['设夜间照明，保障行人安全', { gold: -35, happy: 5 }], ['派人如实记录见闻', { food: -25, sci: 35 }]);
   local('bellCasting','工役','破钟改铸','{城}报时旧钟有罅，声传不过巷口。匠人请重铸，巡铺愿改用木柝，省铜留作公用。',
-    ['给工重铸', { gold: -40, happy: 6 }], ['改柝留铜', { gold: 35, happy: -2 }]);
+    ['付钱请工匠重新铸造', { gold: -40, happy: 6 }], ['换用木梆，留存铜料', { gold: 35, happy: -2 }]);
   local('templeLodging','释道','寺舍留客','{城}寺旁有空寮，行旅多投宿。僧人求给米作粥，驿吏请赁作传舍以减官费。',
-    ['给米留行旅', { food: -40, happy: 6 }], ['赁作传舍，移省驿费', { gold: 40, happy: -2 }]);
+    ['发米安置旅人', { food: -40, happy: 6 }], ['租作旅舍，节省其他驿站费用', { gold: 40, happy: -2 }]);
   local('pilgrimRoad','释道','香客阻道','{城}乡人春秋往来进香，集日车马难通。守臣欲辟旁径，市户愿分日赴集以免出工。',
-    ['雇工开旁径', { gold: -35, happy: 6 }], ['令分日开市，收地钱', { gold: 35, happy: -2 }]);
+    ['雇人开一条旁路', { gold: -35, happy: 6 }], ['安排分日开市，收取场地费', { gold: 35, happy: -2 }]);
   local('sutraCopy','释道','残经待补','{城}僧人收得残经两本，各有阙文。请给纸墨互校，纸坊却愿买其空页重抄常课。',
-    ['给纸墨校经', { gold: -30, sci: 45 }], ['施空页于乡塾', { sci: 20, happy: 3 }]);
+    ['提供纸墨，校订经书', { gold: -30, sci: 45 }], ['把空白纸页送给乡间学塾', { sci: 20, happy: 3 }]);
   local('daoCalendar','释道','观中旧仪','{城}道观藏有候晷旧器，铜表尚完。道士欲再立以测日影，匠户请取其式教徒。',
-    ['给资立表记影', { gold: -40, sci: 55 }], ['许匠人摹式传习', { sci: 25, happy: 2 }]);
+    ['出钱立标杆，记录日影', { gold: -40, sci: 55 }], ['准许工匠照样制作并教给后人', { sci: 25, happy: 2 }]);
   local('villageRites','风俗','两社争祭','{城}两社共祀一祠，各以先后争献，耽误农事。父老议轮年主祭，县令欲亲往平之。',
-    ['听两社轮祭，给祭粟', { food: -25, happy: 5 }], ['遣官核旧籍定序', { gold: -30, auth: 2 }]);
+    ['两地轮流祭祀，由官府给祭粮', { food: -25, happy: 5 }], ['派官员查档，确定先后顺序', { gold: -30, auth: 2 }]);
   local('lostGenealogy','风俗','合谱寻亲','{城}流寓数家同姓，兵后谱牒散失，欲合抄族谱。县吏虑其冒同宗取产，求验旧券。',
-    ['给纸笔访故老', { gold: -25, happy: 5 }], ['据券编录入案', { sci: 35, happy: -2 }]);
+    ['提供纸笔，拜访当地老人', { gold: -25, happy: 5 }], ['按凭证登记归档', { sci: 35, happy: -2 }]);
   local('burialGround','风俗','义冢无主','{城}城外旧冢岁久无识，拓道将及其地。乡老愿迁葬而乏资，工匠亦可绕道。',
-    ['赐钱迁葬，录姓名', { gold: -40, auth: 2 }], ['给役夫粮，另辟新道', { food: -40, happy: 6 }]);
+    ['出钱迁葬，登记死者姓名', { gold: -40, auth: 2 }], ['给民夫发粮，另修一条路', { food: -40, happy: 6 }]);
   local('operaFair','风俗','村场演史','{城}村场演旧朝故事，远近来观。学官嫌其失实，愿正其词；市吏只求定场日、清道路。',
-    ['访掌故，校其曲辞', { gold: -25, sci: 40 }], ['许开场日，收摊课', { gold: 35, auth: -1 }]);
+    ['请熟悉旧事的人核对唱词', { gold: -25, sci: 40 }], ['准许定期开场，收取摊位税', { gold: 35, auth: -1 }]);
   local('wellDrawing','工役','巷井失绠','{城}巷井滑轮已坏，妇孺汲水甚难。作坊可制铜辖，邻里亦肯出木轮自修。',
-    ['官出铜辖，雇匠修井', { gold: -30, happy: 6 }], ['命里社出木，给役粮', { food: -25, happy: 4 }]);
+    ['由官府出配件，雇工匠修井', { gold: -30, happy: 6 }], ['让里社出木材，官府发工粮', { food: -25, happy: 4 }]);
   local('oldBridge','工役','古桥题名','{城}老桥石栏崩落，商家愿助修而请刻名。石工请留旧题，工钱由官出。',
-    ['留旧题，官给工钱', { gold: -40, happy: 5 }], ['许商人刻名助修', { gold: 30, auth: -1 }]);
+    ['保留旧题字，由官府付工钱', { gold: -40, happy: 5 }], ['允许商人出钱维修并刻名', { gold: 30, auth: -1 }]);
   local('milestones','工役','驿路里堠','{城}递夫谓前后两堠所记里数不合。重丈可明程限，另给脚钱亦可免递夫赔程。',
-    ['命吏重丈，绘为程图', { gold: -30, sci: 45 }], ['先给递夫脚钱', { gold: -20, happy: 4 }]);
+    ['让官吏重新测量并画图', { gold: -30, sci: 45 }], ['先给驿夫发路费', { gold: -20, happy: 4 }]);
   local('postMules','工役','驿畜疲惫','{城}驿畜负重趾伤，公牍堆于递铺。可出缗赁民畜代行，或给徒步递夫口粮。',
-    ['赁畜轮行', { gold: -40, auth: 2 }], ['给步递工食', { food: -40, happy: 5 }]);
+    ['租用牲畜轮班运送', { gold: -40, auth: 2 }], ['给徒步送信的人发口粮', { food: -40, happy: 5 }]);
   local('kilnSmoke','工役','窑烟入里','{城}砖窑近舍，风起则烟满街。窑户愿移地而乏本，守臣欲留窑供修城之砖。',
-    ['给迁窑之费', { gold: -40, happy: 6 }], ['留窑取砖缮城', { wall: 15, happy: -3 }]);
+    ['补贴迁移窑场的费用', { gold: -40, happy: 6 }], ['保留砖窑，取砖修城', { wall: 15, happy: -3 }]);
   local('stonesMeasure','市易','市石有轻重','{城}米市大小二斛并用，斗户各持旧例。官可置样斛受众验，亦可免牙钱，令行户自校。',
-    ['铸官样，定争讼', { gold: -30, auth: 2 }], ['免牙钱，使行户共校', { gold: -20, happy: 5 }]);
+    ['铸造官方样品，解决争议', { gold: -30, auth: 2 }], ['免经纪费，请同行共同校验', { gold: -20, happy: 5 }]);
   local('badDye','市易','染帛褪色','{城}染户售帛，遇雨色落，客商执券索偿。行老愿代保，条件是给一季公染之役。',
-    ['付行老公染，责其偿客', { gold: 35, auth: -1 }], ['官为试染，记其法', { gold: -35, sci: 45 }]);
+    ['交行业领头人统一染制，要求赔偿客户', { gold: 35, auth: -1 }], ['由官府试染并记录做法', { gold: -35, sci: 45 }]);
   local('fishLease','市易','鱼陂之租','{城}废陂畜水成鱼，贫户久来以网取食。富家请承其租，言岁可输钱。',
-    ['许纳租，限网取之时', { gold: 50, happy: -3 }], ['留供贫户，责其葺岸', { food: 30, happy: 3 }]);
+    ['允许交租捕鱼，限制下网时段', { gold: 50, happy: -3 }], ['留给贫户使用，请他们维护河岸', { food: 30, happy: 3 }]);
   local('silkContract','市易','机户争样','{城}机户称客商订纹后久不取货，所积丝帛已满架。可代购作赏，或令行老持契平价转售。',
-    ['出钱买帛备赏', { gold: -40, auth: 2 }], ['听行老转售，量收市课', { gold: 30, happy: -1 }]);
+    ['出钱买布帛备用于赏赐', { gold: -40, auth: 2 }], ['允许行业领头人转卖，适当收税', { gold: 30, happy: -1 }]);
   local('lampOil','市易','灯油夜市','{城}夜市延至三更，灯油价昂。铺户求官给油以守更，城门吏请早闭以节巡卒。',
-    ['给钱助巡更', { gold: -35, happy: 5 }], ['早闭市，调余卒守门', { wall: 12, happy: -2 }]);
+    ['出钱补贴巡夜', { gold: -35, happy: 5 }], ['提前闭市，另派士兵守门', { wall: 12, happy: -2 }]);
   local('bookBlocks','学术','书板半蠹','{城}书肆旧板为蠹所蚀，一卷将不可辨。坊主愿售好板，塾师愿合诸家藏本重校。',
-    ['购板重刻', { gold: -45, sci: 60 }], ['给塾师食，令互校', { food: -30, sci: 35 }]);
+    ['买新木板重新雕刻', { gold: -45, sci: 60 }], ['给塾师发口粮，让他们互相校对', { food: -30, sci: 35 }]);
   local('starNotes','学术','漏刻迟速','{城}谯楼更筹每较日影略迟。善历者请校漏壶，守卒请以更鼓为准，省换壶之费。',
-    ['给铜校漏', { gold: -35, sci: 50 }], ['给食教更卒候影', { food: -25, happy: 4 }]);
+    ['拨铜料校准水钟', { gold: -35, sci: 50 }], ['发口粮，教巡夜士兵观察日影', { food: -25, happy: 4 }]);
   local('medicineNames','学术','药名互异','{城}两家药肆一物异名，远客求药辄误。医者请画图示形，药商则愿出赀立市例。',
-    ['雇工绘药图', { gold: -40, sci: 55 }], ['许立市例，责商共验', { gold: 30, auth: -1 }]);
+    ['雇人画药材图', { gold: -40, sci: 55 }], ['同意制定交易规则，由商户共同查验', { gold: 30, auth: -1 }]);
   local('inkRecipe','学术','墨工献样','{城}墨工进新墨两丸，一利写经，一耐湿藏。史馆与学舍各请其一，惟造墨之松烟有限。',
-    ['给资制耐藏墨', { gold: -35, sci: 50 }], ['给乡学试写，宽工课', { gold: -20, happy: 4 }]);
+    ['出钱制作耐久的墨', { gold: -35, sci: 50 }], ['请乡学试用，减轻工坊负担', { gold: -20, happy: 4 }]);
   local('stoneRubbing','学术','雨蚀古碑','{城}荒院碑阴尚有前代郡名，雨蚀日深。学正求拓本，乡老愿移碑入亭，使道路有识。',
-    ['拓本入图经', { gold: -30, sci: 45 }], ['给工食建亭护碑', { food: -35, happy: 5 }]);
+    ['把拓印收入地方图志', { gold: -30, sci: 45 }], ['发口粮修亭子保护石碑', { food: -35, happy: 5 }]);
   local('disputedScript','学术','两本异文','{城}郡学有同经二本，字句互异。教官请会讲质疑，士子亦可分赴邻州借本相校。',
-    ['具礼会讲', { gold: -40, sci: 55 }], ['给粮遣生访书', { food: -30, sci: 35 }]);
+    ['备礼邀请学者一同讲学', { gold: -40, sci: 55 }], ['给学生发口粮，请他们访求书籍', { food: -30, sci: 35 }]);
   local('orphanCraft','乡政','孤幼学艺','{城}工匠愿收孤幼为徒，请官保其衣食。乡社则愿轮养，俟其稍长自择所业。',
-    ['给匠家廪食，立师徒契', { food: -40, sci: 35 }], ['出钱助乡社轮养', { gold: -35, happy: 6 }]);
+    ['给工匠家发粮，订立师徒契约', { food: -40, sci: 35 }], ['出钱支持乡社轮流抚养', { gold: -35, happy: 6 }]);
   local('widowsDebt','乡政','寡户欠券','{城}寡户以旧屋质钱，今卷末有改墨，债家不肯减息。官可代为清偿，亦可延书手验契。',
-    ['发缗赎屋', { gold: -45, happy: 7 }], ['验契定例以断后诉', { gold: -25, auth: 2 }]);
+    ['拨钱赎回房屋', { gold: -45, happy: 7 }], ['核对契约，制定今后裁决的规则', { gold: -25, auth: 2 }]);
   local('nightWatch','乡政','坊更请代','{城}诸坊轮更，力弱之家往往雇人，久成争端。可定钱雇壮者，也可给粮使邻保互代。',
-    ['雇壮者专更', { gold: -35, wall: 14 }], ['给粟许邻保互代', { food: -30, happy: 5 }]);
+    ['雇壮丁专职巡夜', { gold: -35, wall: 14 }], ['发粮，允许附近各保轮班', { food: -30, happy: 5 }]);
   local('lostChildren','乡政','庙集寻亲','{城}庙集散后数家幼子失其所亲。县门可设棚给食，亦可雇熟路之人循乡求访。',
-    ['设棚给食候亲', { food: -30, happy: 5 }], ['雇乡导遍访各保', { gold: -30, auth: 2 }]);
+    ['搭棚发饭，等候亲属', { food: -30, happy: 5 }], ['雇本地向导走访各保', { gold: -30, auth: 2 }]);
   local('commons','乡政','公山采薪','{城}旧例听贫民入山樵采，近来大户请包纳山租，禁旁人持斧。县吏持两议请裁。',
-    ['留公山，定日樵采', { happy: 6, gold: -20 }], ['收山租，留小径给贫户', { gold: 45, happy: -2 }]);
+    ['保留公用山林，规定采柴日', { happy: 6, gold: -20 }], ['收山租，给贫户保留进山小路', { gold: 45, happy: -2 }]);
   local('oldAccounts','乡政','火后寻簿','{城}吏舍失火，旧簿残缺。士绅家藏抄契可资参照，亦可令里户自陈，再行覆实。',
-    ['雇书手合校诸契', { gold: -35, sci: 40 }], ['许里户自陈，缓其输额', { gold: -25, happy: 5 }]);
+    ['雇抄写员一起校对契约', { gold: -35, sci: 40 }], ['让住户自行说明情况，延缓征缴', { gold: -25, happy: 5 }]);
   local('seedTools','农事','耕具共用','{城}数村共一铁犁，误时常起争端。铁匠请赀添作，村社请给粟雇牛易日轮耕。',
-    ['出缗添犁', { gold: -40, food: 60 }], ['给粮轮借耕牛', { food: -30, happy: 6 }]);
+    ['拨钱添置犁具', { gold: -40, food: 60 }], ['发粮并轮流出借耕牛', { food: -30, happy: 6 }]);
   local('beeHives','农事','蜂群入圃','{城}蜂群迁于公圃，圃吏欲卖蜜纳钱，药肆求留蜜和丸。守臣言两用难兼。',
-    ['课蜜入市', { gold: 35, happy: -1 }], ['给药肆配丸施贫', { gold: -20, happy: 5 }]);
+    ['准许蜂蜜上市并征税', { gold: 35, happy: -1 }], ['出钱让药铺配药，送给贫户', { gold: -20, happy: 5 }]);
   local('reedBeds','农事','荒洼生苇','{城}官洼尽生芦苇，里人求割以覆屋，军匠请留作修城之束。正当收割，须定分给。',
-    ['给军匠修垒', { wall: 14, happy: -2 }], ['许民割用，输少粟入仓', { food: 28, happy: 3 }]);
+    ['拨经费给军中工匠修堡', { wall: 14, happy: -2 }], ['允许百姓收割取用，少量交粮入仓', { food: 28, happy: 3 }]);
   local('oldMulberry','农事','老桑让路','{城}拟通田间小径，须伐老桑数十株。蚕户愿改道而助出工，车户愿输费求直路。',
-    ['改道存桑，给工食', { food: -30, happy: 6 }], ['从车户议，收助修钱', { gold: 40, happy: -2 }]);
+    ['改道保住桑树，给工人发口粮', { food: -30, happy: 6 }], ['采纳车户提议，向他们收取维修费', { gold: 40, happy: -2 }]);
   local('rainGauge','灾异','雨泽失记','{城}所报雨泽与邻县相左，田家恐误征期。吏请别置承雨之器，里老愿以禾苗高下作验。',
-    ['置器验雨，留日录', { gold: -30, sci: 45 }], ['遣人按苗，听缓输租', { gold: -25, happy: 5 }]);
+    ['设置测雨工具，每天记录', { gold: -30, sci: 45 }], ['派人查看秧苗，允许推迟交租', { gold: -25, happy: 5 }]);
   local('whiteBird','灾异','白羽来庭','{城}有人捕得白羽之鸟，请献为瑞。禽人言此物久羁恐死，画师愿图其形，旋即放归。',
-    ['图其形，纵归林野', { gold: -25, sci: 35 }], ['赐捕者粟，诏勿复扰', { food: -25, happy: 5 }]);
+    ['绘下动物的样子，再放回野外', { gold: -25, sci: 35 }], ['给捕猎者发粮，禁止再去打扰', { food: -25, happy: 5 }]);
   local('iceStore','工役','藏冰旧窖','{城}旧窖墙基尚固，医家求修以藏暑月用冰，粮吏愿改为蔬窖，备军厨之需。',
-    ['修窖济病家', { gold: -35, happy: 6 }], ['改藏蔬，省厨费', { gold: -25, food: 50 }]);
+    ['修缮窖藏，帮助有病人的家庭', { gold: -35, happy: 6 }], ['改存蔬菜，节省厨房开支', { gold: -25, food: 50 }]);
   local('weightsSchool','学术','算题入塾','{城}塾师以仓粮出入为算题，童子易晓。仓吏愿取能算者为书手，父兄恐妨经业。',
-    ['赐纸笔编为算书', { gold: -35, sci: 50 }], ['请仓吏课余授算', { food: -25, happy: 4 }]);
+    ['给纸笔，请他编写算学书', { gold: -35, sci: 50 }], ['请仓吏抽空教授算学', { food: -25, happy: 4 }]);
   local('paperDuty','市易','纸槽歇作','{城}纸户称槽池待修，无力供官牍。可先以缗钱定买来岁之纸，亦可拨学舍余纸以济急。',
-    ['预给纸价，使得修槽', { gold: -40, sci: 45 }], ['暂借学纸，省官用钱', { gold: 35, sci: -15 }]);
+    ['预付纸款，让纸坊修槽', { gold: -40, sci: 45 }], ['暂借学校的纸，节省官府花费', { gold: 35, sci: -15 }]);
   local('quiltFund','乡政','百衲寒衣','{城}女工缀余布成衣，求以数领抵户役。县官可收为义衣，军寨亦求购以给守夜者。',
-    ['折役给贫寒户', { gold: -25, happy: 6 }], ['出钱买衣，补巡卒之缺', { gold: -35, man: 9 }]);
+    ['给贫户发放代役补贴', { gold: -25, happy: 6 }], ['出钱买衣，补足巡卒所缺的衣物', { gold: -35, man: 9 }]);
   local('almanacMarket','学术','历日误刊','{城}坊本历日有一叶倒刻，分送已远。书坊请官出牒追改，亦可使乡学逐村讲正。',
-    ['出牒收版重校', { gold: -30, auth: 2 }], ['给食令诸生行乡', { food: -30, sci: 35 }]);
+    ['发公文收回印版重新校对', { gold: -30, auth: 2 }], ['给学生发口粮，让他们到乡里走访', { food: -30, sci: 35 }]);
   local('foreignEnvoys','宾客','译使问俗','远客随商旅入朝，携本国问候之书。馆伴欲厚其归赆，学官愿留译人问方言、历日之异。',
-    ['备礼遣归', { gold: -35, opinion: 10 }], ['延译人校方言', { food: -35, sci: 45 }]);
+    ['备礼送他们回去', { gold: -35, opinion: 10 }], ['请译员核对各地方言', { food: -35, sci: 45 }]);
   local('foreignMeasures','宾客','客商持尺','外商随使者持本国尺来，请与官尺校准，以便买卖布帛。译吏亦请录两地权衡之别。',
-    ['校尺给契，宽其市税', { gold: -25, opinion: 8 }], ['馆译吏录其权衡', { food: -30, sci: 40 }]);
+    ['校准尺子并发凭证，减免交易税', { gold: -25, opinion: 8 }], ['安置译员，请他们记录对方的度量衡', { food: -30, sci: 40 }]);
   local('foreignGifts','宾客','使橐留香','远使以香料为礼，礼官欲回赠土绢，使者却请换取沿途口粮，分赐从人。',
-    ['依礼回赠土绢', { gold: -40, opinion: 12 }], ['加给从人归粮', { food: -30, opinion: 8 }]);
+    ['按礼节回赠本地绢布', { gold: -40, opinion: 12 }], ['多给随行人员一些回程口粮', { food: -30, opinion: 8 }]);
   local('quarrelFlock','农事','羊群践苗','{城}牧户与田户争堤边草场，夜间羊入新苗。可留草场而定赔额，亦可遣人开荒作牧地。',
-    ['雇人开荒分牧', { gold: -35, happy: 6 }], ['定赔额，征牧户草课', { food: 35, happy: -1 }]);
+    ['雇人开荒并划分牧地', { gold: -35, happy: 6 }], ['确定赔偿金额，向牧户征草税', { food: 35, happy: -1 }]);
   local('bambooRafts','工役','桥匠论竹','{城}木桥板朽，竹匠愿结排代渡以待修。桥户亦愿即伐材重造，工费当倍。',
-    ['雇桥户重造', { gold: -45, happy: 7 }], ['暂用竹排，发粟养渡者', { food: -25, happy: 4 }]);
+    ['雇当地住户重建桥梁', { gold: -45, happy: 7 }], ['临时使用竹排，给渡工发粮', { food: -25, happy: 4 }]);
   local('mutePetition','乡政','画地陈情','{城}有民不能言，以炭绘屋界于县门。吏莫解其意，邻人愿具证，学官则请亲往量地。',
-    ['给费按图丈地', { gold: -30, auth: 2 }], ['集证人听断，给往来食', { food: -25, happy: 5 }]);
+    ['出钱让人按图丈量土地', { gold: -30, auth: 2 }], ['召集证人裁决，发放往返口粮', { food: -25, happy: 5 }]);
   local('templeOrchard','释道','寺田果熟','{城}寺田果熟，僧众请分给病户，市人愿出钱尽买，修寺外遮雨之棚。',
-    ['令僧分果，官助舆费', { gold: -20, happy: 5 }], ['许市果修棚，留供行旅', { gold: 25, happy: 2 }]);
+    ['请僧人分送果子，由官府补贴运费', { gold: -20, happy: 5 }], ['允许卖果筹钱修棚，留给过路旅人使用', { gold: 25, happy: 2 }]);
   local('betrothalLaw','风俗','婚书失印','{城}数户旧婚书年月不明，里正疑其印非真。州学藏有旧印式，邻老尚能辨当年执笔者。',
-    ['校印式，存本于官', { gold: -25, sci: 35 }], ['延邻老作证，免其券费', { gold: -20, happy: 5 }]);
+    ['校准印式，把留一份在官府', { gold: -25, sci: 35 }], ['请邻里长者作证，免收文书费用', { gold: -20, happy: 5 }]);
 
   function presentable(p) {
     if (p.ev === 'greatPowerRise') return alive(p.from) && P() === 'song';
@@ -3347,8 +3347,8 @@ var EVENTS = (function () {
       const applies = p.ev === 'endingRetreat' ? e.wei === 'south' && e.honor !== 'living' : e.honor === 'living';
       if (applies) text += '\n\n' + epilogue;
     }
-    if (touch && p.ev === 'info' && (p.marchGuide || p.title === '御前须知')) {
-      text = text.replace(/点选军队，右键目标即可行军或进攻[。；]/, '择军后，轻点所往之地先看行路，再点一回即出发。若有交战之敌，便举兵相攻。');
+    if (touch && p.ev === 'info' && (p.marchGuide || p.title === '开局提示' || p.title === '御前须知')) {
+      text = text.replace(/点选军队，右键目标即可行军或进攻[。；]/, '选中军队后，轻点目标格查看路线，再点一次出发。目标格是交战中的敌军时才会进攻。');
     }
     return { title: val(d.title), text, gen: p.gen, portraits: val(d.portraits),
       choices: val(d.choices).map(c => ({ t: val(c.t), d: (val(c.d) || '').trimEnd().replace(/。$/, ''), disabled: !!val(c.disabled) })) };
