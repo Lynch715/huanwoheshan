@@ -83,6 +83,18 @@ var DATA = (function () {
     heirSeasons: 30, heirPower: 0.3, heirChance: 0.06 };
   const PACT_PRIORITY = '和约、不侵约和联姻保护优先于共守约。加入合纵也要遵守现有条约。';
   const UNIT_RECOVERY = { city: 40, home: 16, ally: 8, garrison: 15 };
+  const CUSTOM = {
+    baseSlots: 3, maxSlots: 6, points: [330, 320, 310, 300], minStat: 30, maxStat: 98,
+    defaultAge: 24, legacyAge: 40,
+    ages: {
+      24: { label: '二十四岁 · 成长快', points: 0, exp: 1.5 },
+      40: { label: '四十岁', points: 15, exp: 1.25 },
+      55: { label: '五十五岁 · 起点高', points: 30, exp: 1 },
+    },
+    defaultMilitary: { tong: 90, wu: 90, zhi: 75, zheng: 65 },
+    step: 8, focusStep: 9,
+    hire: { count: 3, minOffset: -30, maxOffset: 10, ages: [24, 40] },
+  };
   const DIFFICULTY = [
     { name: '宽仁', supplyLoss: .5, aiYield: 1.03, aiBattle: 0.94, startReserve: 1.14, northGarrison: -2, northArmy: 0, eraRecruit: 0, ransom: 0.8, requestProtection: 12, regenMan: 0.65, refillGold: 0.9, mongolOffense: 1.7,
       coalition: { threat: 0.21, ratio: 0.8, opinion: -12, rapport: 4, allyAt: 42, peaceRate: 0.45, dislike: 3, warDelay: 2,
@@ -1792,7 +1804,7 @@ var DATA = (function () {
   for (const [culture, given] of Object.entries(femaleNames)) NAMES[culture].female = given.split(' ');
   const HAN_NAME_INITIALS = [...NAMES.han.g].filter(ch => !NAME_INITIAL_EXCLUSIONS.has(ch)).join('');
 
-  return { HAN_NAME_INITIALS, HAN_SURNAMES, HAN_COMPOUND_SURNAMES, ITEMS, ITEM_SLOTS, FRONTIER, SITES, LANDMARKS, CAPTIVITY, SKILL_POOL, FACTIONS, FACTION_INFO, DIFFICULTY, SONG_RECLAIM, RANKS, OVERMIGHTY, VASSAL, MARRIAGE, PACT_PRIORITY, UNIT_RECOVERY,
+  return { HAN_NAME_INITIALS, HAN_SURNAMES, HAN_COMPOUND_SURNAMES, ITEMS, ITEM_SLOTS, FRONTIER, SITES, LANDMARKS, CAPTIVITY, SKILL_POOL, FACTIONS, FACTION_INFO, DIFFICULTY, CUSTOM, SONG_RECLAIM, RANKS, OVERMIGHTY, VASSAL, MARRIAGE, PACT_PRIORITY, UNIT_RECOVERY,
     CITIES, CITY_TIERS, CITY_ROLES, CITY_ROLE_CHANGE, GREAT_WORKS, STATE_ECONOMY, MONGOL_RISE, GREAT_POWERS, GREAT_POWER_RULES, UNITS, UPGRADES, unitBase, TERRAIN_COMBAT, FIELD_GEN, FIELD_TERRAIN, FIELD_CLASSES, FIELD_MODEL_CULTURES, FIELD_SAND_PALETTE,
     FIELD_SKIES, FIELD_WINDS, FIELD_WEATHER, FIELD_STRATAGEMS, FIELD_SKILLS, FIELD_DUEL_LINES, FIELD_TROPHIES, BEATS, UNIT_GRADES, TRIANGLE, COUNTER_MULT, counter, counterFactor, COMBAT, matchup, BATTALION_WINS, CULTURE_UNIT_NAME, NOMAD, BUILDINGS, ERAS, TECHS, START_TECH, GEN, GEN_ADDITIONS, SEEK, SEEK_AUTO, RECOMMEND, FEMALE, YUE_GUARD, SKILLS, NAMES };
 })();

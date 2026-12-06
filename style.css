@@ -794,6 +794,7 @@ body:has(#title:not(.hidden)) #modal-bg { z-index: 60; }
 .custom-form label { display: grid; gap: 4px; font-weight: bold; min-width: 0; }
 .custom-form input, .custom-form select { width: 100%; min-height: var(--tap); }
 .custom-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; }
+.custom-field-wide { grid-column: 1 / -1; }
 .custom-form p { margin: 0; }
 .custom-form [data-custom-error]:empty { display: none; }
 .custom-art { justify-content: center; }

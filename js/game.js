@@ -2,6 +2,7 @@
 var GAME = (function () {
   const T = GEO.T, TERR = GEO.TERRAIN, U = DATA.UNITS, B = DATA.BUILDINGS, TECH = DATA.TECHS;
   const TIERS = DATA.CITY_TIERS, ROLES = DATA.CITY_ROLES, ROLE_CHANGE = DATA.CITY_ROLE_CHANGE;
+  const CUSTOM = DATA.CUSTOM;
   const NO_CITY_ROLE = Object.freeze({});
   let S = null;
   const listeners = { log: [], battle: [], event: [], change: [] };
@@ -144,7 +145,7 @@ var GAME = (function () {
     distributeStartSurplus();
     generateSites();
     ensureFrontier();
-    for (const draft of opts.custom || []) createCustom(draft);
+    for (const draft of opts.custom || []) createCustom(draft, S.difficulty);
     if (typeof COURT !== 'undefined') COURT.init();
     // 初始已知
     const knownF = ['song', 'jin', 'xia', 'dali', 'tubo', 'goryeo', 'japan', 'daviet', 'champa', 'khmer', 'pagan', 'mayi'];
@@ -441,24 +442,34 @@ var GAME = (function () {
     if (!ignoreRoster && S?.generals.some(g => g.name === name && !g.hist)) return { reason: '此名已经入册' };
     return { name };
   }
-  function customInfo(draft, opening = false) {
+  function customAge(age) { return Object.hasOwn(CUSTOM.ages, age) ? +age : CUSTOM.defaultAge; }
+  function customPoints(difficulty, age = CUSTOM.defaultAge) {
+    return CUSTOM.points[difficulty] + CUSTOM.ages[customAge(age)].points;
+  }
+  function customGrowth(age = CUSTOM.legacyAge) {
+    return { exp: CUSTOM.ages[customAge(age)].exp, step: CUSTOM.step };
+  }
+  function customInfo(draft, opening = false, difficulty = S.difficulty) {
     const named = customName(draft.name);
     if (named.reason) return named;
     const { tong, wu, zhi, zheng, home, age, female, skill, role, art } = draft;
     const stats = [tong, wu, zhi, zheng];
     const c = opening ? S.cities.find(c => c.name === home && c.origF === 'song') : city(home);
     if (!c || (opening ? c.origF !== 'song' : c.f !== S.player)) return { reason: '请选择宋朝境内的州县作为籍贯' };
-    if (!stats.every(n => Number.isInteger(n) && n >= 30 && n <= 90) ||
-        (opening && stats.reduce((sum, n) => sum + n, 0) !== 260)) return { reason: '四项属性各为 30 到 90，开局合计 260' };
+    if (!stats.every(n => Number.isInteger(n) && n >= CUSTOM.minStat && n <= CUSTOM.maxStat)) {
+      return { reason: `每项属性须为 ${CUSTOM.minStat} 到 ${CUSTOM.maxStat}` };
+    }
+    const points = customPoints(difficulty, age);
+    if (opening && stats.reduce((sum, n) => sum + n, 0) !== points) return { reason: `四项属性加起来必须是 ${points}` };
     if (!['civil', 'military', 'both'].includes(role) || !customSkills(role).includes(skill)) return { reason: '特技必须符合所选的文官或武将类型' };
     if (opening && role !== 'both' && civil(draft) !== (role === 'civil')) return { reason: '属性分配必须符合所选的文官或武将类型' };
     const profile = { ...named, f: S.player, cul: fac(S.player).culture, home: c.id, female: !!female, tong, wu, zhi, zheng, skill, hist: false, custom: true,
-      birth: S.year - ([24, 40, 55].includes(age) ? age : 24), status: 'idle' };
+      birth: S.year - customAge(age), status: 'idle', growth: opening ? customGrowth(age) : { ...(draft.growth ?? customGrowth()) } };
     if (art && /^generic\/[a-z_]+[1-4]$/.test(art)) profile.art = art;
     return { profile };
   }
-  function createCustom(draft) {
-    const { profile } = customInfo(draft, true);
+  function createCustom(draft, difficulty) {
+    const { profile } = customInfo(draft, true, difficulty);
     return profile ? addGeneral(profile) : null;
   }
   function hireCost() { return S.difficulty === 0 ? 200 : 300; }
@@ -471,11 +482,13 @@ var GAME = (function () {
     F.gold -= cost;
     S.flags.hireYear = S.year;
     const offered = new Set();
-    S.hireList = Array.from({ length: 3 }, () => {
+    const { count, minOffset, maxOffset, ages } = CUSTOM.hire;
+    const base = customPoints(S.difficulty);
+    S.hireList = Array.from({ length: count }, () => {
       const c = pick(seats), female = Math.random() < 0.5, role = pick(['civil', 'military']);
-      const rolls = [30, 30, 30, 30];
-      for (let n = ri(220, 270) - 120; n > 0; n--) {
-        const i = pick([0, 1, 2, 3].filter(i => rolls[i] < 90));
+      const rolls = Array(4).fill(CUSTOM.minStat);
+      for (let n = ri(base + minOffset, base + maxOffset) - rolls.length * CUSTOM.minStat; n > 0; n--) {
+        const i = pick([0, 1, 2, 3].filter(i => rolls[i] < CUSTOM.maxStat));
         rolls[i]++;
       }
       rolls.sort((a, b) => b - a);
@@ -484,7 +497,8 @@ var GAME = (function () {
       let name;
       do { name = genName(F.culture, female); } while (offered.has(name) || customName(name).reason);
       offered.add(name);
-      return { name, home: c.id, female, role: type, age: pick([24, 40]), skill: pick(customSkills(type)), tong, wu, zhi, zheng };
+      const age = pick(ages);
+      return { name, home: c.id, female, role: type, age, skill: pick(customSkills(type)), tong, wu, zhi, zheng, growth: customGrowth(age) };
     });
     return true;
   }
@@ -3158,14 +3172,16 @@ var GAME = (function () {
     return [...track.stats, ...stats.map(x => x.s).filter(s => !track.stats.includes(s))].filter(s => g[s] < 120);
   }
   const statOption = (g, s, v) => ({ k: 'stat', s, v: Math.min(v, 120 - g[s]) });
+  const trainingStep = g => g.custom === true ? g.growth.step : 3;
+  const focusStep = g => g.custom === true ? CUSTOM.focusStep : 4;
   function levelOptions(g, role = trainingRole(g), rolls = levelRolls()) {
     const track = TRAINING[role] || TRAINING[trainingRole(g)];
     const available = levelStats(g, role, rolls);
-    const opts = available.slice(0, 2).map(s => statOption(g, s, 3));
+    const opts = available.slice(0, 2).map(s => statOption(g, s, trainingStep(g)));
     const own = skillList(g);
     const pool = DATA.SKILL_POOL.filter(x => track.skills.includes(x) && !own.includes(x));
     if (own.length < 3 && pool.length) opts.push({ k: 'skill', s: pool[Math.floor(rolls[4] * pool.length / 10000)] });
-    else if (available[2]) opts.push(statOption(g, available[2], 4));
+    else if (available[2]) opts.push(statOption(g, available[2], focusStep(g)));
     return opts.length ? opts : [{ k: 'max' }];
   }
   function optText(o) {
@@ -3179,7 +3195,7 @@ var GAME = (function () {
   function prepareLevel(p) {
     const g = gen(p.gen);
     if (!g) return;
-    if (!p.rolls && p.opts?.length && p.opts.every(o => validTraining(g, o))) return;
+    if (g.custom !== true && !p.rolls && p.opts?.length && p.opts.every(o => validTraining(g, o))) return;
     p.rolls ||= levelRolls();
     p.opts = levelOptions(g, p.track, p.rolls);
   }
@@ -3195,7 +3211,8 @@ var GAME = (function () {
     if (!g || g.f !== S.player || ['dead', 'gone', 'captive'].includes(g.status) || o.k === 'max') return;
     if (validTraining(g, o)) { applyLevel(g, o); return; }
     const stat = levelStats(g, p.track, p.rolls || [0, 0, 0, 0])[0];
-    const alternate = stat && statOption(g, stat, o.k === 'skill' ? 4 : o.v);
+    const step = o.k === 'skill' ? focusStep(g) : g.custom === true ? Math.max(trainingStep(g), o.v) : o.v;
+    const alternate = stat && statOption(g, stat, step);
     if (alternate) applyLevel(g, alternate);
     log(`${g.name}原拟精修「${optText(o)}」，今${alternate ? '改为' + optText(alternate) : '各项能力已达上限'}。`, 'info');
   }
@@ -3212,6 +3229,7 @@ var GAME = (function () {
       const a = army(g.loc);
       if (a?.gen === g.id && a.deputy != null && a.deputy !== g.id) gainExp(a.deputy, amt / 2, false, 'staff');
     }
+    if (g.custom === true) amt *= g.growth.exp;
     g.lv = g.lv || 1; g.exp = (g.exp || 0) + amt;
     while (g.lv < 10 && g.exp + 1e-8 >= nextLv(g)) {
       g.lv++;
@@ -5264,6 +5282,7 @@ var GAME = (function () {
       g.bribedT ??= null;
       g.female ??= DATA.FEMALE.has(g.name) && !!g.hist;
       g.custom ??= false;
+      if (g.custom === true) g.growth ??= customGrowth();
       g.busy ??= null;
       g.seek ??= g.hist && DATA.SEEK[g.name] ? { city: DATA.SEEK[g.name].city } : null;
       g.powerGuard ??= 0;
@@ -5322,7 +5341,7 @@ var GAME = (function () {
     get captivityTile() { return captivityTile; },
     assignGovernor, unassign, setArmyGeneral, setDeputy, captiveRecruitChance, recruitCaptive, releaseCaptive, executeCaptive, randomGeneral, addGeneral, killGeneral,
     availableIdle, seekKind, seekReason, orderSeek, seekChance, infiltrationRisk, settleSeek, seekingOffer, enterService,
-    customSkills, customName, customInfo, hireCost, openHire, acceptHire,
+    customSkills, customName, customPoints, customGrowth, customInfo, hireCost, openHire, acceptHire,
     ransomCost, ransomInfo, ransomCaptive, exchangeOptions, exchangeCaptive, peaceCaptives, defectCaptive,
     getRel, atWar, allied, warScore, casusBelli, declareWar, peaceTruce, makePeace, tributeText, meet, sendEnvoy, envoyCost, proposePeace, demandTribute, proposeAlliance, aiWantsPeace,
     PACTS, pact, pactTerms, signPact, commonRivals, defenseCallReady, defenseObligation, answerDefense,

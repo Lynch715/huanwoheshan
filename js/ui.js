@@ -1,6 +1,6 @@
 // 界面与交互
 var UI = (function () {
-  const VERSION = '0.28.1';
+  const VERSION = '0.28.2';
   const CREATOR = '大老师', WECHAT = 'lynchrrr';
   const $ = id => document.getElementById(id);
   const U = DATA.UNITS, B = DATA.BUILDINGS, TECH = DATA.TECHS;
@@ -257,52 +257,81 @@ var UI = (function () {
     });
   }
   const customRoles = { military: '武将', civil: '文官', both: '兼资' };
+  const customStats = Object.keys(GAME.STAT_NAME);
+  const customTotal = draft => customStats.reduce((sum, key) => sum + draft[key], 0);
+  const customDifference = (draft, tier) => GAME.customPoints(tier, draft.age) - customTotal(draft);
+  const customPointHint = difference => difference > 0 ? `还差 ${difference} 点` : difference < 0 ? `超出 ${-difference} 点` : '';
+  function customGrowthText(g) {
+    const { exp, step } = g.growth ?? GAME.customGrowth();
+    return `每级 +${step} · 阅历 ×${exp}`;
+  }
+  function newCustomDraft() {
+    const { defaultAge: age, defaultMilitary } = DATA.CUSTOM;
+    const draft = { ...defaultMilitary, name: '', role: 'military', female: false, age,
+      home: DATA.CITIES.find(c => c.f === 'song' && c.cap).name, skill: '骁勇' };
+    const difference = customDifference(draft, difficulty);
+    const share = Math.trunc(difference / customStats.length), remainder = difference % customStats.length;
+    customStats.forEach((key, i) => { draft[key] += share + (i < Math.abs(remainder) ? Math.sign(remainder) : 0); });
+    return draft;
+  }
   function draftArt(draft) {
     const role = draft.role === 'both' ? GAME.civil(draft) ? 'civil' : 'military' : draft.role;
     return PORTRAIT.genericKeys('han', draft.female, role, draft.age);
   }
   function showNewGame(drafts) {
     const limit = EVENTS.customSlots();
+    const honors = EVENTS.customSlotHonors().map(h => `「${esc(h.name)}」${h.earned ? '（已得）' : ''}`).join('、');
+    const needsEdit = drafts.some(g => customDifference(g, difficulty));
     openModal(`<h1>自创将领</h1><p>已录 ${drafts.length} / ${limit} 员</p>
-      ${drafts.map(g => `<div class="row"><b>${esc(g.name)}</b><span>${customRoles[g.role]}</span></div>`).join('')}
+      <p class="note">达成${honors}，以后开局各多一个名额。</p>
+      ${drafts.map((g, i) => `<div class="row"><b>${esc(g.name)}</b><span class="grow">${customRoles[g.role]}${customDifference(g, difficulty) ? ' · ' + customPointHint(customDifference(g, difficulty)) : ''}</span>
+        <button type="button" class="btn sm" data-edit-custom="${i}">修改</button></div>`).join('')}
       <div class="btns"><button class="btn" data-new-custom ${disabledBecause(drafts.length >= limit ? '已满自创名额' : '')}>添一员</button>
-      <button class="btn red" data-new-start>${drafts.length ? '开局' : '跳过并开局'}</button></div>`, { width: '500px' });
+      <button class="btn red" data-new-start ${disabledBecause(needsEdit ? '请先按当前难度调整已录将领的属性点数' : '')}>${drafts.length ? '开局' : '跳过并开局'}</button></div>`, { width: '500px' });
     $('modal').onclick = e => {
       if (e.target.closest('[data-new-start]')) { closeModal(); startNew(drafts); }
-      if (e.target.closest('[data-new-custom]')) editCustom({
-        name: '', role: 'military', female: false, age: 24, home: DATA.CITIES.find(c => c.f === 'song' && c.cap).name,
-        tong: 75, wu: 75, zhi: 60, zheng: 50, skill: '骁勇',
-      }, draft => {
-        if (drafts.some(g => g.name === draft.name)) return '此名已录';
-        drafts.push(draft); showNewGame(drafts); return '';
+      const edit = e.target.closest('[data-edit-custom]');
+      if (!edit && !e.target.closest('[data-new-custom]')) return;
+      const index = edit ? +edit.dataset.editCustom : drafts.length;
+      editCustom(edit ? { ...drafts[index] } : newCustomDraft(), (draft, tier) => {
+        if (drafts.some((g, i) => i !== index && g.name === draft.name)) return '此名已录';
+        difficulty = tier;
+        drafts[index] = draft;
+        showNewGame(drafts);
+        return '';
       }, () => showNewGame(drafts));
     };
   }
   function editCustom(draft, done, back, fixed = false) {
-    const states = Object.keys(GAME.STAT_NAME), options = (values, selected) => values.map(([v, label]) =>
+    const { ages, minStat, maxStat } = DATA.CUSTOM;
+    const options = (values, selected) => values.map(([v, label]) =>
       `<option value="${v}" ${v === selected ? 'selected' : ''}>${label}</option>`).join('');
-    let index = 0, keys = [];
+    let index = Math.max(0, draftArt(draft).indexOf(draft.art)), keys = [], tier = difficulty;
     const form = `<h1>${fixed ? '录用应募者' : '自创将领'}</h1><form id="custom-form" class="custom-form">
       <label>姓名 <input name="name" maxlength="14" value="${esc(draft.name)}" required></label>
       ${fixed ? `<p>${customRoles[draft.role]} · ${esc(GAME.city(draft.home).name)}籍 · ${draft.age} 岁</p>` : `
       <div class="custom-fields"><label>文武 <select name="role">${options(Object.entries(customRoles), draft.role)}</select></label>
       <label>性别 <select name="female">${options([['0','男'],['1','女']], draft.female ? '1' : '0')}</select></label>
-      <label>年龄 <select name="age">${options([[24,'二十四岁'],[40,'四十岁'],[55,'五十五岁']], draft.age)}</select></label>
-      <label>籍贯 <select name="home">${options(DATA.CITIES.filter(c => c.f === 'song').map(c => [esc(c.name), esc(c.name)]), draft.home)}</select></label></div>`}
-      <div class="custom-fields">${states.map(k => `<label>${GAME.STAT_NAME[k]} <input type="number" name="${k}" value="${draft[k]}" min="30" max="90" required ${fixed ? 'readonly' : ''}></label>`).join('')}</div>
+      <label>难度 <select name="difficulty">${options(DATA.DIFFICULTY.map((d, i) => [i, d.name]), tier)}</select></label>
+      <label>籍贯 <select name="home">${options(DATA.CITIES.filter(c => c.f === 'song').map(c => [esc(c.name), esc(c.name)]), draft.home)}</select></label>
+      <label class="custom-field-wide">年龄 <select name="age">${options(Object.entries(ages).map(([age, info]) => [+age, info.label]), draft.age)}</select></label></div>`}
+      <div class="custom-fields">${customStats.map(k => `<label>${GAME.STAT_NAME[k]} <input type="number" name="${k}" value="${draft[k]}" min="${minStat}" max="${maxStat}" required ${fixed ? 'readonly' : ''}></label>`).join('')}</div>
       <p class="note" data-custom-total></p>
       ${fixed ? `<p>特技 · ${esc(draft.skill)}</p>` : '<label>特技 <select name="skill"></select></label>'}
       <div class="row custom-art"><button type="button" class="btn" data-art="-1" aria-label="前一幅画像">前一幅</button><img alt="所选画像" width="96" height="96"><button type="button" class="btn" data-art="1" aria-label="后一幅画像">后一幅</button></div>
       <p class="neg" data-custom-error role="status"></p>
-      <div class="btns"><button type="button" class="btn" data-custom-back>返回</button><button class="btn red" type="submit">${fixed ? '录用' : '录入名册'}</button></div>
       </form>`;
-    openModal(form, { width: '550px', sheet: fixed });
+    const footer = `<button type="button" class="btn" data-custom-back>返回</button>
+      <button class="btn red" type="submit" form="custom-form">${fixed ? '录用' : '录入名册'}</button>`;
+    openModal(form, { width: '550px', sheet: fixed, footer });
     const node = $('custom-form'), err = node.querySelector('[data-custom-error]');
+    $('modal').querySelector('[data-custom-back]').onclick = back;
     function update() {
       const data = new FormData(node);
       draft.name = data.get('name');
       if (!fixed) {
-        for (const k of ['age', ...states]) draft[k] = +data.get(k);
+        for (const k of ['age', ...customStats]) draft[k] = +data.get(k);
+        tier = +data.get('difficulty');
         draft.home = data.get('home');
         draft.female = data.get('female') === '1';
         draft.role = data.get('role');
@@ -310,8 +339,10 @@ var UI = (function () {
         draft.skill = skills.includes(data.get('skill')) ? data.get('skill') : skills.includes(draft.skill) ? draft.skill : skills[0];
         node.elements.skill.innerHTML = options(skills.map(k => [k, k]), draft.skill);
       }
-      const total = states.reduce((sum, k) => sum + draft[k], 0);
-      node.querySelector('[data-custom-total]').textContent = fixed ? `四维合计 ${total}` : `已配 ${total} / 260`;
+      const total = customTotal(draft), target = GAME.customPoints(tier, draft.age);
+      const hint = customPointHint(target - total);
+      node.querySelector('[data-custom-total]').textContent = fixed ? `四维合计 ${total} · ${customGrowthText(draft)}` :
+        `已配 ${total} / ${target}${hint ? ' · ' + hint : ''}`;
       keys = draftArt(draft);
       index = keys.length ? (index + keys.length) % keys.length : 0;
       draft.art = keys[index];
@@ -329,17 +360,20 @@ var UI = (function () {
     node.onclick = e => {
       const b = e.target.closest('button');
       if (!b) return;
-      if (b.hasAttribute('data-custom-back')) back();
       if (b.dataset.art) { index += +b.dataset.art; update(); }
     };
     node.onsubmit = e => {
       e.preventDefault(); update();
       const named = GAME.customName(draft.name, !fixed);
-      if (named.reason) { err.textContent = named.reason; return; }
-      draft.name = named.name;
-      if (!fixed && states.reduce((sum, k) => sum + draft[k], 0) !== 260) { err.textContent = '四项属性加起来必须是 260。'; return; }
-      if (!fixed && draft.role !== 'both' && GAME.civil(draft) !== (draft.role === 'civil')) { err.textContent = '属性分配必须符合所选的文官或武将类型。'; return; }
-      err.textContent = done(draft) || '';
+      let reason = named.reason;
+      if (!reason && !fixed && customDifference(draft, tier)) reason = `四项属性加起来必须是 ${GAME.customPoints(tier, draft.age)}。`;
+      if (!reason && !fixed && draft.role !== 'both' && GAME.civil(draft) !== (draft.role === 'civil')) reason = '属性分配必须符合所选的文官或武将类型。';
+      if (!reason) {
+        draft.name = named.name;
+        reason = done(draft, tier);
+      }
+      err.textContent = reason || '';
+      if (reason) err.scrollIntoView({ block: 'nearest' });
     };
   }
   function showHire() {
@@ -354,7 +388,8 @@ var UI = (function () {
     const candidates = () => `<div class="hire-candidates">${roster.map((g, i) => `<article class="hire-candidate">
       ${PORTRAIT.img({ ...g, art: draftArt(g)[0] }, 48, 'alt=""')}
       <div><strong>${esc(g.name)}</strong> <span class="note">${customRoles[g.role]}</span><div class="note hire-skills">
-        ${Object.entries(GAME.STAT_NAME).map(([key, label]) => `<span>${label} ${g[key]}</span>`).join('')}</div></div>
+        ${Object.entries(GAME.STAT_NAME).map(([key, label]) => `<span>${label} ${g[key]}</span>`).join('')}</div>
+        <div class="note">${customGrowthText(g)}</div></div>
       <button class="btn sm" data-hire-choose="${i}">择录</button></article>`).join('')}</div>`;
     openModal(`<h1>招贤榜</h1>${roster ? candidates() : board}
       <div class="sheet-links">${roster ? '<button class="btn text-action" data-hire-decline>全部不录用</button>' : ''}
@@ -1458,6 +1493,7 @@ var UI = (function () {
     return `<div class="row card-link" data-act="genview" data-arg="${g.id}">${PORTRAIT.img(g, 64, 'alt=""')}<div class="grow"><button class="record-link" type="button"><b>${esc(g.name)}</b></button>${g.hist ? ' <span class="chip red">史</span>' : ''}${GAME.versatile(g) ? ' <span class="chip">文武兼资</span>' : ''} <span class="note">${S().year - g.birth}岁</span><br>
       <span class="gstats">统<b>${g.tong}</b> 武<b>${g.wu}</b> 智<b>${g.zhi}</b> 政<b>${g.zheng}</b></span>
       <div style="display:flex;align-items:center;gap:6px;font-size:12px">${GAME.cnNum(g.lv || 1)}级<div class="grow" style="flex:1">${meter((g.exp || 0) - 0, GAME.nextLv(g), 'gold')}</div><span class="cost">${Math.round(g.exp || 0)}/${GAME.nextLv(g)}</span></div>
+      ${g.custom === true ? `<div class="note">自创 · ${customGrowthText(g)}</div>` : ''}
       ${GAME.skillList(g).map(k => `<span class="skill" title="${esc(DATA.SKILLS[k] || '')}">【${esc(k)}】</span>`).join('')}${(g.items || []).map(i => `<span class="chip" title="${esc(DATA.ITEMS[i].desc)}">${esc(DATA.ITEMS[i].name)}</span>`).join(' ')}</div></div>`;
   }
   function mergeButton(other, action, label, info) {
@@ -2118,7 +2154,7 @@ var UI = (function () {
     return `<b>${esc(g.name)}</b>${generalBadges(g)}`;
   }
   function generalBadges(g) {
-    return `${g.hist ? ' <span class="chip red">史</span>' : ''}${GAME.versatile(g) ? ' <span class="chip">文武兼资</span>' : ''}${g.wound > 0 ? ` <span class="chip red" title="余 ${+(g.wound).toFixed(2)} 季，养伤期间不可领兵">负伤</span>` : ''}${g.custom ? ' <span class="chip">自创</span>' : ''}`;
+    return `${g.hist ? ' <span class="chip red">史</span>' : ''}${GAME.versatile(g) ? ' <span class="chip">文武兼资</span>' : ''}${g.wound > 0 ? ` <span class="chip red" title="余 ${+(g.wound).toFixed(2)} 季，养伤期间不可领兵">负伤</span>` : ''}${g.custom === true ? ' <span class="chip">自创</span>' : ''}`;
   }
   function generalTags(g) {
     return GAME.skillList(g).map(k => `<span class="skill" title="${esc(DATA.SKILLS[k] || '')}">${esc(k)}</span>`).join(' ') +
@@ -2368,6 +2404,7 @@ var UI = (function () {
          ${generalLocation(g) ? `<button type="button" class="btn sm" data-g="find" data-id="${g.id}">${g.status === 'captive' ? '寻' : '前往'}</button>` : ''}</div></div></div>
       <div class="general-bars">${Object.entries(GAME.STAT_NAME).map(([k, label]) => statBar(label, g[k] || 0, 100)).join('')}
         ${statBar('等级 ' + (g.lv || 1), Math.round(g.exp || 0), next, 'gold', ' / ' + next)}</div>
+      ${g.custom === true ? `<p class="note">自创 · ${customGrowthText(g)}</p>` : ''}
       <div class="general-detail-grid">
         <section><div class="sec">特技</div>${names(skills, '暂无特技。')}</section>
         <section><div class="sec">宝物</div>${generalItems(g, readOnly)}</section>
