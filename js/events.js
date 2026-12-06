@@ -2072,7 +2072,11 @@ var EVENTS = (function () {
     try { return new Set(JSON.parse(localStorage.getItem(customUnlockKey) || '[]').filter(id => customUnlocks.has(id))); }
     catch (err) { return new Set(); }
   }
-  function customSlots() { return Math.min(3, 1 + customUnlockState().size); }
+  function customSlots() { return Math.min(DATA.CUSTOM.maxSlots, DATA.CUSTOM.baseSlots + customUnlockState().size); }
+  function customSlotHonors() {
+    const earned = customUnlockState();
+    return ACHIEVEMENTS.filter(([id]) => customUnlocks.has(id)).map(([id, name]) => ({ name, earned: earned.has(id) }));
+  }
   function storeCustomUnlocks(honors) {
     const earned = [...customUnlocks].filter(id => honors[id]);
     if (!earned.length) return;
@@ -3369,7 +3373,7 @@ var EVENTS = (function () {
     GAME.emit('change');
   }
   // 自动处理（无人值守/AI）
-  return { presentable, takeLevelBatch, settleLevels, initSchedule, isDecision, offer, offerFormerOfficial, historicalRecommendations, registry, turn, onBattle, annals, generalBio, initAchievements, achievements, customSlots, finalScore, settlementScore, settlementChronicle, scoreRating, view, resolve, peaceTerms, DEFS, spawnArmy,
+  return { presentable, takeLevelBatch, settleLevels, initSchedule, isDecision, offer, offerFormerOfficial, historicalRecommendations, registry, turn, onBattle, annals, generalBio, initAchievements, achievements, customSlots, customSlotHonors, finalScore, settlementScore, settlementChronicle, scoreRating, view, resolve, peaceTerms, DEFS, spawnArmy,
     initErSheng, validErSheng, erShengPeace, erShengReach, erShengRansomTerms, erShengRansomText, ransomErSheng };
 })();
 if (typeof module !== 'undefined') module.exports = EVENTS;
