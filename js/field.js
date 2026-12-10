@@ -427,7 +427,7 @@ var FIELD = (function () {
     const odds = G.previewBattle(a, tile, mods).r;
     if ((side ? 1 - odds : odds) > 0.72) return [];
     return candidates(G, a, tile, side, B).sort((p, q) =>
-      G.sumStr(q.units) / GEO.dist(q.tile, tile) - G.sumStr(p.units) / GEO.dist(p.tile, tile) || p.id - q.id).slice(0, 2);
+      G.sumStr(q.units, q.f) / GEO.dist(q.tile, tile) - G.sumStr(p.units, p.f) / GEO.dist(p.tile, tile) || p.id - q.id).slice(0, 2);
   }
   function create(G, army, tile, options = {}) {
     const { mods = {}, seed = 0, reinforcements = [[], []], commandSide = null } = options;
@@ -478,7 +478,7 @@ var FIELD = (function () {
       slots.sort((a, b) => (dist(a, CENTER) || 20) - (dist(b, CENTER) || 20));
       for (const i of slots.slice(0, 4 + (seed >>> 0) % 3)) terrain[i] = 'camp';
     }
-    const before = { a: G.sumStr(B.A.units), d: G.sumStr(B.D.units), wall: city?.wall || 0 };
+    const before = { a: G.sumStr(B.A.units, B.A.f), d: G.sumStr(B.D.units, B.D.f), wall: city?.wall || 0 };
     const unitBefore = { a: G.strengthByType(B.A.units), d: G.strengthByType(B.D.units) };
     const at = i => st.occupancy[i];
     const alive = side => st.units.filter(u => u.side === side && u.hp > 0 && u.pos >= 0 && !u.wagon);
@@ -533,7 +533,7 @@ var FIELD = (function () {
     }
     function addForce(side, source, armyRef, arrival, from) {
       const force = { side, army: armyRef, f: source.f, chief: G.gen(source.gen), deputy: G.gen(source.deputy),
-        arrival, direction: from, roster: [], lost: new Set(), flags: new Map(), initial: G.sumStr(source.units),
+        arrival, direction: from, roster: [], lost: new Set(), flags: new Map(), initial: G.sumStr(source.units, source.f),
         title: armyRef ? G.armyName(armyRef) : city?.name + '守军' };
       st.forces[side].push(force);
       for (const u of source.units) {
@@ -775,6 +775,7 @@ var FIELD = (function () {
       if (role === 'def' && u.side === 1 && !mods.noTerrain && mountainCover(t)) amount *= 1.75;
       else if (role === 'def' && u.side === 1 && !mods.noTerrain && mountainField) amount *= 1.15;
       if (role === 'def' && t === 'wall' && !U[foe.t]?.siege) amount *= 1.6;
+      amount *= (1 + G.rankBonus(g).command) * G.unitTrainingFactor(u.f, u.t, role, { ...ctx, coastal: B.ctx.coastal });
       const improvements = tech.get(u.f);
       amount *= (1 + (improvements[base(u.t)] || 0)) * (1 + (improvements.all || 0));
       amount *= mult * G.skillMult(g, u, ctx, role) * weak.get(g);
@@ -890,7 +891,7 @@ var FIELD = (function () {
       u.morale = clamp(u.morale + delta, 0, caps[u.side]);
       if (u.morale >= 20 || u.routed) return;
       u.routed = true; u.rallyAt = underCommand(u) ? battleBeat() : null;
-      note((DATA.CULTURE_UNIT_NAME[G.fac(u.f).culture]?.[u.t] || U[u.t].name) + '一营溃退');
+      note((G.unitLabel(u.f, u.t)) + '一营溃退');
       for (const i of NBR[u.pos]) if (at(i)?.side === u.side) unitMorale(at(i), -5);
     }
     function changeMorale(side, delta) { for (const u of alive(side)) unitMorale(u, delta); updateMorale(); }
@@ -933,7 +934,7 @@ var FIELD = (function () {
         if (roll < 0.175 && captor && captor !== 'rebel') st.outcome.push({ id: g.id, captor, captorSide: foe.side });
         else if (roll < 0.375 && !g.wound) st.outcome.push({ id: g.id, wound: 2 + Math.floor(random() * 3) });
       }
-      note((DATA.CULTURE_UNIT_NAME[G.fac(u.f).culture]?.[u.t] || U[u.t].name) + '一营溃灭');
+      note((G.unitLabel(u.f, u.t)) + '一营溃灭');
       st.events.push({ pos, amount: 0 });
     }
     function impact(u, amount, foe, shock = 0, flood = false) {
@@ -1056,7 +1057,7 @@ var FIELD = (function () {
         else u.done = true;
       }
       if (commandSide != null) {
-        const name = v => v.wagon ? '辎重' : DATA.CULTURE_UNIT_NAME[G.fac(v.f).culture]?.[v.t] || U[v.t].name;
+        const name = v => v.wagon ? '辎重' : G.unitLabel(v.f, v.t);
         note(name(u) + '攻' + name(foe) + '，折 ' + Math.round(lost * 5) + (returned ? '，反击折 ' + Math.round(returned * 5) : ''));
       }
       check();
@@ -1134,7 +1135,7 @@ var FIELD = (function () {
         if (battleBeat() - u.rallyAt < 2) continue;
         u.routed = false; u.morale = 35; u.rallyAt = null;
         rallied.add(u);
-        dispatch((DATA.CULTURE_UNIT_NAME[G.fac(u.f).culture]?.[u.t] || U[u.t].name) + '一营收拢', u.pos);
+        dispatch((G.unitLabel(u.f, u.t)) + '一营收拢', u.pos);
       }
       return rallied;
     }

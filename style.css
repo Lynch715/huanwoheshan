@@ -360,6 +360,7 @@ button.tech-desc[aria-expanded="true"] > span { display: block; }
 .vsub { writing-mode: vertical-rl; font-size: clamp(17px, 3vh, 26px); letter-spacing: clamp(5px, 1.1vh, 10px); color: var(--ink2); margin-top: clamp(24px, 7vh, 60px); }
 .tseal { position: absolute; left: 3px; bottom: 6px; width: 54px; height: 54px; background: var(--red); color: #f8efdc; font-size: 17px; line-height: 1.15; display: flex; align-items: center; justify-content: center; text-align: center; border-radius: 4px; box-shadow: inset 0 0 0 2px rgba(248,239,220,.5); transform: rotate(-4deg); }
 .title-menu { display: flex; flex-direction: column; gap: 9px; width: 260px; }
+.title-menu > button { width: 100%; min-height: 44px; }
 .title-menu button { position: relative; font-size: 21px; padding: 9px 8px; letter-spacing: 6px; border-radius: 2px;
   background: linear-gradient(180deg, rgba(252,248,236,.92), rgba(238,228,204,.92)); border: 1.5px solid var(--ink);
   box-shadow: inset 0 0 0 3px rgba(252,248,236,.9), inset 0 0 0 4px rgba(34,30,25,.55), 0 2px 6px rgba(60,44,20,.18); transition: background .15s, color .15s; }
@@ -602,6 +603,9 @@ body:has(#modal-bg:not(.hidden) .settlement-page) #toasts .toast:not(.scroll-err
 
 @media (orientation: landscape) and (max-height: 500px) {
   #side { max-height: min(55dvh, calc(100dvh - var(--hud-top) - var(--hud-bottom) - 178px)); }
+  #side.city-drawer:not(.drawer-closed) { top: calc(var(--hud-top) + 4px); bottom: calc(var(--hud-bottom) + var(--tap) * 2 + 8px);
+    right: calc(var(--safe-right) + var(--tap) + 16px); max-height: none; }
+  #side.city-drawer .ph { position: sticky; top: -6px; z-index: 2; background: var(--paper); }
   .title-inner { display: grid; grid-template-columns: max-content minmax(0, 260px); justify-content: center; align-content: center; gap: 10px 28px; }
   .title-art { justify-content: center; }
   .title-foot { grid-column: 1 / -1; }
@@ -1031,6 +1035,7 @@ body:has(#title:not(.hidden)) #modal-bg { z-index: 60; }
 .city-issue { color: var(--red); white-space: normal; line-height: 1.2; }
 .city-next { width: 7px; height: 7px; border-right: 1.5px solid var(--dim); border-top: 1.5px solid var(--dim); transform: rotate(45deg); }
 .city-pop { color: var(--dim); justify-self: end; }
+.menu-week { display: none; }
 #top-tasks { flex: 0 0 auto; min-height: var(--tap); white-space: nowrap; }
 .city-batch-tools, .governor-tools { justify-content: flex-start; }
 .city-batch-tools [aria-pressed="true"] { background: var(--ink); color: var(--paper); }
@@ -1055,6 +1060,8 @@ body:has(#title:not(.hidden)) #modal-bg { z-index: 60; }
 .recruit-order { flex: 0 0 auto; }
 @media (max-width: 600px), (max-height: 500px) {
   #top-tasks { display: none; }
+  #topmenu .menu-week { display: block; }
+  #menu-week { padding: 5px 10px; color: var(--dim); }
   .batch-row { grid-template-columns: minmax(0, 1fr); gap: 4px; }
   .batch-select { padding-inline-start: 26px; }
   .batch-select select, .recruit-order select { min-height: var(--tap); }
@@ -1254,4 +1261,14 @@ body:has(#title:not(.hidden)) #modal-bg { z-index: 60; }
   #tac.large-field .field-commands #field-orders { display: block; }
   #tac.large-field .field-commands > .red { grid-column: auto; font-size: 15px; }
   #tac.large-field #field-brief { font-size: 12px; }
+}
+
+
+@media (max-width: 480px) {
+  .rank-row { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; }
+  .rank-row > :is(.disabled-field, button) { grid-column: 2; justify-self: start; }
+}
+
+@media (max-height: 600px) and (orientation: portrait) {
+  .title-inner { justify-content: flex-start; }
 }

@@ -40,6 +40,7 @@ var EVENTS = (function () {
   const ownedName = (name, f) => { const c = byName(name); return c ? owned(c.id, f) : null; };
   const capital = f => alive(f) ? owned(fac(f).capital, f) : null;
   const changeLoyalty = GAME.changeCityLoyalty;
+  const disasterLoss = c => 1 - (GAME.bldFx(c).disaster || 0);
   const active = g => ['idle', 'army', 'gov', 'court'].includes(g.status);
   function activeIn(name, f) {
     const g = genByName(name);
@@ -116,7 +117,7 @@ var EVENTS = (function () {
     }
     const totals = { mongol: 0, jin: 0, xia: 0 };
     if (alive(west)) totals[west] = 0;
-    for (const a of G().armies) if (Object.hasOwn(totals, a.f) && a.frontier == null) totals[a.f] += GAME.sumStr(a.units);
+    for (const a of G().armies) if (Object.hasOwn(totals, a.f) && a.frontier == null) totals[a.f] += GAME.sumStr(a.units, a.f);
     const rival = rule.opponents.concat(alive(west) ? west : []).reduce((a, b) => totals[a] >= totals[b] ? a : b);
     const xia = GAME.citiesOf('xia');
     // 孤城可受近军招抚。久战无援时，即使远离牙帐也可遣使纳附。
@@ -156,9 +157,10 @@ var EVENTS = (function () {
   function plagueLoss(p, pop, morale, spread) {
     const origin = GAME.city(p.city);
     if (origin?.f !== P()) return;
-    const factor = COURT.holder('taiyi') ? 0.5 : 1;
+    const treatment = COURT.holder('taiyi') ? 0.5 : 1;
     const affected = spread ? GAME.citiesOf(P()).filter(c => GEO.dist(c.tile, origin.tile) <= 5) : [origin];
     for (const c of affected) {
+      const factor = treatment * (1 - (GAME.bldFx(c).medicine || 0));
       c.pop = Math.max(1, c.pop - (c === origin ? pop : 2) * factor);
       changeLoyalty(c, -(c === origin ? morale : 6) * factor);
     }
@@ -351,7 +353,7 @@ var EVENTS = (function () {
     return { ok: true, msg: '金使许和，渊圣即日南还。' };
   }
   function erShengRansomText(terms, title = YUAN_SHENG) {
-    return `宋付金${GAME.tributeText(terms.amt, terms.turns)}。两国休兵 ${GAME.peaceTruce('song', 'jin')} 季，金放还${title}。`;
+    return `宋付金${GAME.tributeText(terms.amt, terms.turns)}。两国休兵 ${GAME.weeks(GAME.peaceTruce('song', 'jin'))} 周，金放还${title}。`;
   }
   function erShengDistance(tile) {
     let distance = Infinity;
@@ -538,7 +540,7 @@ var EVENTS = (function () {
       title: '十二道金牌',
       text: () => '郾城一战，岳家军打败了金兀术的拐子马和铁浮屠，中原百姓带着酒饭迎接宋军。秦桧主张议和，请你连发十二道金牌，催岳飞撤军。\n\n岳飞上书，请求继续北进。你要发出金牌吗？',
       choices: [
-        { t: '发金牌，召岳飞回师，与金国议和', d: () => `岁币${GAME.tributeText(JINPAI_TRIBUTE.amt, JINPAI_TRIBUTE.turns)}。和约 ${GAME.peaceTruce('song', 'jin', { truce: 40 })} 季，岳家军南撤。` + peaceTerms('jin'), fn: () => {
+        { t: '发金牌，召岳飞回师，与金国议和', d: () => `岁币${GAME.tributeText(JINPAI_TRIBUTE.amt, JINPAI_TRIBUTE.turns)}。和约 ${GAME.weeks(GAME.peaceTruce('song', 'jin', { truce: 40 }))} 周，岳家军南撤。` + peaceTerms('jin'), fn: () => {
           GAME.makePeace('song', 'jin', { ...JINPAI_TRIBUTE }, { truce: 40 });
           erShengPeace('song', 'jin', true);
           for (const a of G().armies.filter(a => a.f === 'song')) {
@@ -618,7 +620,7 @@ var EVENTS = (function () {
       title: '大将负创',
       text: p => `${p.name}力战负创。医者请留之调养，创愈方可复领兵。`,
       choices: [
-        { t: '请医生治疗', d: '钱 −45，伤期缩短一季', fn: p => {
+        { t: '请医生治疗', d: '钱 −45，休养时间缩短 13 周', fn: p => {
           const g = playerGeneral(p.gen);
           if (!g || !(g.wound > 0) || fac(P()).gold < 45) return;
           fac(P()).gold -= 45;
@@ -753,7 +755,7 @@ var EVENTS = (function () {
     keju: {
       title: '殿试放榜',
       type: 'pick',
-      text: p => `三年大比，礼部会试已毕，诸进士、武举人集于集英殿候旨。可录 ${p.max} 人入仕（每人俸禄 2 贯/季）。`,
+      text: p => `三年大比，礼部会试已毕，诸进士、武举人集于集英殿候旨。可录 ${p.max} 人入仕（每人每周俸禄约 0.16 贯）。`,
     },
     recommend: {
       title: '州郡荐举',
@@ -789,7 +791,7 @@ var EVENTS = (function () {
     },
     coalitionQuestion: {
       title: '诸国遣使诘问',
-      text: p => `${p.members.map(f => fac(f).name).join('、')}遣使至阙，问我朝举兵之由。若不释其疑，诸国或于一二季内歃血会盟。`,
+      text: p => `${p.members.map(f => fac(f).name).join('、')}遣使至阙，问我朝举兵之由。若不释其疑，各国可能在 13 到 26 周内组成联盟。`,
       choices: [
         { t: '厚礼安抚', d: p => {
           const { cost, opinion, terms } = GAME.coalitionGiftTerms(p), durations = new Map();
@@ -797,17 +799,17 @@ var EVENTS = (function () {
             if (!durations.has(seasons)) durations.set(seasons, []);
             durations.get(seasons).push(fac(f).name);
           }
-          const wait = durations.size === 1 ? `各国 ${terms[0].seasons} 季内不从合纵` :
-            [...durations].map(([seasons, names]) => `${names.join('、')} ${seasons} 季内不从合纵`).join('；');
+          const wait = durations.size === 1 ? `各国 ${GAME.weeks(terms[0].seasons)} 周内不从合纵` :
+            [...durations].map(([seasons, names]) => `${names.join('、')} ${GAME.weeks(seasons)} 周内不从合纵`).join('；');
           return `费钱 ${cost} 贯，各国好感 +${opinion}${wait ? '，' + wait : ''}`;
         }, fn: p => GAME.answerCoalition(p, 'gift') },
         { t: '说明出兵理由', d: p => p.justified ? '有出兵理由，各国好感 +8' : '没有足以说明的出兵理由，好感不变', fn: p => GAME.answerCoalition(p, 'explain') },
-        { t: '不予处理', d: '使者空手返回，各国一季后可以结盟', fn: p => GAME.answerCoalition(p, 'ignore') },
+        { t: '不予处理', d: '使者空手返回，各国 13 周后可以结盟', fn: p => GAME.answerCoalition(p, 'ignore') },
       ],
     },
     leagueMuster: {
       title: '诸国会盟',
-      text: p => `【${fac(p.leader).name}】执诸国牛耳，与${p.members.filter(f => f !== p.leader).map(f => fac(f).name).join('、')}歃血为盟。探报诸国约于${p.delay === 1 ? '下季' : '两季之后'}同日犯境，宜早为之备。`,
+      text: p => `【${fac(p.leader).name}】执诸国牛耳，与${p.members.filter(f => f !== p.leader).map(f => fac(f).name).join('、')}歃血为盟。探报诸国约于大约 ${GAME.weeks(p.delay)} 周后一起进攻。`,
       choices: [{ t: '知道了', fn: () => {} }],
     },
     vassalAnnex: {
@@ -824,10 +826,10 @@ var EVENTS = (function () {
       choices: p => [
         { t: '同意联姻', d: p => {
             const terms = GAME.marriageRequestTerms(p.from);
-            const effect = terms.war ? '两军仍战，彼国议和意愿 +20' : `彼国 ${terms.protection} 季内不犯边`;
+            const effect = terms.war ? '两军仍战，彼国议和意愿 +20' : `彼国 ${GAME.weeks(terms.protection)} 周内不犯边`;
             return `宗室女 −1，嫁妆 ${terms.cost} 贯，好感 +30。${effect}。权威 −6，朝议偏和 10，主战者忠诚 −5${terms.enabled ? '' : '。国帑不足'}${terms.conflict ? '。' + terms.conflict : ''}`;
           }, disabled: p => !GAME.marriageRequestTerms(p.from).enabled, fn: p => GAME.answerMarriageRequest(p.from, 'accept') },
-        { t: '明确拒绝求亲', d: '好感 −30，权威 +4，主战者忠诚 +5。对方可能在两季内宣战', fn: p => GAME.answerMarriageRequest(p.from, 'refuse') },
+        { t: '明确拒绝求亲', d: '好感 −30，权威 +4，主战者忠诚 +5。对方可能在 26 周内宣战', fn: p => GAME.answerMarriageRequest(p.from, 'refuse') },
         { t: '改付岁币', d: p => `${GAME.tributeText(p.amt ?? GAME.marriageTribute(p.from), DATA.MARRIAGE.tributeSeasons)}，好感 +10`,
           fn: p => GAME.answerMarriageRequest(p.from, 'tribute', p.amt) },
         ...(GAME.marriageRequestTerms(p.from).conflict ? [{ t: '暂缓议婚', fn: () => {} }] : []),
@@ -867,7 +869,7 @@ var EVENTS = (function () {
       text: p => p.longxing ? '江淮交兵日久，行阵疲敝，沿边百姓屡离故土。金使持书至阙，愿议叔侄之礼，减岁币而罢两国戍兵。诸臣各陈可否：一谓休民为急，一谓关河未复，不宜以此时伏甲。和战之议，请陛下决之。' : `【${fac(p.from).name}】使臣入朝，愿罢兵言和` + (p.trib ? `，并输贡${GAME.tributeText(p.trib, 20)}。` : '。') +
         (erShengRansomTerms(p.from) ? `\n\n金使另陈，若宋许添岁币，愿以放归${YUAN_SHENG}为约。` : ''),
       choices: p => [
-        { t: '同意议和', d: p => `两国休兵 ${GAME.peaceTruce(P(), p.from)} 季。` +
+        { t: '同意议和', d: p => `两国休兵 ${GAME.weeks(GAME.peaceTruce(P(), p.from))} 周。` +
           (p.longxing ? `宋付金${GAME.tributeText(20, 24)}。` : '') + peaceTerms(p.from), fn: p => {
           if (!alive(p.from) || !GAME.atWar(P(), p.from)) return;
           const tribute = p.longxing ? { from: P(), to: p.from, amt: 20, turns: 24 } :
@@ -893,21 +895,22 @@ var EVENTS = (function () {
       text: p => `${GAME.city(p.city).name}连日暴雨，江河泛滥，田庐漂没，饥民遍野。`,
       choices: [
         { t: '拨款赈济', d: '钱 -80，民心 +8', fn: p => { const c = GAME.city(p.city); fac(P()).gold -= 80; GAME.setCityLoyalty(c, c.loyalty + 8); } },
-        { t: '令地方自救', d: '人口 -2，民心 -15', fn: p => { const c = GAME.city(p.city); c.pop = Math.max(1, c.pop - 2); GAME.setCityLoyalty(c, c.loyalty - 15); } },
+        { t: '令地方自救', d: '最多损失户口 2 万、民心 15，常平仓可减轻损失', fn: p => { const c = GAME.city(p.city); c.pop = Math.max(1, c.pop - 2 * disasterLoss(c)); changeLoyalty(c, -15 * disasterLoss(c)); } },
       ],
     },
     drought: {
       title: p => GAME.city(p.city).name + '旱蝗',
       text: p => `${GAME.city(p.city).name}一带大旱，继以蝗灾，赤地千里。`,
       choices: [
-        { t: '开常平仓放粮', d: '粮 -60，民心 +6', fn: p => { const c = GAME.city(p.city); fac(P()).food -= 60; GAME.setCityLoyalty(c, c.loyalty + 6); } },
+        { t: '开常平仓放粮', d: '最多耗粮 60 石，民心 +6，常平仓可减少耗粮', fn: p => { const c = GAME.city(p.city); fac(P()).food -= Math.ceil(60 * disasterLoss(c)); GAME.setCityLoyalty(c, c.loyalty + 6); } },
         { t: '减免赋税', d: '钱 -40，民心 +3', fn: p => { const c = GAME.city(p.city); fac(P()).gold -= 40; GAME.setCityLoyalty(c, c.loyalty + 3); } },
-        { t: '拨款赈灾，平价卖粮', d: '钱 −160，民心 +12', fn: p => {
-          if (fac(P()).gold < 160) return;
-          fac(P()).gold -= 160;
+        { t: '拨款赈灾，平价卖粮', d: '最多花钱 160 贯，民心 +12，常平仓可降低购粮费用', fn: p => {
+          const cost = Math.ceil(100 + 60 * disasterLoss(GAME.city(p.city)));
+          if (fac(P()).gold < cost) return;
+          fac(P()).gold -= cost;
           changeLoyalty(GAME.city(p.city), 12);
         } },
-        { t: '不予处理', d: '人口 -1，民心 -12', fn: p => { const c = GAME.city(p.city); c.pop = Math.max(1, c.pop - 1); GAME.setCityLoyalty(c, c.loyalty - 12); } },
+        { t: '不予处理', d: '最多损失户口 1 万、民心 12，常平仓可减轻损失', fn: p => { const c = GAME.city(p.city); c.pop = Math.max(1, c.pop - disasterLoss(c)); changeLoyalty(c, -12 * disasterLoss(c)); } },
       ],
     },
     pirates: {
@@ -1001,7 +1004,7 @@ var EVENTS = (function () {
       title: '边报 · 列强接境',
       text: p => `边吏驰报，【${fac(p.from).name}】疆界今与我朝相接。朝廷可遣使修好，亦可先饬近城缮垣。`,
       choices: [
-        { t: '派使者改善关系', d: `好感 +18，八季内互不进攻`, fn: p => GAME.greatPowerBorderOrder(p.from, true) },
+        { t: '派使者改善关系', d: `好感 +18，104 周内互不进攻`, fn: p => GAME.greatPowerBorderOrder(p.from, true) },
         { t: '整顿边防', d: '接境州城城防 +40，好感 −12', fn: p => GAME.greatPowerBorderOrder(p.from, false) },
       ],
     },
@@ -1242,7 +1245,8 @@ var EVENTS = (function () {
     if (!G().newYear || !alive(P())) return;
     DATA.RECOMMEND.forEach(([from, to], pair) => {
       const source = genByName(from), target = genByName(to);
-      if (validRecommendation(source, target) && !GAME.seekingOffer(target) && r() < .25) {
+      if (validRecommendation(source, target) && !GAME.seekingOffer(target) &&
+          r() < .25 + GAME.studySearch(GAME.city(source.status === 'gov' ? source.loc : fac(P()).capital)) + GAME.rankBonus(source).strategy) {
         G().pending.push({ ev: 'historicalRecommend', source: source.id, gen: target.id, pair });
       }
     });
@@ -1251,6 +1255,7 @@ var EVENTS = (function () {
     const source = GAME.gen(p.source), target = GAME.gen(p.gen);
     source.loyalty = GAME.clamp(source.loyalty + (accept ? 5 : -5), 0, 100);
     if (accept) {
+      GAME.addCivilMerit(source, 3, 24);
       GAME.enterService(target);
       GAME.log(`${target.name}由${source.name}荐入本朝，听候差遣。`, 'big');
     }
@@ -2040,9 +2045,9 @@ var EVENTS = (function () {
     recordTerminalEndings();
     if (S.defeat || !alive(p)) return;
     const state = milestoneState(), reached = state.reached;
-    if (!reached.endingRestoration && RESTORATION_CITIES.every(name => byName(name)?.f === p)) reachEnding('endingRestoration');
-    if (!reached.endingHuanglong && (!alive('jin') || ['会宁', '燕京'].every(name => byName(name)?.f === p))) reachEnding('endingHuanglong');
-    if (!reached.endingRetreat && S.year >= 1279 && byName('汴京')?.f !== p) reachEnding('endingRetreat');
+    if (p === 'song' && !reached.endingRestoration && RESTORATION_CITIES.every(name => byName(name)?.f === p)) reachEnding('endingRestoration');
+    if (p === 'song' && !reached.endingHuanglong && (!alive('jin') || ['会宁', '燕京'].every(name => byName(name)?.f === p))) reachEnding('endingHuanglong');
+    if (p === 'song' && !reached.endingRetreat && S.year >= 1279 && byName('汴京')?.f !== p) reachEnding('endingRetreat');
     if (reached.endingProsperity && (reached.endingMaritime || !S.newSeason)) return;
     const cities = GAME.citiesOf(p);
     if (!cities.length) return;
@@ -2088,7 +2093,7 @@ var EVENTS = (function () {
   const ACHIEVEMENTS = [
     ['customUnify', '一统天下', '海内一统；以后开局自创名额 +1', f => f.unify, 100, '武功'],
     ['customNorth', '收复燕云', '占有燕京、大同；以后开局自创名额 +1', f => f.owns.has('燕京') && f.owns.has('大同'), 50, '疆土'],
-    ['customLong', '绝境十年', '绝境开局存续十年；以后开局自创名额 +1', f => f.difficulty === 3 && f.elapsed >= 10 && f.cities > 0, 50, '武功'],
+    ['customLong', '极难十年', '极难开局坚持十年，之后开局可多带一名自创将领', f => f.difficulty === 3 && f.elapsed >= 10 && f.cities > 0, 50, '武功'],
     ['firstWin', '首胜', '取得一场胜利', f => f.wins >= 1, 10, '武功'],
     ['tenWins', '十战奏捷', '取得十场胜利', f => f.wins >= 10, 25, '武功'],
     ['underdog', '以少胜多', '兵力未及敌半而胜十次', f => f.underdogs >= 10, 50, '武功'],
@@ -2478,8 +2483,9 @@ var EVENTS = (function () {
     return g.status === 'dead' && !g.hist ? service?.attributes || [0, 0, 0, 0] : [g.tong, g.wu, g.zhi, g.zheng];
   }
   function generalBio(g) {
+    if (g.bio) return g.bio;
     const stats = biographyStats(g, G()?.flags?.annals?.service?.[g.id]);
-    return ['善整军伍', '勇于锋镝', '长于谋划', '晓于民政'][stats.indexOf(Math.max(...stats))] || '功业尚待史笔';
+    return ['擅长带兵', '擅长近战', '擅长谋划', '擅长处理政务'][stats.indexOf(Math.max(...stats))] || '暂无相关记录';
   }
   function leadingGenerals(book, count) {
     const S = G();
@@ -2510,7 +2516,7 @@ var EVENTS = (function () {
     return leadingGenerals(book, 5).map(({ g, service, wins }) => {
       const [tong, wu, zhi, zheng] = biographyStats(g, service);
       const end = service?.fallen ? '后殁于阵。' : g.status === 'dead' ? '此人已卒。' : '';
-      const text = `${generalBio(g)}，统 ${tong}、武 ${wu}、智 ${zhi}、政 ${zheng}。计胜 ${wins} 阵，本纪记败 ${service?.losses || 0} 阵。${end}`;
+      const text = `${g.bio ? '游戏设定' : '游戏中的特点'}：${generalBio(g)}。统 ${tong}、武 ${wu}、智 ${zhi}、政 ${zheng}。计胜 ${wins} 阵，本纪记败 ${service?.losses || 0} 阵。${end}`;
       return `<p><b>${annalEsc(g.name)}</b>　${annalEsc(text)}</p>`;
     }).join('');
   }
@@ -2566,7 +2572,7 @@ var EVENTS = (function () {
       }
     }
     erShengTurn();
-    historyChoices();
+    if (p === 'song') historyChoices();
     if (S.newYear) mongolMuster();
     // 秦桧
     if (S.flags.qin === 'angry' && S.T >= S.flags.qinTurn && !S.flags.qinDone) {
@@ -2582,7 +2588,7 @@ var EVENTS = (function () {
     if (S.season === 0 && S.newSeason && alive(p)) {
       const cities = GAME.citiesOf(p), academies = cities.filter(c => c.buildings.academy).length;
       if (S.year % 3 === 2) {
-        const max = Math.min(6, 3 + (GAME.hasTech(p, 'kejugaige') ? 1 : 0) + Math.floor(cities.length / 15));
+        const max = Math.min(6, 3 + (GAME.hasTech(p, 'kejugaige') ? 1 : 0) + Math.floor(cities.length / 15)) + Number(academies > 0);
         S.pending.push({ ev: 'keju', options: kejuCandidates(max, academies, cities), max });
       }
       if (S.flags.recommendYear !== S.year) {
@@ -2773,7 +2779,7 @@ var EVENTS = (function () {
     return Object.entries(effects).map(([k, n]) => {
       if (!(k in effectNames) || !Number.isFinite(n)) throw new Error('事件效果有误 ' + k);
       if (k === 'retire') return '这名将领辞去职务并离开朝廷';
-      if (k === 'peace') return '两国息兵' + (alive(p.from) ? GAME.peaceTruce(P(), p.from, { truce: n }) : n) + '季';
+      if (k === 'peace') return '两国停战 ' + GAME.weeks(alive(p.from) ? GAME.peaceTruce(P(), p.from, { truce: n }) : n) + ' 周';
       return effectNames[k] + (n > 0 ? ' +' : ' −') + Math.abs(n);
     }).join('，');
   }
@@ -2977,7 +2983,7 @@ var EVENTS = (function () {
   function situation(id, title, condition, context, text, ...choices) {
     declare({ id, title, group: 'situation', weight: 2.4, condition, context, text, choices });
   }
-  situation('victoryMerit', '捷后论功', '两季内我朝大捷，主将仍效力', () => {
+  situation('victoryMerit', '捷后论功', '最近 26 周内我军战胜，主将仍效力', () => {
     const v = G().flags.lastVictory;
     return recent(v) && playerGeneral(v.gen) && { gen: v.gen };
   }, '捷书既达，{人}先呈阵亡军士之籍，继呈将佐功状。赏格有限，当自何者始？',
@@ -2985,7 +2991,7 @@ var EVENTS = (function () {
   situation('proudRanks', '胜卒争席', '有士气九十以上且主将曾获胜的军团', () =>
     armyWhere(a => a.morale >= 90 && GAME.gen(a.gen)?.wins > 0), '凯旋之卒入市求酒，恃功争坐上席。军正以违令上闻，主将请以新功宽之。',
     ['重申军令', { morale: -6, auth: 3 }], ['给军营送酒，要求将领自律', { gold: -45, loyalty: 5 }]);
-  situation('longInvestment', '围城缺薪', '同一宋城连续受攻已满一季，攻势间隔不逾两季，最近一季仍有攻城', cs =>
+  situation('longInvestment', '围城缺薪', '同一座城受攻约 13 周，且最近 13 周仍有攻城', cs =>
     townWhere(cs, c => c.siegeStart != null && G().T - c.siegeStart >= 1 && recent({t:c.siegeLast},1)),
     '{城}屡受围攻，炊烟渐稀。守臣请发夫输薪，百姓则求开仓就食，省却往来之劳。',
     ['派民夫运柴，继续坚守', { man: -8, wall: 20 }], ['发粮救济，减轻城中劳役', { food: -65, happy: 8 }]);
@@ -2993,11 +2999,20 @@ var EVENTS = (function () {
     townWhere(cs, c => c.recentCapture?.from !== P() && c.recentCapture && G().T - c.recentCapture.t <= 8),
     '{城}初附，诸姓不肯遽出旧户籍，请先明赋役之数。守臣欲择乡老为保，用其言取信。',
     ['延缓征收，核对户籍', { gold: -55, happy: 9 }], ['当天设保，招募乡兵', { man: 12, happy: -4 }]);
-  situation('faminePrice', '米贵闭籴', '国粮不足四十', cs => fac(P()).food < 40 && ownTown(cs),
-    '{城}米廛空闭，里长候于县门求籴。官仓亦乏，可出钱求邻郡粟，亦可暂借富户之积。',
-    ['用府库的钱买米', { gold: -65, food: 100 }], ['向大户借粮', { food: 65, happy: -4 }]);
+  const faminePurchase = { gold: -65, food: 100 };
+  function buyFamineGrain(f, lots = 1) {
+    const F = fac(f);
+    const count = Math.min(Math.floor(lots), Math.floor((F?.gold || 0) / -faminePurchase.gold));
+    if (!F?.alive || F.food >= 40 || !(count > 0)) return false;
+    F.gold += faminePurchase.gold * count;
+    F.food += faminePurchase.food * count;
+    return true;
+  }
+  situation('faminePrice', '粮食短缺', '国库粮食不足 40 石', cs => fac(P()).food < 40 && ownTown(cs),
+    '{城}粮铺缺货，官仓也快空了。可以出钱向附近州县买粮，也可以向本地大户借粮。',
+    ['用府库的钱买米', faminePurchase], ['向大户借粮', { food: 65, happy: -4 }]);
   situation('emptyVault', '府藏见底', '府钱不足六十', cs => fac(P()).gold < 60 && ownTown(cs),
-    '度支展出库簿，常费将无所出。{城}商户愿预输一季课钱，条件是放宽牙税；亦可移卖仓粟。',
+    '度支展出库簿，常费将无所出。{城}商户愿预输约 13 周的商税，条件是放宽牙税；亦可移卖仓粟。',
     ['从仓库取粮平价出售', { food: -65, gold: 75 }], ['向商人预借税款，允许议价', { gold: 85, auth: -3 }]);
   situation('arrears', '戍卒索饷', '国库亏空且有士气不足七十的军团', () =>
     fac(P()).gold < 0 && armyWhere(a => a.morale < 70), '戍卒持券问饷，军吏恐聚而生怨。权给口粮可以济急，亦可令不堪久戍者归田。',
@@ -3023,7 +3038,7 @@ var EVENTS = (function () {
   situation('guestTraders', '番商寄帑', '本港已有海贸航线', cs => townWhere(cs, c => c.port && c.trade.length),
     '{城}番商借民仓寄货，雨侵香药，主客相讼。市舶吏请立官仓收直，亦可令客商自行具保。',
     ['设立仓库，由官府保管钥匙', { gold: -45, happy: 7 }], ['准许商人保管货物，按约收费', { gold: 55, happy: -3 }]);
-  situation('finishedLearning', '新法颁行', '一季内刚完成一项研究', cs => recent(G().flags.lastStudy,1) && { ...ownTown(cs), tech: G().flags.lastStudy.id },
+  situation('finishedLearning', '新法颁行', '最近 13 周内完成研究', cs => recent(G().flags.lastStudy,1) && { ...ownTown(cs), tech: G().flags.lastStudy.id },
     '格物新得「{学}」，{城}工师请领官样传习。学宫却言成书未校，恐各地所传异同。',
     ['先由官府给出样式', { gold: -40, happy: 6 }], ['交给书局校订', { food: -35, sci: 55 }]);
   situation('siteRumour', '道旁旧迹', '我朝已探明尚未踏访的奇遇', cs => {
@@ -3050,7 +3065,7 @@ var EVENTS = (function () {
     ['买药并请医生到各坊看诊', { gold: -55, happy: 8 }], ['按户籍发放口粮', { food: -45, happy: 5 }]);
   situation('goodHarvest', '谷贱伤农', '秋季且国粮超过四百', cs => G().season === 2 && fac(P()).food > 400 && ownTown(cs),
     '{城}谷熟，场上新粟堆积，商贩所给不偿耕本。常平吏请籴入，度支却欲以余粮济军。',
-    ['提高粮食收购价', { gold: -65, food: 90, happy: 3 }], ['发本地粮食作军粮，减少本季运输费用', { food: -65, gold: 65 }]);
+    ['提高粮食收购价', { gold: -65, food: 90, happy: 3 }], ['发本地粮食作军粮，减少近期运输开支', { food: -65, gold: 65 }]);
   situation('shortGarrison', '守籍多虚', '本城守军不足三营', cs => townWhere(cs,c => c.garrison.length < 3),
     '{城}更卒轮值，城楼多缺守者。有司请拨人实伍，或先缮城门，聚守卒于要处。',
     ['拨出丁口补充守军', { man: -10, inf: 1 }], ['雇工匠修城门', { gold: -40, wall: 15 }]);
@@ -3194,7 +3209,7 @@ var EVENTS = (function () {
     ['补贴迁移窑场的费用', { gold: -40, happy: 6 }], ['保留砖窑，取砖修城', { wall: 15, happy: -3 }]);
   local('stonesMeasure','市易','市石有轻重','{城}米市大小二斛并用，斗户各持旧例。官可置样斛受众验，亦可免牙钱，令行户自校。',
     ['铸造官方样品，解决争议', { gold: -30, auth: 2 }], ['免经纪费，请同行共同校验', { gold: -20, happy: 5 }]);
-  local('badDye','市易','染帛褪色','{城}染户售帛，遇雨色落，客商执券索偿。行老愿代保，条件是给一季公染之役。',
+  local('badDye','市易','染帛褪色','{城}染户售帛，遇雨色落，客商执券索偿。行老愿代保，条件是把未来 13 周的官府染布活交给他们。',
     ['交行业领头人统一染制，要求赔偿客户', { gold: 35, auth: -1 }], ['由官府试染并记录做法', { gold: -35, sci: 45 }]);
   local('fishLease','市易','鱼陂之租','{城}废陂畜水成鱼，贫户久来以网取食。富家请承其租，言岁可输钱。',
     ['允许交租捕鱼，限制下网时段', { gold: 50, happy: -3 }], ['留给贫户使用，请他们维护河岸', { food: 30, happy: 3 }]);
@@ -3373,7 +3388,7 @@ var EVENTS = (function () {
     GAME.emit('change');
   }
   // 自动处理（无人值守/AI）
-  return { presentable, takeLevelBatch, settleLevels, initSchedule, isDecision, offer, offerFormerOfficial, historicalRecommendations, registry, turn, onBattle, annals, generalBio, initAchievements, achievements, customSlots, customSlotHonors, finalScore, settlementScore, settlementChronicle, scoreRating, view, resolve, peaceTerms, DEFS, spawnArmy,
+  return { buyFamineGrain, presentable, takeLevelBatch, settleLevels, initSchedule, isDecision, offer, offerFormerOfficial, historicalRecommendations, registry, turn, onBattle, annals, generalBio, initAchievements, achievements, customSlots, customSlotHonors, finalScore, settlementScore, settlementChronicle, scoreRating, view, resolve, peaceTerms, DEFS, spawnArmy,
     initErSheng, validErSheng, erShengPeace, erShengReach, erShengRansomTerms, erShengRansomText, ransomErSheng };
 })();
 if (typeof module !== 'undefined') module.exports = EVENTS;

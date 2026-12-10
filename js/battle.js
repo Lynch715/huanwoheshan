@@ -35,13 +35,13 @@ var TACTIC = (function () {
       AUDIO.play('paper'); root.classList.add('hidden'); root.innerHTML = '';
     }
   }
-  function unitName(f, t) { return DATA.CULTURE_UNIT_NAME[GAME.fac(f).culture]?.[t] || U[t].name; }
+  function unitName(f, t) { return GAME.unitLabel(f, t); }
   function seal(f) { const F = GAME.fac(f); return `<span class="seal sm" style="background:${F.color}">${F.seal}</span>`; }
   function winProb(r) { return GAME.winChance(r); }
   function fieldRulesHTML() {
     return '<li>一方兵力低于战前的 28%、士气低于 12，或同时丢失主将和副将的将旗时，就会溃败。只有主将时，单丢将旗不会导致溃败。</li>' +
-      '<li>攻城时，同一个攻方营必须连续两个回合结束时都占着府衙，而且这两次府衙相邻格都没有敌营，才能靠占领府衙破城。</li>' +
-      '<li>野战最多 20 回合，攻城最多 24 回合。攻方开战时缺粮，战斗最多 12 回合。辎重被焚也会缩短战斗期限。到期后，守方保住还未攻破的城池，野战双方各自收兵。</li>';
+      '<li>攻城时，同一个攻方营必须连续两轮结束时都占着府衙，而且这两次府衙相邻格都没有敌营，才能靠占领府衙破城。</li>' +
+      '<li>野战最多 20 轮，攻城最多 24 轮。攻方开战时缺粮，战斗最多 12 轮。辎重被焚也会缩短战斗期限。到期后，守方保住还未攻破的城池，野战双方各自收兵。</li>';
   }
   function commandNotes(side) {
     const g = GAME.gen(side.gen), d = GAME.gen(side.deputy);
@@ -164,9 +164,9 @@ var TACTIC = (function () {
       const fmt = n => n >= 10000 ? (n / 10000).toFixed(1) + '万' : Math.round(n);
       const side = (title, gg, f, units, extra) => `<div class="tside">${gg ? PORTRAIT.img(gg, 64) : seal(f)}<div><b style="font-size:18px">${esc(title)}</b><br>${gg ? `${gg.name}　统${gg.tong} 武${gg.wu} 智${gg.zhi}` : '无主将'}${gg && GAME.skillList(gg).length ? '<br><span class="skill">' + GAME.skillList(gg).map(k => '【' + k + '】').join('') + '</span>' : ''}<br>${unitsHTML(units, f)}<br><span class="note">${extra}</span></div></div>`;
       const h = `<div class="tac-body"><h1>战前军议</h1>
-        <div class="tvs">${side(GAME.armyName(a), g, a.f, a.units, `兵 ${fmt(GAME.sumStr(a.units))}　士气 ${Math.round(a.morale)}`)}
+        <div class="tvs">${side(GAME.armyName(a), g, a.f, a.units, `兵 ${fmt(GAME.sumStr(a.units, a.f))}　士气 ${Math.round(a.morale)}`)}
         <div class="vsx">战</div>
-        ${side(B.defArmy ? GAME.armyName(B.defArmy) : c.name + '守军', eg, B.defF, B.D.units, `兵 ${fmt(GAME.sumStr(B.D.units))}　士气 ${Math.round(B.D.morale)}${c ? '　城防 ' + Math.round(c.wall) : ''}`)}</div>
+        ${side(B.defArmy ? GAME.armyName(B.defArmy) : c.name + '守军', eg, B.defF, B.D.units, `兵 ${fmt(GAME.sumStr(B.D.units, B.D.f))}　士气 ${Math.round(B.D.morale)}${c ? '　城防 ' + Math.round(c.wall) : ''}`)}</div>
         <div class="note" style="text-align:center">战场 · ${GEO.passAt(tile)?.name || terr.name}${GEO.river[tile] ? ' · 临河' : ''}${c ? '　攻城战' : ''}${B.water ? '　水战' : ''}${commandNotes(B.A)}${commandNotes(B.D)}</div>
         ${B.fortMult > 1 ? '<div class="note" style="text-align:center">守方 · 筑垒 +10%</div>' : ''}
         <div class="odds"><span>胜算</span><div class="obar"><i style="width:${Math.round(pExp * 100)}%"></i></div><b>${Math.round(pExp * 100)}%</b></div>
@@ -217,10 +217,10 @@ var TACTIC = (function () {
     };
     if (!options.length) { open([]); return; }
     const panel = overlay(`<div class="field-sheet tac-body"><h1>飞符调援</h1>
-      <p class="note">可调两军。奉召者本回合止行，战罢仍归原处。</p>
+      <p class="note">可调两军。援军本周停止行军，战后返回原处。</p>
       <fieldset aria-label="援军">${options.map(o => `<label class="field-recruit"><input type="checkbox" value="${o.id}">
         <b>${esc(GAME.armyName(o))}</b><span class="chip">第 ${GEO.dist(o.tile, tile) === 1 ? 3 : 5} 回入阵</span>
-        <span>兵 ${GAME.sumStr(o.units)}</span></label>`).join('')}</fieldset>
+        <span>兵 ${GAME.sumStr(o.units, o.f)}</span></label>`).join('')}</fieldset>
       <div class="disabled-why" id="field-call-limit" hidden>援军以两军为限</div>
       <div class="sheet-primary"><button class="btn red" id="field-call">赴战布阵</button></div></div>`);
     panel.classList.add('field-muster');
@@ -269,7 +269,7 @@ var TACTIC = (function () {
         <div class="field-fight field-commands" hidden>
           <button class="btn" id="field-orders" type="button">计 <small id="field-points"></small></button>
           <button class="btn" id="field-next" type="button">下一营</button>
-          <button class="btn red" id="tend" type="button">结束本回合 <span></span></button>
+          <button class="btn red" id="tend" type="button">结束本轮 <span></span></button>
         </div>
         <small class="disabled-reason" id="field-wait-reason" hidden></small>
       </div>
@@ -935,8 +935,8 @@ var TACTIC = (function () {
       if (action === 'auto' || action === 'retreat') confirmCommand(action);
       else if (action === 'log') showLog();
       else if (action === 'help') openSheet('战场说明', '<p>先选中我方一营，再点能到达的格子行军。点敌营可查看预计折损，再点一次即可出击。</p>' +
-        '<p>还有营待命时，请在三秒内按两次「结束本回合」。</p>' +
-        '<p>按 Enter 结束本回合，按 Tab 选下一营，按 Esc 取消选择。按 Z 撤回所选营上一次符合撤回条件的行军令。布阵时按 1 到 5 可换阵。敌军行动时，可按空格或点战场快进。</p>' +
+        '<p>还有营待命时，请在三秒内按两次「结束本轮」。</p>' +
+        '<p>按 Enter 结束本轮，按 Tab 选下一营，按 Esc 取消选择。按 Z 撤回所选营上一次符合撤回条件的行军令。布阵时按 1 到 5 可换阵。敌军行动时，可按空格或点战场快进。</p>' +
         '<ul>' + fieldRulesHTML() + '</ul>');
       else {
         if (action === 'grid') gridLines = UI.fieldGrid(!gridLines);
@@ -1087,7 +1087,7 @@ var TACTIC = (function () {
         else button.removeAttribute('aria-describedby');
       }
       end.classList.toggle('field-all-issued', ready && count === 0);
-      end.firstChild.nodeValue = endConfirm && count ? '尚有 ' + count + ' 营未动，再点结束 ' : '结束本回合 ';
+      end.firstChild.nodeValue = endConfirm && count ? '尚有 ' + count + ' 营未动，再点结束 ' : '结束本轮 ';
       end.querySelector('span').textContent = endConfirm || !count ? '' : count;
       const order = st.orders[me];
       $('#field-points').textContent = order.points + '/' + order.max;
@@ -1529,9 +1529,9 @@ var TACTIC = (function () {
       const side = (title, gg, f, units, extra) => `<div class="tside">${gg ? PORTRAIT.img(gg, 64) : seal(f)}<div><b style="font-size:18px">${esc(title)}</b><br>${gg ? `${gg.name}　统${gg.tong} 武${gg.wu} 智${gg.zhi}` : '无主将'}${gg && GAME.skillList(gg).length ? '<br><span class="skill">' + GAME.skillList(gg).map(k => '【' + k + '】').join('') + '</span>' : ''}<br>${unitsHTML(units, f)}<br><span class="note">${extra}</span></div></div>`;
       const h = `<div class="tac-body"><h1 style="color:#8e2a20">敌军来犯</h1>
         <div class="story" style="text-align:center">${seal(a.f)} ${esc(GAME.fac(a.f).name)}${esc(GAME.armyName(a))}进逼${c ? '【' + esc(c.name) + '】' : '我军营垒'}，${g ? esc(g.name) + '请示方略' : '守军待命'}。</div>
-        <div class="tvs">${side(defName, g, B.defF, B.D.units, `兵 ${fmt(GAME.sumStr(B.D.units))}　士气 ${Math.round(B.D.morale)}${c ? '　城防 ' + Math.round(c.wall) : ''}`)}
+        <div class="tvs">${side(defName, g, B.defF, B.D.units, `兵 ${fmt(GAME.sumStr(B.D.units, B.D.f))}　士气 ${Math.round(B.D.morale)}${c ? '　城防 ' + Math.round(c.wall) : ''}`)}
         <div class="vsx">守</div>
-        ${side(GAME.armyName(a), eg, a.f, a.units, `兵 ${fmt(GAME.sumStr(a.units))}　士气 ${Math.round(a.morale)}`)}</div>
+        ${side(GAME.armyName(a), eg, a.f, a.units, `兵 ${fmt(GAME.sumStr(a.units, a.f))}　士气 ${Math.round(a.morale)}`)}</div>
         <div class="note" style="text-align:center">战场 · ${GEO.passAt(tile)?.name || terr.name}${GEO.river[tile] ? ' · 临河' : ''}${c ? '　守城战' : ''}${B.water ? '　水战' : ''}${commandNotes(B.D)}${commandNotes(B.A)}</div>
         ${B.fortMult > 1 ? '<div class="note" style="text-align:center">我军 · 筑垒 +10%</div>' : ''}
         <div class="odds"><span>守住</span><div class="obar"><i style="width:${Math.round(pExp * 100)}%"></i></div><b>${Math.round(pExp * 100)}%</b></div>
@@ -1543,7 +1543,7 @@ var TACTIC = (function () {
         <div class="choices tac-actions">
           ${canManual ? `<button class="btn choice red" data-go="manual">${plan ? '施' + plan.name + '，' : ''}亲自${c ? '守城' : '迎战'}<small>在六角战场指挥各营，由敌军先行动</small></button>` : ''}
           <button class="btn choice${canManual ? '' : ' red'}" data-go="auto">${plan ? '施' + plan.name + '，' : ''}交由守将<small>立即自动结算</small></button>
-          ${left > 0 ? `<button class="btn choice" data-go="all">本回合剩下的 ${left + 1} 场战斗全部交由守将<small>跳过其余防守选择</small></button>` : ''}
+          ${left > 0 ? `<button class="btn choice" data-go="all">本周剩下的 ${left + 1} 场战斗全部交由守将<small>跳过其余防守选择</small></button>` : ''}
         </div>`;
       const el = overlay(h);
       el.onclick = e => {

@@ -30,7 +30,8 @@ var COURT = (function () {
   const LOYAL = ['岳飞', '韩世忠', '岳云', '张宪', '岳雷', '文天祥', '陆秀夫', '张世杰', '孟珙', '余玠', '王坚', '张珏', '辛弃疾', '虞允文', '李庭芝', '刘锜', '姜才'];
   const AMB = { '秦桧': 95, '韩侂胄': 82, '史弥远': 88, '贾似道': 92, '张俊': 60, '吴曦': 90, '刘整': 70, '吕文焕': 55, '范文虎': 65 };
   const STANCE_NAME = { war: '主战', peace: '主和', mid: '中立' };
-  const serving = g => g?.f === P() && ['idle', 'army', 'gov', 'court'].includes(g.status);
+  const servingStatus = g => !!g && ['idle', 'army', 'gov', 'court'].includes(g.status);
+  const serving = g => servingStatus(g) && g.f === P();
   const regent = { id: -21, name: '谢道清', title: '寿和太后', birth: 1210, female: true, f: 'song', art: 'emperor_谢道清', zhi: 81, zheng: 86, tong: 40, wu: 30 };
   const ER_SHENG = {
     qin: { id: -22, name: '赵桓', title: '钦宗', birth: 1100, f: 'song', art: 'emperor_赵桓', zheng: 60, wu: 30 },
@@ -68,6 +69,15 @@ var COURT = (function () {
   }
   function emperor() {
     const s = S(); const c = s.court;
+    if (P() === 'liuqiu') {
+      const ruler = s.generals.find(g => g.name === DATA.LIUQIU.ruler);
+      if (!c.islandRuler || s.year >= c.islandRuler.end) {
+        c.islandRuler = !c.islandRuler ? { ...ruler, title: '流求国王', start: 1140, end: 1170, lean: 0, note: ruler.bio } :
+          { name: GAME.pick(['欢斯安', '欢斯宁', '欢斯明']), title: '流求国王', birth: s.year - 28,
+            start: s.year, end: s.year + 30, lean: 0, note: '流求国王负责海岛防务和港口事务。' };
+      }
+      return c.islandRuler;
+    }
     if (c.emp < EMPERORS.length) return EMPERORS[c.emp];
     if (!c.genEmp && s.year >= gong.start && s.year < gong.end) return gong;
     if (!c.genEmp) c.genEmp = { name: '赵' + GAME.pick(['昕', '昶', '昱', '昉', '晟', '暄', '曜', '曦']), title: '宋' + GAME.pick(['世宗', '显宗', '睿宗', '宪宗', '昭宗', '宣宗']), birth: s.year - 22, start: s.year, end: s.year + 25 + Math.floor(rnd() * 15), lean: Math.round(rnd() * 60 - 25), note: LATE_REIGN_NOTE };
@@ -111,7 +121,7 @@ var COURT = (function () {
     return Math.max(0, (officeScore(O, g) - 45) / 220) * civil;
   }
   function officeScore(o, g) { return o.stat === 'trade' ? (g.zhi + g.zheng) / 2 : g[o.stat]; }
-  function regency() { return S().year >= 1264 && S().year <= 1276 ? regent : null; }
+  function regency() { return P() === 'song' && S().year >= 1264 && S().year <= 1276 ? regent : null; }
 
   // ---------- 廷议 ----------
   // motion: 'war' | 'peace'
@@ -126,7 +136,7 @@ var COURT = (function () {
     return out;
   }
   const PLANS = {
-    war: { name: '整饬边备', description: '沿此国边境办军粮，军粮多支一成。粮道畅通且仓中有粮时，军团每季另回士气 3' },
+    war: { name: '整饬边备', description: '加强这段边境的补给，军粮多用 10%。供应充足时，军团每周多恢复约 0.23 点士气' },
     peace: { name: '遣使求和', description: '派使者谈判，对方的议和意愿 +12' },
   };
   const PLAN_SEASONS = 4;
@@ -207,32 +217,42 @@ var COURT = (function () {
     c.lean = Math.max(-100, Math.min(100, c.lean));
     if (res.policy && (res.pass || forced) && GAME.fac(res.target)?.alive) {
       c.plan = { motion: res.motion, target: res.target, until: S().T + PLAN_SEASONS };
-      GAME.log(`朝廷议定${PLANS[res.motion].name}，，针对【${GAME.fac(res.target).name}】执行 ${PLAN_SEASONS} 季。`, 'dip');
+      GAME.log(`朝廷决定对${GAME.fac(res.target).name}执行「${PLANS[res.motion].name}」，为期 ${GAME.weeks(PLAN_SEASONS)} 周。`, 'dip');
     }
     return res.pass || forced;
   }
 
-  function rankTerms(g) {
-    if (!serving(g)) return null;
+  function rankTerms(g, automated = false) {
+    if (automated ? !servingStatus(g) || !GAME.fac(g.f)?.alive || GAME.fac(g.f).rebel : !serving(g)) return null;
+    const F = GAME.fac(g.f), player = g.f === P();
+    const authority = player ? S().court.auth : Math.min(75, 45 + GAME.citiesOf(g.f).length + S().difficulty * 3);
     const rank = (g.rank || 0) + 1, title = DATA.RANKS[rank];
     if (!title) return null;
-    const requirements = `需 ${title.lv} 级、${title.wins} 胜、权威 ${title.auth}、钱 ${title.cost} 贯`;
-    const full = title.limit && S().generals.filter(o => o.f === P() && o.rank === rank &&
+    const identity = GAME.rankIdentity(g), scholar = identity === 'civil';
+    const merit = scholar ? Math.floor((g.civilMerit || 0) + 1e-8) : g.wins || 0;
+    const label = scholar ? '文臣功绩' : '主将胜场';
+    const requirements = `需要 ${title.lv} 级、${label} ${title.wins}、权威 ${title.auth}、钱 ${title.cost} 贯`;
+    const full = title.limit && S().generals.filter(o => o.f === g.f && o.rank === rank &&
       o.status !== 'dead' && o.status !== 'gone').length >= title.limit;
-    const qualified = (g.lv || 1) >= title.lv && (g.wins || 0) >= title.wins &&
-      S().court.auth >= title.auth && GAME.fac(P()).gold >= title.cost;
-    const reason = full ? '郡王二席已满。' : qualified ? null : requirements + '。';
-    return { ...title, rank, reason, requirements, loyalty: 10 + 5 * rank };
+    const missing = [];
+    if (g.busy) missing.push('正在外出办事');
+    if ((g.lv || 1) < title.lv) missing.push(`当前 ${g.lv || 1} 级，需要 ${title.lv} 级`);
+    if (merit < title.wins) missing.push(`${label} ${merit}/${title.wins}`);
+    if (authority < title.auth) missing.push(`权威还差 ${Math.ceil(title.auth - authority)}`);
+    if (F.gold < title.cost) missing.push(`钱还差 ${Math.ceil(title.cost - F.gold)} 贯`);
+    const effect = scholar ? '每级增加政务和税收加成、民心目标及谋略' : '每级增加指挥战力和每周士气';
+    return { ...title, rank, identity, reason: full ? '郡王二席已满。' : missing.join('，') || null, requirements, scholar, merit, label, effect, loyalty: 10 + 5 * rank };
   }
-  function grantRank(g) {
-    const terms = rankTerms(g);
+  function grantRank(g, automated = false) {
+    const terms = rankTerms(g, automated);
     if (!terms || terms.reason) return { ok: false, msg: terms?.reason || '此人已不可晋爵。' };
     ensure(g);
-    GAME.fac(P()).gold -= terms.cost;
+    GAME.fac(g.f).gold -= terms.cost;
     g.rank = terms.rank;
+    g.rankIdentity = terms.identity;
     g.loyalty = Math.min(100, g.loyalty + terms.loyalty);
-    const msg = `晋封${g.name}为${terms.name}。`;
-    GAME.log(msg, 'big');
+    const msg = `授予${g.name}${terms.name}爵位。`;
+    if (g.f === P()) GAME.log(msg, 'big');
     return { ok: true, msg };
   }
   function powerBase(id) {
@@ -241,7 +261,7 @@ var COURT = (function () {
     const seat = GAME.city(GAME.fac(P()).capital);
     if (!seat) return null;
     const armies = S().armies.filter(a => a.f === P() && a.gen === id);
-    const troops = armies.reduce((sum, a) => sum + GAME.sumStr(a.units), 0);
+    const troops = armies.reduce((sum, a) => sum + GAME.sumStr(a.units, a.f), 0);
     if (troops <= rules.troops + (g.powerGuard || 0) || !armies.some(a => GEO.dist(a.tile, seat.tile) > rules.distance)) return null;
     return { g, armies, troops };
   }
@@ -293,7 +313,7 @@ var COURT = (function () {
     const c = s.court, e = GAME.E();
     // 皇帝更替
     const emp = emperor();
-    if (s.year >= emp.end) {
+    if (P() === 'song' && s.year >= emp.end) {
       const old = emp;
       if (c.emp < EMPERORS.length) c.emp++; else c.genEmp = null;
       const nw = emperor();
@@ -301,11 +321,16 @@ var COURT = (function () {
       if (!EVENTS.offer({ ev: 'court_newemp', old: old.title, name: nw.title, nm: nw.name, note: nw.note }, 'succession')) GAME.log(nw.title + '即位，百司奉诏如常。', 'big');
     }
     // 度宗朝以太后在朝；恭帝即位后始垂帘听政。
-    if (!c.regency && s.year >= 1274 && s.year <= 1276) {
+    if (P() === 'song' && !c.regency && s.year >= 1274 && s.year <= 1276) {
       c.regency = true;
       s.pending.push({ ev: 'info', title: '寿和太后听政', text: '度宗晏驾，恭帝践阼。寿和太后谢道清垂帘听政，与群臣共议社稷。' });
     }
     if (c.regency && s.year > 1276) c.regency = false;
+    for (const g of OFFICES.map(o => holder(o.id)).filter(GAME.civil)) {
+      const seat = GAME.city(GAME.fac(P()).capital);
+      const amount = 36 * e;
+      GAME.addCivilMerit(g, amount / 12, amount * (1 + (seat ? GAME.bldFx(seat).training || 0 : 0)));
+    }
     // 朝议倾向随时议与群臣立场变化
     let st = 0, n = 0;
     for (const k in c.offices) { const g = GAME.gen(c.offices[k]); if (g) { ensure(g); st += g.stance === 'war' ? 1 : g.stance === 'peace' ? -1 : 0; n++; } }
