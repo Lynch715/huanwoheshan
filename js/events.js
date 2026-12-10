@@ -69,9 +69,9 @@ var EVENTS = (function () {
     if (!GAME.mongolCampaign('mongol')) return;
     const F = fac('mongol'), seats = GAME.citiesOf('mongol');
     if (!seats.length) return;
-    const east = DATA.MONGOL_RISE.opponents.slice().reverse().find(alive);
+    const east = DATA.MONGOL_RISE.opponents.slice().reverse().find(f => alive(f) && !GAME.pact('mongol', f, 'iron'));
     const west = ['xiliao', 'khwarazm', F.mongolWestRival, westernSuccessor()].find(f => alive(f) && !GAME.allied('mongol', f));
-    const south = G().year >= DATA.MONGOL_RISE.songWarYear && alive('song') &&
+    const south = G().year >= DATA.MONGOL_RISE.songWarYear && alive('song') && !GAME.pact('mongol', 'song', 'iron') &&
       GAME.totalPower('song') > GAME.totalPower('jin') && r() < 0.30;
     const openWest = G().year >= 1211 && east === 'jin' && GAME.citiesOf('jin').length <= 3;
     const target = (openWest && west) || east || (south ? 'song' : west);
@@ -847,20 +847,31 @@ var EVENTS = (function () {
       title: '盟邦求援',
       text: p => `盟国【${fac(p.ally).name}】遭【${fac(p.enemy).name}】攻伐，遣使求援。`,
       choices: [
-        { t: '依约出兵', d: '向对方的敌国宣战，盟好 +20', fn: p => { GAME.declareWar(P(), p.enemy, false, true); GAME.getRel(P(), p.ally).op += 20; } },
-        { t: '婉拒出兵', d: '盟约解除，好感大降', fn: p => { const rr = GAME.getRel(P(), p.ally); rr.ally = false; rr.op -= 35; } },
+        { t: '依约出兵', d: '向对方的敌国宣战，盟好 +20', fn: p => {
+          const alreadyAtWar = GAME.atWar(P(), p.enemy);
+          GAME.declareWar(P(), p.enemy, false, true);
+          if (GAME.atWar(P(), p.enemy)) {
+            const r = GAME.getRel(P(), p.ally);
+            r.op = Math.min(100, r.op + 20);
+            if (!alreadyAtWar && GAME.allied(P(), p.ally) && GAME.atWar(p.ally, p.enemy)) GAME.recordPactAid(P(), p.ally);
+          }
+        } },
+        { t: '婉拒出兵', d: '盟约解除，好感大降', fn: p => { const rr = GAME.getRel(P(), p.ally); rr.ally = false; rr.op -= 35; rr.cooperationDays = 0; } },
       ],
     },
     defenseCall: {
-      title: '共守之约',
-      text: p => `【${fac(p.ally).name}】遭【${fac(p.enemy).name}】攻伐，遣使来请践约。`,
+      title: p => p.iron ? '长期盟友求援' : '共守之约',
+      text: p => p.iron ? `${fac(p.ally).name}受到${fac(p.enemy).name}进攻，请我方按长期盟约参战。` :
+        `【${fac(p.ally).name}】遭【${fac(p.enemy).name}】攻伐，遣使来请践约。`,
       choices: p => {
-        const { reason, breach } = GAME.defenseObligation(P(), p.enemy);
+        const { reason, breach } = GAME.defenseObligation(P(), p.enemy, p.iron);
+        const name = p.iron ? '长期盟约' : '共守约';
         return [
-          { t: '依约出兵', d: `向${fac(p.enemy).name}宣战，盟好 +20${reason ? '。' + reason + '在先，暂不可出兵。' + breach : ''}`,
+          { t: '依约出兵', d: `向${fac(p.enemy).name}宣战，好感 +20${reason ? '。' + reason + '在先，暂不可出兵。' + breach : ''}`,
             disabled: !!reason, fn: () => GAME.answerDefense(p, true) },
-          reason ? { t: '优先遵守已经签订的条约', d: '共守约继续有效', fn: () => GAME.answerDefense(p, false) } :
-            { t: '拒绝出兵', d: '共守约解除，盟好 −35，记为背约', fn: () => GAME.answerDefense(p, false) },
+          reason ? { t: '优先遵守已经签订的条约', d: name + '继续有效', fn: () => GAME.answerDefense(p, false) } :
+            { t: '拒绝出兵', d: p.iron ? '长期盟约解除，好感 −50，记为违约' : '共守约解除，盟好 −35，记为背约',
+              fn: () => GAME.answerDefense(p, false) },
         ];
       },
     },
@@ -1289,7 +1300,7 @@ var EVENTS = (function () {
       worldLog('马格里布的穆瓦希德派推翻穆拉比特王朝，新的柏柏尔帝国兴起。', ['almoravid']);
     } },
     { y: 1150, s: 1, fn: () => {
-      if (!alive('ghor')) return;
+      if (!alive('ghor') || GAME.pact('ghor', 'ghazni', 'iron')) return;
       const cap = GAME.city(fac('ghor').capital);
       spawnArmy('ghor', cap.tile, ['cav', 'cav', 'hcav', 'inf', 'inf', 'bow'], '阿拉丁·侯赛因');
       if (alive('ghazni')) GAME.declareWar('ghor', 'ghazni', true);
@@ -3000,10 +3011,10 @@ var EVENTS = (function () {
     '{城}初附，诸姓不肯遽出旧户籍，请先明赋役之数。守臣欲择乡老为保，用其言取信。',
     ['延缓征收，核对户籍', { gold: -55, happy: 9 }], ['当天设保，招募乡兵', { man: 12, happy: -4 }]);
   const faminePurchase = { gold: -65, food: 100 };
-  function buyFamineGrain(f, lots = 1) {
+  function buyFamineGrain(f, lots = 1, { target = 40, reserve = 0 } = {}) {
     const F = fac(f);
-    const count = Math.min(Math.floor(lots), Math.floor((F?.gold || 0) / -faminePurchase.gold));
-    if (!F?.alive || F.food >= 40 || !(count > 0)) return false;
+    const count = Math.min(Math.floor(lots), Math.floor(((F?.gold || 0) - reserve) / -faminePurchase.gold));
+    if (!F?.alive || F.food >= target || !(count > 0)) return false;
     F.gold += faminePurchase.gold * count;
     F.food += faminePurchase.food * count;
     return true;

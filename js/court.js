@@ -76,6 +76,7 @@ var COURT = (function () {
           { name: GAME.pick(['欢斯安', '欢斯宁', '欢斯明']), title: '流求国王', birth: s.year - 28,
             start: s.year, end: s.year + 30, lean: 0, note: '流求国王负责海岛防务和港口事务。' };
       }
+      if (ruler && c.islandRuler.name === ruler.name && c.islandRuler.birth === ruler.birth) c.islandRuler.art ??= ruler.art;
       return c.islandRuler;
     }
     if (c.emp < EMPERORS.length) return EMPERORS[c.emp];

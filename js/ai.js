@@ -10,6 +10,8 @@ var AI = (function () {
   const AI_WAR_MIN = 4;        // 电脑之间开战至少一年后才议和
   const MARCHES_PER_SEASON = 2;
   const AI_ASSAULT = 0.8;      // 攻电脑城池时，军力达到城防的倍数即敢攻（原 0.9）
+  const REGIONAL_START_WEEK = 104;
+  const elapsedWeeks = () => Math.floor(Math.round(S().T * 90) / 7);
 
   function turn(f, marches) {
     const F = GAME.fac(f);
@@ -31,15 +33,180 @@ var AI = (function () {
       }
       return;
     }
-    const enemies = enemiesOf(f);
+    let enemies = enemiesOf(f);
     if (!F.rebel) manageGrain(F, cities, enemies);
+    const regional = regionalTurn(F, cities, enemies);
+    if (regional?.opened) enemies = enemiesOf(f);
     research(f);
-    maintainUnits(F);
-    if (f === S().player) dismissForDebt(F, cities, enemies);
-    economy(f, cities, enemies, roster);
-    if (f !== S().player && !F.rebel && typeof COURT !== 'undefined') awardRanks(F, roster);
-    const declared = f !== 'rebel' && diplomacy(f, enemies);
-    military(f, cities, declared ? enemiesOf(f) : enemies, roster, marches);
+    const preparing = regional && regionalPrepare(F, cities, enemies, roster, regional.plan);
+    if (!preparing) {
+      maintainUnits(F);
+      if (f === S().player) dismissForDebt(F, cities, enemies);
+      economy(f, cities, enemies, roster);
+      if (f !== S().player && !F.rebel && typeof COURT !== 'undefined') awardRanks(F, roster);
+    }
+    const declared = f !== 'rebel' && (opportunisticBreach(F, cities, enemies) || diplomacy(f, enemies));
+    military(f, cities, declared ? enemiesOf(f) : enemies, roster, marches, regional?.plan);
+  }
+
+  function regionalArea(c) {
+    const [lon, lat] = GEO.lonlatOf(GEO.colOf(c.tile), GEO.rowOf(c.tile));
+    if (lon < 24 && lat >= 39) return 'westEurope';
+    if (lon < 54 && lat >= 40) return 'eastEurope';
+    if (lon < 28) return 'mediterranean';
+    if (lon < 67) return 'westAsia';
+    if (lon < 93) return lat >= 33 ? 'centralAsia' : 'southAsia';
+    return lat < 29 && lon < 120 ? 'southeastAsia' : 'eastAsia';
+  }
+
+  function regionalLeaders(week) {
+    const s = S(), period = [16, 13, 10, 8][s.difficulty];
+    if (s.flags.regionalLeaders?.until > week) return s.flags.regionalLeaders.ids;
+    const groups = new Map(), field = {};
+    for (const a of s.armies) if (a.frontier == null && a.morale >= 45) field[a.f] = (field[a.f] || 0) + GAME.sumStr(a.units);
+    for (const F of Object.values(s.factions)) {
+      const f = F.id;
+      if (!F.alive || F.rebel || f === s.player || f === 'liuqiu' || GAME.greatPowerPhase(f) || GAME.mongolCampaign(f) ||
+          GAME.atWar(f, s.player)) continue;
+      const cities = GAME.citiesOf(f), capital = GAME.city(F.capital);
+      if (!capital || capital.f !== f || cities.length < 4 || (field[f] || 0) < 2000 ||
+          F.food < 35 || foodBudgetTight(F) && F.gold < 200) continue;
+      if (!s.cities.some(c => c.f && c.f !== f && c.f !== s.player && c.f !== 'rebel' && c.f !== 'liuqiu' &&
+          !protectedTown(c, f) && !GAME.greatPowerBlocks(c, f, 'diplomacy') && cities.some(h => GEO.dist(c.tile, h.tile) <= 6))) continue;
+      const score = cities.length * 4 + Math.min(8, field[f] / 1250) + cities.reduce((n, c) => n + c.pop, 0) / 100;
+      const region = regionalArea(capital), list = groups.get(region) || [];
+      list.push({ f, score });
+      groups.set(region, list);
+    }
+    const ids = [...groups.values()].flatMap(list => list.sort((a, b) => b.score - a.score || (a.f < b.f ? -1 : 1))
+      .slice(0, s.difficulty >= 2 ? 2 : 1).map(row => row.f));
+    s.flags.regionalLeaders = { ids, until: week + period };
+    return ids;
+  }
+
+  function regionalTurn(F, cities, enemies) {
+    const s = S(), f = F.id, week = elapsedWeeks();
+    if (week < REGIONAL_START_WEEK || !regionalLeaders(week).includes(f) || f === s.player || f === 'liuqiu' ||
+        GAME.greatPowerPhase(f) || GAME.mongolCampaign(f)) return null;
+    const plan = F.regionalPlan ||= {};
+    if (enemies.includes(s.player)) {
+      plan.target = null;
+      plan.review = week;
+      return { plan };
+    }
+    const current = GAME.city(plan.target);
+    if (current && current.f === plan.enemy && week < plan.review && GAME.atWar(f, current.f)) return { plan };
+    if (plan.target == null && week < plan.review) return { plan };
+    plan.target = null;
+    plan.enemy = null;
+    plan.review = week + [16, 13, 10, 8][s.difficulty];
+    if (foodBudgetTight(F) || F.gold < 50) return { plan };
+    const armies = s.armies.filter(a => a.f === f && a.frontier == null && a.morale >= 45 && GAME.sumStr(a.units) >= 1500);
+    if (!armies.length) return { plan };
+    const wars = enemies.filter(id => id !== 'rebel'), stock = weeklyGrain(F);
+    const launch = s.difficulty > 0 && !wars.length && F.food >= 70 && F.food + Math.min(0, stock) * 12 >= 60 &&
+      s.T >= (F.lastWar ?? -Infinity) + AI_WAR_COOLDOWN && !GAME.vassalLord(f);
+    const eligible = new Map();
+    const mayTarget = id => {
+      if (eligible.has(id)) return eligible.get(id);
+      const rel = GAME.getRel(f, id);
+      const ok = wars.includes(id) || launch && rel.op <= 25 && !rel.ally && !rel.vassal && !rel.marriage &&
+        !GAME.peacePledges(f, id).length && !Object.keys(rel.pacts || {}).some(kind => GAME.pact(f, id, kind)) &&
+        !GAME.vassalLord(id) && !GAME.allied(id, s.player) && GAME.pact(id, s.player, 'defense')?.foe !== f &&
+        s.cities.filter(c => c.f === id).length <= cities.length + 1;
+      eligible.set(id, ok);
+      return ok;
+    };
+    const candidates = [];
+    for (const c of s.cities) {
+      if (!c.f || c.f === f || c.f === s.player || c.f === 'rebel' || c.f === 'liuqiu' || !GAME.fac(c.f)?.alive ||
+          protectedTown(c, f) || GAME.greatPowerBlocks(c, f, 'diplomacy')) continue;
+      let distance = 7;
+      for (const h of cities) distance = Math.min(distance, GEO.dist(h.tile, c.tile));
+      if (distance > 6 || !mayTarget(c.f)) continue;
+      const defenders = GAME.sumStr(c.garrison) + (GAME.armyAt(c.tile)?.units.reduce((n, u) => n + u.s * 5, 0) || 0);
+      if (!wars.includes(c.f) && defenders > 2500) continue;
+      const armyDistance = Math.min(...armies.map(a => GEO.dist(a.tile, c.tile)));
+      if (armyDistance > 13) continue;
+      const score = distance * 3 + armyDistance * .65 + defenders / 300 + c.wall * .055 - Math.min(5, c.pop / 5) - (c.port ? 1 : 0);
+      candidates.push({ c, score });
+    }
+    candidates.sort((a, b) => a.score - b.score || a.c.id - b.c.id);
+    const supplied = GAME.supplyForMarch(f);
+    let target;
+    for (const { c } of candidates.slice(0, 6)) {
+      const attackers = armies.map(a => ({ a, distance: GEO.dist(a.tile, c.tile) }))
+        .sort((a, b) => a.distance - b.distance || a.a.id - b.a.id).slice(0, 3);
+      if (attackers.some(({ a, distance }) => {
+        if (distance > 13) return false;
+        const canFeed = tile => supplied(tile, a);
+        const route = GAME.findPath(a, c.tile, 400, canFeed, c.f);
+        return route?.length <= 15 && (distance <= 2 || canFeed(route.at(-2) ?? a.tile) || canFeed(route.at(-3) ?? a.tile));
+      })) {
+        target = c;
+        break;
+      }
+    }
+    if (!target) return { plan };
+    const opened = !GAME.atWar(f, target.f);
+    if (opened) GAME.declareWar(f, target.f);
+    if (!GAME.atWar(f, target.f)) return { plan };
+    plan.enemy = target.f;
+    plan.target = target.id;
+    plan.review = week + [32, 26, 24, 22][s.difficulty];
+    return { plan, opened };
+  }
+
+  function regionalPrepare(F, cities, enemies, roster, plan) {
+    const week = elapsedWeeks(), weekly = weeklyGrain(F);
+    const newTowns = cities.filter(c => c.recentCapture && Math.round((S().T - c.recentCapture.t) * 90) < 26 * 7);
+    if (newTowns.length && week % 4 === 0) {
+      governCities(newTowns, roster);
+      if (weekly < 2) prioritizeFood(F, newTowns);
+    }
+    if (foodBudgetTight(F)) {
+      if (F.food >= 35 && week % 4 === 0 && GAME.foodStorage(F.id, cities) >= F.food + 100) {
+        EVENTS.buyFamineGrain(F.id, 1, { target: Math.max(110, -weekly * 12), reserve: 115 });
+      }
+      if (foodBudgetTight(F)) return false;
+    }
+    if (plan.unit == null) {
+      const counts = {};
+      const count = (units, weight) => {
+        for (const u of units) {
+          const unit = DATA.unitBase(u.t);
+          if (['inf', 'bow', 'cav'].includes(unit)) counts[unit] = (counts[unit] || 0) + u.s * weight;
+        }
+      };
+      for (const c of cities) count(c.garrison, 1);
+      for (const a of S().armies) if (a.f === F.id && a.frontier == null) count(a.units, 3);
+      plan.unit = Object.keys(counts).filter(id => id !== 'cav' || cities.some(c => c.buildings.stable))
+        .sort((a, b) => counts[b] - counts[a] || (a < b ? -1 : 1))[0];
+    }
+    const id = plan.unit, info = GAME.unitStudyInfo(F.id, id, true);
+    if (!info || info.done || info.order || F.gold < 45 && (F.income.gold || 0) <= (F.income.upkeep || 0)) return false;
+    const reserve = enemies.some(foe => foe !== 'rebel') ? 60 : 45, foodNeed = info.food + reserve - Math.min(0, weekly) * 8;
+    if (info.lacks.length) {
+      const key = info.facilities.find(x => !x.ready)?.key;
+      if (cities.some(c => c.queue.some(q => q.kind === 'b' && q.id === key))) return false;
+      const spots = cities.filter(c => !c.queue.length).sort((a, b) => b.pop - a.pop || a.id - b.id);
+      for (const c of spots) {
+        const b = GAME.buildingInfo(c, key);
+        if (b.blocked || b.unavailable || b.done || b.noSpace) continue;
+        if (b.reason === '' && F.gold - b.gold >= reserve && F.food - b.food >= reserve && GAME.queueBuilding(c.id, key)) return true;
+        if (week % 4 === 0 && F.food < b.food + reserve) EVENTS.buyFamineGrain(F.id, 1, { target: b.food + reserve, reserve: reserve + b.gold });
+        return true;
+      }
+      return false;
+    }
+    if (week % 4 === 0 && F.food < foodNeed && F.food + 100 <= GAME.foodStorage(F.id, cities)) {
+      EVENTS.buyFamineGrain(F.id, 1, { target: foodNeed, reserve: info.gold + reserve });
+    }
+    if (F.gold - info.gold >= reserve && F.food >= foodNeed) GAME.startUnitStudy(F.id, id, true);
+    // 暂缓非急需支出，粮钱更紧张时仍执行常规补粮与生产。
+    if (GAME.seasonPulses(1)) governCities(cities, roster);
+    if (weekly < 1 && week % 4 === 0) prioritizeFood(F, cities);
+    return true;
   }
 
   function awardRanks(F, roster) {
@@ -198,7 +365,7 @@ var AI = (function () {
 
   function eventAnswer(p) {
     if (p.ev === 'allycall' && GAME.mongolCampaign(p.enemy) && S().year < DATA.MONGOL_RISE.songWarYear) return 1;
-    if (p.ev === 'defenseCall' && GAME.defenseObligation(S().player, p.enemy).reason) return 1;
+    if (p.ev === 'defenseCall' && GAME.defenseObligation(S().player, p.enemy, p.iron).reason) return 1;
     if (p.ev === 'marriageRequest') return marriageAnswer(p);
     if (p.ev === 'cityPromotion') {
       const c = GAME.city(p.city);
@@ -631,6 +798,90 @@ var AI = (function () {
     F.islandRaid = { city: target.id, army: fleet.id, until: turn + 16 };
     return true;
   }
+  function breachLog(f, target, message, town) {
+    const p = S().player, met = GAME.fac(p).met;
+    if (target === p || met[f] && met[target]) GAME.log(message, 'dip', town?.tile, target === p);
+  }
+  function breachTarget(F, target, power) {
+    const f = F.id, p = S().player, country = GAME.fac(target);
+    if (!country?.alive || target === 'liuqiu' || focusesOnSong(target) || GAME.mongolCampaign(target) ||
+        GAME.vassalLord(target) || (target === p && (GAME.marriageProtects(f) ||
+        !GAME.coalitionDue(GAME.difficultyRules().coalition.warDelay)))) return false;
+    const r = GAME.getRel(f, target);
+    if (r.war || r.vassal || r.marriage || r.league || r.coalitionAlly || r.op > 40 || GAME.pact(f, target, 'iron')) return false;
+    const pact = GAME.pact(f, target, 'truce'), defense = GAME.pact(f, target, 'defense');
+    if (!(r.ally || GAME.weeks(r.truce) > 8 || pact && GAME.pactWeeks(pact) > 8 || defense && GAME.pactWeeks(defense) > 8)) return false;
+    // 即将到期的停战等自然结束。另有战事转移对方兵力时，才考虑承担违约代价。
+    return enemiesOf(target).some(e => e !== f && e !== 'rebel') &&
+      power >= (GAME.totalPower(target) + 1) * 1.45;
+  }
+  function breachApproach(a, c, supplied) {
+    if (GEO.dist(a.tile, c.tile) > 9 || !supplied(a.tile, a) || !supplied(c.tile, a)) return false;
+    const { Pa, Pd } = GAME.previewBattle(a, c.tile, undefined, c.tile, true);
+    if (Pa < 1.35 * Pd || !Pa) return false;
+    // 从目标向外找连续的陆路，直到本国控制的前线。守约期间军队仍不能借道闯入。
+    const seen = new Set([c.tile]);
+    let band = [c.tile];
+    for (let distance = 1; distance <= 4 && band.length; distance++) {
+      const next = [];
+      for (const tile of band) for (const step of GEO.NBR[tile]) {
+        if (seen.has(step) || GEO.isWater(step) || !supplied(step, a)) continue;
+        seen.add(step);
+        const owner = GAME.tileOwner(step), blocker = GAME.armyAt(step);
+        if (owner === a.f && (!blocker || blocker === a) && GAME.findPath(a, step, 350, supplied)) return true;
+        if (owner === c.f && (!blocker || blocker.f === c.f)) next.push(step);
+      }
+      band = next;
+    }
+    return false;
+  }
+  function opportunisticBreach(F, cities, enemies) {
+    const week = elapsedWeeks(), f = F.id;
+    if (week <= 50) return false;
+    const canBetray = S().difficulty > 0 && f !== S().player && f !== 'liuqiu' && F.aggr >= 0.65 &&
+      !GAME.mongolCampaign(f) && !GAME.greatPowerFront(f) && !GAME.vassalLord(f);
+    if (!canBetray && !F.breachIntent) return false;
+    const ready = () => canBetray && cities.length >= 3 && F.food >= 80 && F.food + Math.min(0, weeklyGrain(F)) * 12 >= 60 &&
+      !foodBudgetTight(F) && !enemies.some(e => e !== 'rebel') && S().T - F.lastWar >= AI_WAR_COOLDOWN;
+    const isPossible = c => c && !protectedTown(c, f) && !GAME.greatPowerBlocks(c, f, 'diplomacy') &&
+      GAME.sumStr(c.garrison) <= GAME.garrisonCap(c) * 500 * 0.65;
+    if (F.breachIntent) {
+      const { city, army, target, week: start } = F.breachIntent;
+      if (week < start + 4) return false;
+      F.breachIntent = null;
+      const c = GAME.city(city), a = GAME.army(army);
+      if (!ready() || !isPossible(c) || c.f !== target || !a || a.f !== f || a.morale < 60 ||
+          !breachTarget(F, target, GAME.totalPower(f)) || !breachApproach(a, c, GAME.supplyForMarch(f))) {
+        if (GAME.fac(target)?.alive && !GAME.atWar(f, target)) {
+          const accord = GAME.warBreach(f, target).penalty ? '，先前的条约继续有效。' : '。';
+          breachLog(f, target, `${F.name}放弃了进攻${GAME.fac(target).name}的计划${accord}`, c);
+        }
+        return false;
+      }
+      breachLog(f, target, `${F.name}见${GAME.fac(target).name}正与别国交战、${c.name}防守薄弱，决定违约开战。`, c);
+      GAME.declareWar(f, target);
+      return GAME.atWar(f, target);
+    }
+    if (week < (F.lastBreachReview ?? 0) + 26 || !ready()) return false;
+    F.lastBreachReview = week;
+    const power = GAME.totalPower(f);
+    for (const target of neighbors(f)) {
+      if (!breachTarget(F, target, power)) continue;
+      const towns = GAME.citiesOf(target).filter(c => isPossible(c) && cities.some(h => GEO.dist(h.tile, c.tile) <= 6))
+        .sort((a, b) => GAME.sumStr(a.garrison) - GAME.sumStr(b.garrison) || a.id - b.id);
+      if (!towns.length) continue;
+      const armies = S().armies.filter(a => a.f === f && a.frontier == null && a.morale >= 60 &&
+        GAME.sumStr(a.units) >= 1500 && !GAME.trainingArmy(a));
+      const supplied = GAME.supplyForMarch(f);
+      for (const c of towns) for (const a of armies) {
+        if (!breachApproach(a, c, supplied)) continue;
+        F.breachIntent = { target, city: c.id, army: a.id, week };
+        breachLog(f, target, `${F.name}见${GAME.fac(target).name}陷入战事，正在评估攻打${c.name}。现有条约仍然有效。`, c);
+        return false;
+      }
+    }
+    return false;
+  }
   function diplomacy(f, enemies) {
     const F = GAME.fac(f), P = S().player;
     const rules = GAME.difficultyRules().coalition;
@@ -678,7 +929,8 @@ var AI = (function () {
       const OF = GAME.fac(o);
       if (!OF.alive) return false;
       const r = GAME.getRel(f, o);
-      if (r.war || r.ally || r.truce > 0 || GAME.pact(f, o, 'truce') || r.op > 25) return false;
+      if (r.war || GAME.allied(f, o) || r.truce > 0 || GAME.pact(f, o, 'truce') ||
+          elapsedWeeks() > 50 && GAME.pact(f, o, 'defense') || r.op > 25) return false;
       const ratio = myP / (GAME.totalPower(o) + 1);
       if (o === P) {
         if (GAME.mongolCampaign(f) && S().year < DATA.MONGOL_RISE.songWarYear) return false;
@@ -704,8 +956,8 @@ var AI = (function () {
         if (!GAME.fac(other)?.alive || other === S().player || signed.has(other)) continue;
         const r = GAME.getRel(f, other);
         if (r.war || r.op < 10) continue;
-        const foe = r.op >= 25 && !r.ally && GAME.commonRivals(f, other)[0];
-        const offers = [...(foe ? [['defense', foe]] : []), ['market'], ['truce']];
+        const foe = r.op >= 25 && !GAME.allied(f, other) && GAME.commonRivals(f, other)[0];
+        const offers = [...(r.op >= 70 ? [['iron']] : []), ...(foe ? [['defense', foe]] : []), ['market'], ['truce']];
         if (!offers.some(([kind, target]) => GAME.signPact(f, other, kind, target).ok)) continue;
         signed.add(f);
         signed.add(other);
@@ -752,7 +1004,7 @@ var AI = (function () {
     }
   }
 
-  function military(f, cities, enemies, roster, marches) {
+  function military(f, cities, enemies, roster, marches, plan) {
     const F = GAME.fac(f);
     const atWarNow = enemies.length > 0;
     const fightSong = f !== S().player && f !== 'rebel' && enemies.includes(S().player);
@@ -760,8 +1012,10 @@ var AI = (function () {
     const horde = GAME.mongolCampaign(f) && f !== S().player;
     const raid = F.islandRaid;
     const raiding = raid && raid.until >= S().turn && enemies.includes(GAME.city(raid.city)?.f);
+    const regionalWar = !fightSong && plan?.target != null && enemies.includes(plan.enemy);
     const rate = Math.max(f === 'liuqiu' ? (raiding ? 13 : S().difficulty === 3 ? 7 : 5) : 0, horde ? DATA.MONGOL_RISE.sorties : MARCHES_PER_SEASON,
-      Math.floor(GAME.greatPowerBonus(f, 'sorties')), fightSong ? rules.sorties ?? 0 : 0);
+      Math.floor(GAME.greatPowerBonus(f, 'sorties')), fightSong ? rules.sorties ?? 0 : 0,
+      regionalWar ? [4, 6, 7, 8][S().difficulty] : 0);
     const sorties = GAME.seasonPulses(rate);
     const acted = S()._militaryTurn ||= {};
     if (!sorties || acted[f] === S().turn) return;
@@ -778,7 +1032,9 @@ var AI = (function () {
     };
     // 组建
     if (armies.length < maxArmies && (F.rebel || !foodBudgetTight(F))) {
-      const cs = cities.slice().sort((a, b) => b.garrison.length - a.garrison.length);
+      const target = regionalWar ? GAME.city(plan.target) : null;
+      const score = c => c.garrison.length * 3 - (target ? GEO.dist(c.tile, target.tile) : 0);
+      const cs = cities.slice().sort((a, b) => score(b) - score(a) || a.id - b.id);
       for (const c of cs) {
         if (armies.length >= maxArmies) break;
         const keep = isBorder(c, enemies) ? (defending ? 4 : 2) : 1;
@@ -812,6 +1068,14 @@ var AI = (function () {
           eCities: S().cities.filter(c => es.has(c.f) && !protectedTown(c, f) && !GAME.greatPowerBlocks(c, f, 'battle')),
           eArmies: S().armies.filter(o => es.has(o.f) && o.frontier == null && !protectedTown(GAME.cityAt(o.tile), f)),
           focusSong: focusesOnSong(f), supplied: GAME.supplyForMarch(f) };
+        const target = regionalWar && !threatensSong ? GAME.city(plan.target) : null;
+        if (target && target.f === plan.enemy && es.has(target.f)) {
+          ctx.regionFront = target.f;
+          ctx.regionTarget = target;
+          ctx.regionArmy = armies.filter(a => S().armies.includes(a) && a.morale >= 45)
+            .map(a => ({ id: a.id, score: armyPower(a) - GEO.dist(a.tile, target.tile) * 20 }))
+            .sort((a, b) => b.score - a.score || a.id - b.id)[0]?.id;
+        }
         for (const a of armies) {
           if (!S().armies.includes(a) || S()._defQ?.some(item => item.aid === a.id)) continue;
           if (round && a.mp > 0 && a.aiGoal == null) continue;
@@ -847,6 +1111,30 @@ var AI = (function () {
     return ctx.time + 1e-9 >= (c.lastSiege ?? -Infinity) + interval;
   }
 
+  function foundationTarget(a, ctx, supplied, oddsAgainst) {
+    if (!ctx.es.has(S().player) || !supplied(a.tile)) return null;
+    const points = ctx.foundations ??= GAME.contestedFoundations(a);
+    let best = null, length = 7;
+    for (const p of points) {
+      const distance = GEO.dist(p.tile, a.tile);
+      if (distance > 4 || distance >= length || !GAME.supplyForFoundation(a, p, supplied)) continue;
+      const guard = GAME.armyAt(p.tile);
+      if (guard && guard !== a && (!ctx.es.has(guard.f) || oddsAgainst(p.tile) > 1.05)) continue;
+      if (S().armies.some(o => o !== a && o.f === a.f && o._foundationGoal === p.tile && o.path?.length)) continue;
+      const route = GAME.findPath(a, p.tile, 350, supplied);
+      if (!route || route.length >= length || route.some(tile => tile !== p.tile && !supplied(tile))) continue;
+      best = { tile: p.tile, route };
+      length = route.length;
+    }
+    return best;
+  }
+
+  function isolatedCity(c, ctx) {
+    const enclaves = ctx.enclaves ??= new Map();
+    if (!enclaves.has(c.id)) enclaves.set(c.id, GAME.cityIsEnclave(c));
+    return enclaves.get(c.id);
+  }
+
   function armyAct(a, cities, enemies, ctx) {
     if (GAME.trainingArmy(a)) return;
     const f = a.f;
@@ -875,20 +1163,24 @@ var AI = (function () {
     const horde = GAME.mongolCampaign(f) && f !== S().player;
     const rise = GAME.greatPowerPhase(f) === 'peak';
     const assault = c => f === 'liuqiu' ? (S().difficulty === 3 ? .81 : 1.05) : ctx.fightSong && c.f === S().player ? (ctx.finalSiege ? rules.finalAssault : rules.assault) :
-      f === S().player ? 0.9 : horde ? DATA.MONGOL_RISE.assault : rise ? DATA.GREAT_POWERS[f].bonuses.assault : AI_ASSAULT;
-    const front = horde ? facCampaignFront(f, ctx.es) : ctx.focusSong ? S().player : GAME.greatPowerFront(f);
+      f === S().player ? 0.9 : horde ? DATA.MONGOL_RISE.assault : rise ? DATA.GREAT_POWERS[f].bonuses.assault :
+        ctx.regionFront === c.f ? [0.79, 0.77, 0.75, 0.72][S().difficulty] : AI_ASSAULT;
+    const front = horde ? facCampaignFront(f, ctx.es) : ctx.focusSong ? S().player : GAME.greatPowerFront(f) || ctx.regionFront;
     const otherFront = owner => front && owner !== front ? (horde ? 15 : 8) : 0;
     let goal = null;
+    let groundwork = null, intercept = null;
     const raid = f === 'liuqiu' ? GAME.fac(f).islandRaid : null;
     const raidCity = raid?.army === a.id && raid.until >= S().turn ? GAME.city(raid.city) : null;
     const raidTarget = raidCity && ctx.es.has(raidCity.f) && islandRaidPort(raidCity, cities) && GAME.canSail(a);
     const shortOfFood = a.supplySince != null && !supplied(a.tile);
+    const heldSite = f !== S().player && a.sentry && !ctx.es.has(S().player) && GAME.frontierAt(a.tile);
+    const withdrawFromSite = heldSite?.kind === 'foundation' && (heldSite.claimed || heldSite.days != null);
     const worn = avg < (horde || rise ? 32 : rules?.retreat ?? 45) || a.morale < (horde || rise ? 20 : rules?.morale ?? 30) ||
       shortOfFood && (avg < 75 || a.morale < 55);
     const undermanned = rules && a.units.length <= 2 && a.units.length < GAME.armyCap(a) / 2;
-    if (worn || undermanned) {
+    if (worn || undermanned || withdrawFromSite) {
       // 围城不退：兵员和士气尚能一战，且紧邻的电脑城池守备已弱，方可续攻。
-      const pressOn = !undermanned && !shortOfFood && f !== S().player && avg >= 30 && a.morale >= 15 &&
+      const pressOn = !withdrawFromSite && !undermanned && !shortOfFood && f !== S().player && avg >= 30 && a.morale >= 15 &&
         ctx.eCities.find(c => ctx.es.has(c.f) && c.f !== S().player && c.f !== 'rebel' &&
           GEO.dist(c.tile, a.tile) === 1 && !(a.badTargets?.[c.id] > S().T) && oddsAgainst(c.tile) * AI_ASSAULT <= 1);
       const c = pressOn || nearestOwnCity(a, cities, shortOfFood || !!rules);
@@ -925,17 +1217,29 @@ var AI = (function () {
         const border = againstSong && cities.some(home => GEO.dist(home.tile, c.tile) <= 7);
         const north = f === 'jin' && border && S().T < 20 ? rules.northPush : 0;
         const weakness = border && c.recentCapture && S().T - c.recentCapture.t < rules.reconquest ? (100 - c.loyalty) * rules.unrestWeight : 0;
+        const enclave = f !== S().player && f !== 'liuqiu' && d <= 5 && risk <= 0.9 && supplied(a.tile) &&
+          (supplied(c.tile) || GEO.NBR[c.tile].some(supplied)) && isolatedCity(c, ctx) ? 4 : 0;
         const score = d + def / 15 * (border ? rules.defenseWeight : 1) - (c.cap ? 3 : 0) -
-          north - weakness - (reconquest ? 8 : 0) + otherFront(c.f) + (supplied(c.tile) ? 0 : 2);
-        if (score < best) { best = score; tgt = c; }
+          north - weakness - (reconquest ? 8 : 0) + otherFront(c.f) + (supplied(c.tile) ? 0 : 2) -
+          (ctx.regionArmy === a.id && ctx.regionTarget === c ? 9 : 0);
+        if (score - enclave < best) { best = score - enclave; tgt = c; }
       }
-      if (threat && (!tgt || td < GEO.dist(tgt.tile, a.tile) + oddsAgainst(tgt.tile) + otherFront(tgt.f) - (horde ? 4 : 0))) goal = threat.tile;
+      const point = foundationTarget(a, ctx, supplied, oddsAgainst);
+      if (point && (point.tile === a.tile || (!threat || threat.tile === point.tile) && (!tgt || point.route.length <= GEO.dist(tgt.tile, a.tile)))) {
+        groundwork = point;
+        goal = point.tile;
+      } else if (threat && (!tgt || td < GEO.dist(tgt.tile, a.tile) + oddsAgainst(tgt.tile) + otherFront(tgt.f) - (horde ? 4 : 0))) goal = threat.tile;
       else if (tgt) goal = tgt.tile;
       else {
-        if (ctx.fightSong && avg >= 65 && a.morale >= 65 && supplied(a.tile)) {
-          const intruder = ctx.eArmies.find(o => o.f === S().player && S().armies.includes(o) && GEO.dist(o.tile, a.tile) <= 4 &&
-            GAME.tileOwner(o.tile) !== o.f);
-          if (intruder) goal = GAME.supplyChoke(a, intruder, supplied);
+        if (f !== S().player && avg >= 65 && a.morale >= 65 && supplied(a.tile)) {
+          for (const o of ctx.eArmies) {
+            if (GEO.dist(o.tile, a.tile) > 4 || !S().armies.includes(o) || GAME.tileOwner(o.tile) === o.f) continue;
+            const attackingPlayer = ctx.fightSong && o.f === S().player;
+            const relievingEnclave = f !== 'liuqiu' && ctx.eCities.some(c => c.f === o.f && GEO.dist(c.tile, o.tile) <= 3 && isolatedCity(c, ctx));
+            if (!attackingPlayer && !relievingEnclave) continue;
+            goal = intercept = GAME.supplyChoke(a, o, supplied);
+            if (goal != null || f === 'liuqiu') break;
+          }
         }
         // 集结于前线城市
         if (goal == null && ctx.frontier === undefined) {
@@ -947,7 +1251,8 @@ var AI = (function () {
           }
           ctx.frontier = fr0;
         }
-        const fr = ctx.frontier;
+        const fr = ctx.regionArmy === a.id && ctx.regionTarget ? cities.filter(c => !GAME.armyAt(c.tile) || c.tile === a.tile)
+          .slice().sort((x, y) => GEO.dist(x.tile, ctx.regionTarget.tile) - GEO.dist(y.tile, ctx.regionTarget.tile) || x.id - y.id)[0] : ctx.frontier;
         if (goal == null && fr && fr.tile !== a.tile && !GAME.armyAt(fr.tile)) goal = fr.tile;
       }
     } else {
@@ -959,7 +1264,14 @@ var AI = (function () {
       // 和平时期：多余军团解散
       if (here && here.f === f && S().armies.filter(x => x.f === f && x.frontier == null).length > Math.max(2, cities.length / 3) && rand() < 0.05 * GAME.E()) { GAME.disband(a.id); return; }
     }
+    if (groundwork) a._foundationGoal = goal;
+    else if (a._foundationGoal != null) delete a._foundationGoal;
     if (goal == null) return;
+    if (groundwork) {
+      if (a.tile === goal) { GAME.holdFoundation(a); return; }
+      a.path = groundwork.route;
+      a.aiGoal = goal;
+    }
     if (f === 'liuqiu' && !GEO.isWater(goal) && !GEO.coastal(goal) && GAME.tileOwner(goal) !== f) return;
     if (a.aiGoal !== goal || !a.path || !a.path.length) {
       const p = GAME.findPath(a, goal, 2500, supplied);
@@ -977,7 +1289,7 @@ var AI = (function () {
       return;
     }
     // 通过行军入口确认确实即将交战。排入待守队列时也计一次，免得同回合重复派兵。
-    GAME.advance(a, (tile, defender) => {
+    const result = GAME.advance(a, (tile, defender) => {
       const city = GAME.cityAt(tile);
       if (protectedTown(city, f) || city?.f === defender && (horde || ctx.fightSong) && !siegeReady(city, ctx)) return false;
       const limit = city && city.f === defender ? 1 / assault(city) : 1.15;
@@ -989,6 +1301,11 @@ var AI = (function () {
       if (ctx.fightSong && defender === S().player && city?.f === S().player) city.lastSiege = ctx.time;
       return true;
     });
+    if (result.some(report => report?.captured)) ctx.enclaves?.clear();
+    if (a.tile === goal) {
+      if (groundwork) GAME.holdFoundation(a);
+      else if (intercept != null && f !== 'liuqiu') GAME.setSentry(a);
+    }
   }
 
   function facCampaignFront(f, enemies) {

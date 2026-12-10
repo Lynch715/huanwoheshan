@@ -40,3 +40,5 @@ PORTRAIT_ASSETS.push(
 
 // 第 34 批宗室画像。
 PORTRAIT_ASSETS.push("emperor_赵桓", "emperor_韦太后");
+
+PORTRAIT_ASSETS.push("liuqiu_欢斯渴刺", "liuqiu_秋水", "liuqiu_越洲", "liuqiu_七安");

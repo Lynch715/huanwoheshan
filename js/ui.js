@@ -1,6 +1,6 @@
 // 界面与交互
 var UI = (function () {
-  const VERSION = '0.28.3';
+  const VERSION = '0.28.4';
   const CREATOR = '大老师', WECHAT = 'lynchrrr';
   const $ = id => document.getElementById(id);
   const U = DATA.UNITS, B = DATA.BUILDINGS, TECH = DATA.TECHS;
@@ -853,7 +853,11 @@ var UI = (function () {
     if (c) h += `<br>${own ? '城' : '荒城'}：<b>${esc(c.name)}</b>　户口 ${c.pop} 万`;
     if (a && (a.f === P() || S().visible[t])) h += `<br>军：${esc(GAME.armyName(a))}（${a.units.length} 营，${fmt(GAME.sumStr(a.units, a.f))} 人）`;
     const frontier = GAME.frontierAt(t);
-    if (frontier) h += `<br><b>${esc(frontier.name)}</b>　${frontier.kind === 'foundation' ? frontier.days != null ? '营筑中' : '筑城地基' : DATA.FRONTIER.guards[frontier.kind].name}`;
+    if (frontier) {
+      const label = frontier.kind !== 'foundation' ? DATA.FRONTIER.guards[frontier.kind].name : frontier.days == null ? '筑城地基' :
+        GAME.foundationOrder(t).blocked ? '筑城暂停' : '正在筑城';
+      h += `<br><b>${esc(frontier.name)}</b>　${label}`;
+    }
     const site = GAME.siteAt(t);
     if (site) { const ST = DATA.SITES[site.type]; const cd = ST.repeat === 'season' && site.cd[P()] > S().T; h += `<br><b class="skill">${site.name}</b>　${ST.desc}${cd ? '　<span class=neg>（近期已寻访）</span>' : ''}`; }
     if (t === GAME.captivityTile) h += `<br><b>${DATA.CAPTIVITY[0]}</b>　两位被俘皇帝的关押地点`;
@@ -928,6 +932,7 @@ var UI = (function () {
     const r = GAME.getRel(P(), f);
     if (r.war) return '<span class=neg>交战</span>';
     if (r.vassal?.lord === P()) return '<span class=pos>藩属</span>';
+    if (GAME.pact(P(), f, 'iron')) return '<span class=pos>长期盟友</span>';
     if (r.ally) return '<span class=pos>同盟</span>';
     if (r.truce > 0) return `和约（${GAME.weeks(r.truce)} 周）`;
     return r.op >= 0 ? '通好' : '冷淡';
@@ -1154,10 +1159,10 @@ var UI = (function () {
     }
     const info = GAME.foundationOrder(tile);
     const { gold, food, man } = DATA.FRONTIER.cost;
-    let status = info.msg || (p.claimed ? '地基已据，可下令筑城' : '军团已至，可据此地');
+    let status = info.msg || (p.claimed ? '已占领地基，可以下令筑城' : '军团已到达，可以占领地基');
     if (p.days != null) {
       const turns = Math.ceil(p.days / S().scale);
-      status = `筑城还需要 ${turns} 周${info.blocked ? ' · 受外军或邻国所制，暂缓营筑' : ''}`;
+      status = `筑城还需要 ${turns} 周${info.blocked ? `。工程暂停，${info.msg}。阻碍解除后会继续施工` : ''}`;
     }
     return `<div class="sec">${esc(p.name)} · 筑城地基</div>
       <p>${esc(status)}。</p><p class="note">筑城需钱 ${gold} 贯、粮 ${food}、丁口 ${man}，用时约 26 周。</p>
@@ -1582,6 +1587,7 @@ var UI = (function () {
   function foreignArmyHTML(a) {
     const g = GAME.gen(a.gen), d = GAME.gen(a.deputy);
     const camp = a.frontier != null && GAME.frontierAt(a.tile);
+    const foundation = !camp && GAME.frontierAt(a.tile)?.kind === 'foundation';
     const cnt = {}; for (const u of a.units) cnt[u.t] = (cnt[u.t] || 0) + 1;
     return `<div class="ph">${facSeal(a.f, '')}<div><h2>${esc(GAME.armyName(a))}</h2><div class="sub">【${camp ? DATA.FRONTIER.guards[camp.kind].name : facName(a.f)}】${a.units.length} 营 · ${fmt(GAME.sumStr(a.units, a.f))} 人</div></div><button class="x" data-act="desel">×</button></div>
       ${genBlock(g, a.f)}
@@ -1589,7 +1595,8 @@ var UI = (function () {
       ${GAME.weakCommand(g) < 1 ? '<p class="neg">主将不擅长领兵</p>' : ''}
       <div class="chips">${Object.entries(cnt).map(([t, n]) => `<span class="chip uchip">${UNITART.img(a.f, t, 22)}${unitName(a.f, t)}×${n}</span>`).join('')}</div>
       <p>${camp ? '正在守寨' : '关系：' + (a.f === 'rebel' ? '<span class=neg>乱军</span>' : relText(a.f))}　士气 ${Math.round(a.morale)}</p>
-      ${camp ? '<p class="note">攻下山寨可获得钱粮，并选择招降部众或收缴宝物。</p>' : ''}`;
+      ${camp ? '<p class="note">攻下山寨可获得钱粮，并选择招降部众或收缴宝物。</p>' : ''}
+      ${foundation ? frontierHTML(a.tile) : ''}`;
   }
 
   function dismissSelected(owner, indices) {
@@ -2568,21 +2575,22 @@ var UI = (function () {
     if (r.war) return btn('peace', '议和', true, `title="和约 ${GAME.weeks(GAME.peaceTruce(P(), f))} 周"`) + envoy + btn('bribe', '收买敌将') + intrigue +
       (EVENTS.erShengRansomTerms(f) ? btn('qin-ransom', '以岁币赎还渊圣') : '') +
       (member ? btn('separate', '单独媾和', false, 'title="愿纳岁币，换取此国单独罢兵退盟，和约约 309 周"') : '') + invest;
-    const truce = r.truce > 0 || GAME.pact(P(), f, 'truce') ? 'title="和约尚未到期，违约会影响与邻国及对方盟友的关系"' : '';
-    return envoy + btn('war', '宣战 · ' + GAME.casusBelli(P(), f).name, false, truce) +
-      (r.ally ? '' : btn('ally', '结盟', false, 'title="远交结盟，可求援兵"')) + btn('pacts', '议约') + btn('trib', '索贡') + intrigue + invest + marry;
+    const breach = GAME.warBreach(P(), f);
+    const warning = breach.names.length ? `title="宣战将违反${esc(breach.names.join('、'))}，降低邻国和对方盟友的好感"` : '';
+    return envoy + btn('war', '宣战 · ' + GAME.casusBelli(P(), f).name, false, warning) +
+      (GAME.allied(P(), f) ? '' : btn('ally', '结盟', false, 'title="远交结盟，可求援兵"')) + btn('pacts', '议约') + btn('trib', '索贡') + intrigue + invest + marry;
   }
   function pactLines(a, b) {
     return Object.entries(GAME.PACTS).flatMap(([kind, rule]) => {
       const accord = GAME.pact(a, b, kind);
       if (!accord) return [];
       const foe = accord.foe ? ` · 共防${facName(accord.foe)}` : '';
-      return [`${rule.name}${foe} · 余 ${GAME.weeks(accord.until - S().T)} 周`];
+      return [`${rule.name}${foe} · 余 ${GAME.pactWeeks(accord)} 周`];
     });
   }
   function showPacts(f, redraw, finish) {
     const rivals = GAME.commonRivals(P(), f);
-    const choices = [['market'], ['truce'], ...(rivals.length ? rivals.map(id => ['defense', id]) : [['defense']])];
+    const choices = [['market'], ['truce'], ...(rivals.length ? rivals.map(id => ['defense', id]) : [['defense']]), ['iron']];
     const rows = choices.map(([kind, foe]) => {
       const { ok, msg } = GAME.pactTerms(P(), f, kind, foe);
       return `<button class="choice" data-pact="${kind}" data-foe="${foe || ''}" ${ok ? '' : 'disabled'}>
@@ -2661,10 +2669,10 @@ var UI = (function () {
     }
     if (action === 'intrigue') { showIntrigue(f, redraw, finish); return; }
     if (action === 'war') {
-      const r = GAME.getRel(P(), f);
       const cause = GAME.casusBelli(P(), f);
       const opinion = cause.kind === 'none' ? '无名出师，依远近减他国好感 0.8 至 8。' : '出师有名，第三国不因举兵而减好感。';
-      const breach = r.truce > 0 || GAME.pact(P(), f, 'truce') ? '和约未满，背约另减 1 至 10。' : '';
+      const violation = GAME.warBreach(P(), f);
+      const breach = violation.names.length ? `宣战将违反${violation.names.join('、')}，按远近额外降低好感 ${violation.penalty / 10} 至 ${violation.penalty}。` : '';
       const ties = cause.kind === 'none' || breach ? '敌国盟友所减加倍。' : '';
       const rivals = cause.kind === 'reclaim' ? '敌国的宿敌好感 +5。' : ties ? '敌国的宿敌好感 +3。' : '';
       const terms = `出师名分：${cause.name}。\n${opinion}${breach}${ties}${rivals}敌国好感降至 −30 或更低，其盟国或应约参战。`;
@@ -2692,7 +2700,7 @@ var UI = (function () {
     const { score, parts, level } = GAME.playerThreat(), league = S().flags.league;
     const pct = n => (Math.round(n * 1000) / 10) + '%';
     const labels = [['share', '疆土', '我方城池占所有有主城池的比例'], ['rank', '国力', '国力第一加四分，第二、第三加二分'],
-      ['speed', '拓土', '按最近 103 周夺取城池的占比和难度计算'], ['broken', '背约', '近 258 周每次背弃和约，按难度加计']];
+      ['speed', '拓土', '按最近 103 周夺取城池的占比和难度计算'], ['broken', '背约', '按难度统计最近 258 周违反和约或盟约的次数']];
     const chips = labels.map(([key, label, description]) => `<span class="chip" title="${description}">${label} ${pct(parts[key])}</span>`).join('');
     return `<div class="sec" title="疆土、国力、拓土与背约四项合计。诸国视此议定合纵。">天下侧目 ${pct(score)} · ${['安定', '警惕', '合纵', '共讨'][level]}</div>
       <div class="chips">${chips}</div>
@@ -2727,7 +2735,7 @@ var UI = (function () {
       `<table class="t dip-table"><tr><th></th><th>国</th><th>城</th><th>国力</th><th>好感</th><th>关系</th><th>岁币</th><th>操作</th></tr>${rows}</table>`;
     openModal(`<h1>鸿胪寺</h1><div class="scroll dip-page ${phone.matches ? 'ledger' : ''}" style="max-height:70vh">${threatSummary()}
       ${filterTabs('dipfilter', '外交筛选', choices, dipFilter)}${listHTML}
-      <p class="note">这里只列出已结识的国家；陆地接壤或隔海相邻都算邻国。派使者和通商可提高好感。无理由宣战或违背和约会影响邻国及对方盟友的好感。</p></div>`, { width: '980px' });
+      <p class="note">这里只列出已结识的国家。陆地接壤或隔海相邻都算邻国。派使者和通商可以提高好感。无理由宣战或违反条约会降低邻国和对方盟友的好感。</p></div>`, { width: '980px' });
     $('modal').onclick = e => {
       const action = e.target.closest('[data-d]');
       if (action) { diplomacyAction(action.dataset.d, action.dataset.f, showDiplomacy); return; }
@@ -2752,7 +2760,7 @@ var UI = (function () {
       const other = a === f ? b : b === f ? a : null;
       if (!other || other === 'rebel' || !GAME.fac(other)?.alive) continue;
       if (rel.war) front.push(facName(other));
-      if (rel.ally) allies.push(facName(other));
+      if (GAME.allied(f, other)) allies.push(facName(other) + (GAME.pact(f, other, 'iron') ? '（长期盟友）' : ''));
       if (other !== P() && GAME.fac(P()).met[other]) for (const line of pactLines(f, other)) accords.push(`${facName(other)} · ${line}`);
     }
     const value = GEN_SORT[0][2];
@@ -3684,7 +3692,7 @@ var UI = (function () {
       <li>民心低于 25 易生民变。寺观、常平仓、知州、奢侈物产（茶丝瓷香料）可安民；战争拖得越久，民众越容易厌战。</li>
       <li>任命政务高的将领为知州，可以提高该城的产出。每周产生的工优先用于「营造队列」第一项。可在队列里查看进度和预计完工时间。</li></ul>
       <h3>边地筑城与讨伐</h3><ul>
-      <li>地图上的「基」可以建城。派军队到达后，在军团详情点「占领地基」，再投入钱、粮和丁口。约 26 周可以建成县城，受到外军或邻国控制时会暂停。</li>
+      <li>地图上的「基」可以建城。派军队到达后，在军团详情点「占领地基」，再投入钱、粮和丁口。约 26 周可以建成县城。敌军可以来抢地基，占住后工程暂停，夺回后按原进度继续。</li>
       <li>「寨」是山匪、流寇或边寨守军驻守的地方。攻下后获得钱粮，还可以选择招降部众或收缴宝物。获得的宝物可在府库查看。</li></ul>
       <h3>城池等级与定位</h3><ul>
       <li>城分县、州、府、京。舆图以方印示县、圆角方印示州、外加一道框示府、内外双框示京。户口上限依次为 ${DATA.CITY_TIERS.map(t => t.pop).join('、')} 万，建筑限 ${DATA.CITY_TIERS.slice(0, 3).map(t => t.buildings).join('、')} 处，京城不限。营造中的建筑会先占用一个位置。拆除可以腾出位置，已花费的工不会退还。</li>
@@ -3718,6 +3726,7 @@ var UI = (function () {
       <h3>海贸</h3><ul><li>沿海城池建好<b>市舶司</b>后可开辟航线，与同一海域、已结识且未交战的外国港口通商。航线越远、对方港口越大，收益越高。研究「远洋」后，航线没有距离限制。</li></ul>
       <h3>钱款用途</h3><ul><li><b>捐资助学</b>（科技面板）：每花 5 贯获得 1 点文教，每期约 13 周，额度约等于 6.5 周的文教产量。</li><li><b>赈济</b>（城池·内政）：民心 +15、民变风险 −15，每城一年一次。</li><li><b>移民实边</b>（城池·内政）：户口 +1 万，限十二万以下且户口未盈的非都城，每城两年一次。</li><li><b>犒军</b>（军团）：士气 +30、主将经验 +15，每军 26 周一次。</li><li>其他国家钱款充足时也会使用这些措施。</li></ul>
       <h3>外交</h3><p>可以在鸿胪寺派使者改善关系、宣战、议和、结盟、索贡，也可以谈判为期约 103 周的条约。互市增加双方收入，不侵约约定双方停战，共守约约定共同防御指定国家的进攻。${DATA.PACT_PRIORITY}</p>
+      <p>国家会在附近争夺城市，再用新领地养兵和训练主力。对方正忙于别处战事时，有些国家会趁机撕毁普通条约。违约会损害本国信用。</p>
       <h3>剑门关</h3><p>地图上有一段从兴元经过利州通往成都的金牛道。通过关道消耗 1.5 点行军力，军队可以绕过附近山脊，辎重需要走关道或其他可通行的路。</p>
       <h3>合纵连横</h3><ul>
       <li>鸿胪寺的「天下侧目」根据城池占比、国力排名、近期扩张和违约记录计算。威胁度过高时，邻国可能派使者交涉、结盟，随后一同宣战。</li>

@@ -401,12 +401,14 @@ table.t td .pimg { margin-right: 4px; }
 .vlist { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0; }
 .vm { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; border: 1px solid rgba(34,30,25,.25); border-radius: 14px; padding: 1px 8px 1px 1px; background: rgba(255,255,255,.3); }
 .vm .pimg { width: 22px !important; height: 22px !important; border-radius: 50%; }
-.court-top { display: flex; gap: 18px; align-items: flex-start; margin-bottom: 8px; }
-.court-emperor { text-align: center; }
+.court-top { display: flex; flex-wrap: wrap; gap: 18px; align-items: flex-start; margin-bottom: 8px; }
+.court-emperor { flex: 1.15 1 0; min-width: min(100%, 280px); text-align: center; }
 .court-emperor h2 { margin: 3px 0; font-size: 18px; }
-.court-stats { flex: 1; }
-.court-metric > span { width: 76px; }
+.court-stats { flex: 1 1 0; min-width: min(100%, 300px); }
+.court-metric { display: grid; grid-template-columns: max-content minmax(0, 1fr) minmax(3.5ch, max-content); }
+.court-metric > b { text-align: end; white-space: nowrap; }
 .court-lean-caption { display: flex; justify-content: space-between; font-size: 12px; }
+.court-stances > span { white-space: nowrap; }
 .court-stances .pos { border-color: var(--green); }
 .court-stances .chip { justify-content: center; min-height: 25px; }
 .office-holder .office-score { color: var(--dim); }
@@ -561,7 +563,7 @@ body:has(#modal-bg:not(.hidden) .settlement-page) #toasts .toast:not(.scroll-err
   #modal .table-scroll { margin-block: 6px; }
   #modal table.t td { min-width: 44px; }
   #modal .cand { display: block; width: 100%; min-height: var(--tap); margin: 5px 0; }
-  #modal .court-top, #modal .slot, #modal .row { flex-wrap: wrap; }
+  #modal .slot, #modal .row { flex-wrap: wrap; }
   #modal .court-top { flex-direction: column; align-items: stretch; gap: 8px; }
   #modal .court-metric { display: grid; grid-template-columns: 1fr auto; gap: 3px 6px; }
   .court-metric > .grow { grid-column: 1 / -1; grid-row: 2; }
