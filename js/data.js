@@ -76,8 +76,7 @@ var DATA = (function () {
     { name: '郡王', lv: 9, wins: 30, cost: 650, auth: 65, limit: 2 },
   ];
   const OVERMIGHTY = { troops: 3500, distance: 12, base: 0.18, ignore: 0.08, mutiny: 0.45, cooldown: 4, comfort: 150, raise: 500 };
-  const VASSAL = { power: 0.25, opinion: 40, tribute: 0.15, share: 0.4, extra: 0.12, defeats: 3, unrest: 0.30,
-    annexSeasons: 20, annexOpinion: 70 };
+  const VASSAL = { power: 0.25, opinion: 40, tribute: 0.15, share: 0.4, extra: 0.12, defeats: 3, unrest: 0.30 };
   const MARRIAGE = { cost: 80, opinion: 30, refill: 6, bridesMax: 3, protection: 12, influence: 20, threat: 0.05,
     intrigue: 0.2, demandPower: 1.2, demandCool: 20, countryDemandCool: 40, tributeSeasons: 12,
     defeatWindow: 1, defeatRatio: 0.67, reprisal: 0.35,

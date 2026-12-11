@@ -1,6 +1,6 @@
 // 界面与交互
 var UI = (function () {
-  const VERSION = '0.28.5';
+  const VERSION = '0.28.6';
   const CREATOR = '大老师', WECHAT = 'lynchrrr';
   const $ = id => document.getElementById(id);
   const U = DATA.UNITS, B = DATA.BUILDINGS, TECH = DATA.TECHS;
@@ -2546,22 +2546,6 @@ var UI = (function () {
   }
 
   let dipFilter = 'all';
-  function landNeighbors() {
-    const near = new Set(), p = P();
-    for (let tile = 0; tile < S().tileCity.length; tile++) {
-      if (GAME.tileOwner(tile) !== p) continue;
-      for (const next of GEO.NBR[tile]) {
-        const neighbor = GAME.tileOwner(next);
-        if (neighbor && neighbor !== p) near.add(neighbor);
-      }
-    }
-    if (GAME.fac('liuqiu')?.alive && GAME.fac('song').alive && (p === 'song' || p === 'liuqiu')) {
-      const coast = S().cities.find(c => c.name === '泉州');
-      const island = GAME.citiesOf('liuqiu').some(c => c.port && coast?.seas.some(sea => c.seas.includes(sea)));
-      if (island && coast.f === 'song') near.add(p === 'song' ? 'liuqiu' : 'song');
-    }
-    return near;
-  }
   function powerText(f, myPower) {
     const rank = GAME.greatPowerRank(f);
     if (rank) return `<span class="${rank === '方兴' ? 'note' : 'neg'}">${rank}</span>`;
@@ -2580,14 +2564,14 @@ var UI = (function () {
     const color = op >= 0 ? 'pos' : 'neg';
     return `<span class="opinion ${color}">${op ? sgn(op) : 0}<span class="opinion-bar" aria-hidden="true"><i style="width:${width}%;left:${op < 0 ? 50 - width : 50}%"></i></span></span>`;
   }
-  function diplomacyButtons(f, myPower, inline = false) {
+  function diplomacyButtons(f, myPower, inline = false, neighbors) {
     const r = GAME.getRel(P(), f);
     const btn = (action, text, main, extra = '') => `<button type="button" class="btn sm ${main && !inline ? 'red' : ''}" data-d="${action}" data-f="${f}" ${extra}>${text}</button>`;
     const envoy = btn('envoy', `遣使 ${GAME.envoyCost(P())}`, !r.war);
     const member = GAME.leagueMember(f);
     const intrigue = member ? btn('intrigue', '离间') : '';
-    const terms = GAME.vassalTerms(f, myPower);
-    const invest = terms?.ok ? btn('vassal', '册封', false, 'title="册为藩属，罢兵输贡，从我征伐"') : '';
+    const terms = GAME.vassalTerms(f, myPower, neighbors);
+    const invest = terms?.ok ? btn('vassal', '册封', false, 'title="成为藩属后会进贡和协助作战，并保留自己的领地"') : '';
     const marry = GAME.marriageTerms(f)?.ok ? btn('marry', '联姻', false, 'title="宗室女下嫁，155 周内对方不犯边"') : '';
     if (r.war) return btn('peace', '议和', true, `title="和约 ${GAME.weeks(GAME.peaceTruce(P(), f))} 周"`) + envoy + btn('bribe', '收买敌将') + intrigue +
       (EVENTS.erShengRansomTerms(f) ? btn('qin-ransom', '以岁币赎还渊圣') : '') +
@@ -2680,7 +2664,7 @@ var UI = (function () {
       return;
     }
     if (action === 'vassal') {
-      confirmBox(`册封【${facName(f)}】为藩。两国自此休兵结盟，其国每周按收入的 ${Math.round(DATA.VASSAL.tribute * 100)}% 入贡，并从我朝出征。`,
+      confirmBox(`册封【${facName(f)}】为藩属？两国停战结盟。对方保留自己的城池和军队，每周按收入的 ${Math.round(DATA.VASSAL.tribute * 100)}% 进贡，并协助作战。`,
         () => { const result = GAME.investVassal(f); RENDER.buildPolitical(); finish(result); }, redraw);
       return;
     }
@@ -2725,7 +2709,7 @@ var UI = (function () {
   }
   function showDiplomacy() {
     const me = GAME.fac(P()), myPower = GAME.totalPower(P());
-    const near = dipFilter === 'neighbors' ? landNeighbors() : null;
+    const near = GAME.playerDiplomaticNeighbors();
     const list = Object.keys(me.met).filter(f => f !== P() && f !== 'rebel' && GAME.fac(f)?.alive)
       .filter(f => dipFilter === 'all' || (dipFilter === 'war' ? GAME.atWar(P(), f) :
         dipFilter === 'allies' ? GAME.allied(P(), f) : near.has(f)));
@@ -2746,13 +2730,13 @@ var UI = (function () {
           <span class="ledger-meta">${GAME.leagueMember(f) ? '<span class="neg">合纵</span>' : ''}${r.marriage ? '<span>姻亲</span>' : ''}
             <span>好感 ${sgn(Math.round(r.op))}</span><span>${cities} 城</span><span>国力 ${power}</span>${accords.map(a => `<span>${esc(a)}</span>`).join('')}</span></span></button></article>`;
       return `<tr class="card-link" data-nation="${f}"><td>${facSeal(f)}</td><td>${name}</td><td>${cities}</td><td>${power}</td><td>${opinion}</td>
-        <td>${relation}${accords.map(a => `<div class="note">${esc(a)}</div>`).join('')}</td><td>${tribute}</td><td><div class="record-actions">${diplomacyButtons(f, myPower, true)}</div></td></tr>`;
+        <td>${relation}${accords.map(a => `<div class="note">${esc(a)}</div>`).join('')}</td><td>${tribute}</td><td><div class="record-actions">${diplomacyButtons(f, myPower, true, near)}</div></td></tr>`;
     }).join('');
     const listHTML = !rows ? '<p class="note">此列暂无邦国。</p>' : phone.matches ? `<div class="ledger nation-ledger">${rows}</div>` :
       `<table class="t dip-table"><tr><th></th><th>国</th><th>城</th><th>国力</th><th>好感</th><th>关系</th><th>岁币</th><th>操作</th></tr>${rows}</table>`;
     openModal(`<h1>鸿胪寺</h1><div class="scroll dip-page ${phone.matches ? 'ledger' : ''}" style="max-height:70vh">${threatSummary()}
       ${filterTabs('dipfilter', '外交筛选', choices, dipFilter)}${listHTML}
-      <p class="note">这里只列出已结识的国家。陆地接壤或隔海相邻都算邻国。派使者和通商可以提高好感。无理由宣战或违反条约会降低邻国和对方盟友的好感。</p></div>`, { width: '980px' });
+      <p class="note">这里只列出已结识的国家。陆地接壤或隔海相邻都算邻国。派使者和通商可以提高好感。无理由宣战或违反条约会降低邻国和对方盟友的好感。册封只对弱小邻国开放，藩属保留自己的领地。</p></div>`, { width: '980px' });
     $('modal').onclick = e => {
       const action = e.target.closest('[data-d]');
       if (action) { diplomacyAction(action.dataset.d, action.dataset.f, showDiplomacy); return; }
@@ -2855,7 +2839,7 @@ var UI = (function () {
     present();
   }
   function showCourtPlan(motion) {
-    const border = motion === 'war' ? landNeighbors() : new Set();
+    const border = motion === 'war' ? GAME.playerDiplomaticNeighbors() : new Set();
     const targets = Object.keys(GAME.fac(P()).met).filter(f => GAME.fac(f)?.alive && f !== 'rebel' &&
       (GAME.atWar(P(), f) || (border.has(f) && !GAME.allied(P(), f))));
     const plan = COURT.PLANS[motion];
@@ -3752,7 +3736,7 @@ var UI = (function () {
       <h3>封爵与册封藩属</h3><ul>
       <li>在将领详情中，可以逐级封爵。文臣看功绩，武将看主将胜场，两种路线都需要满足等级、君主权威和费用条件。封爵也能提高忠诚。侯及以上的将领在远地统领重兵且忠诚较低时，朝廷可能讨论召回、安抚或暂不处理。</li>
       <li>两名伯及以上的将领带兵，且君主权威足够时，朝臣可能建议通过杯酒释兵权收回兵权。</li>
-      <li>鸿胪寺可册封有好感或有意议和的弱国。藩属会进贡并协助作战。满约 258 周且好感达到 70 后，可能请求归附。</li></ul>
+      <li>鸿胪寺可册封已结识的弱小邻国。对方国力须低于我方四分之一。达到国力条件后，对方好感须达到 40，或与我方交战且愿意议和。藩属会进贡和协助作战，城池仍归该国，也不计入统一进度。</li></ul>
       <h3>宗室联姻</h3><ul>
       <li>两国停战且关系良好时，可在鸿胪寺安排宗室联姻。联姻国 155 周内不会进攻我方，258 周内较少加入针对我方的联盟。</li>
       <li>较强的邻国可能在获胜后派使者求亲。可以准备嫁妆同意、改付岁币或拒绝。保护期限随难度变化。战时同意联姻会让对方更愿意议和，战斗仍会继续。</li>

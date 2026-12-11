@@ -812,14 +812,6 @@ var EVENTS = (function () {
       text: p => `【${fac(p.leader).name}】执诸国牛耳，与${p.members.filter(f => f !== p.leader).map(f => fac(f).name).join('、')}歃血为盟。探报诸国约于大约 ${GAME.weeks(p.delay)} 周后一起进攻。`,
       choices: [{ t: '知道了', fn: () => {} }],
     },
-    vassalAnnex: {
-      title: p => fac(p.from).name + '请纳土',
-      text: p => `【${fac(p.from).name}】奉藩有年，今遣使携版籍至阙，愿尽纳山川城邑，编户为我朝之民。`,
-      choices: [
-        { t: '同意对方归附', d: '对方城池全部归我方，计入统一进度', fn: p => GAME.annexVassal(p.from) },
-        { t: '保留藩属关系', d: '对方保留领地，继续进贡', fn: () => {} },
-      ],
-    },
     marriageRequest: {
       title: p => fac(p.from).name + '遣使求亲',
       text: p => `【${fac(p.from).name}】挟兵威遣使至阙，请我朝下嫁宗室女。群臣以为此议有损国体，然边患未息，亦有主张姑为缓计者。`,
@@ -3327,7 +3319,7 @@ var EVENTS = (function () {
     if (p.ev === 'offeredTreasure') return !G().itemsTaken[p.item] && !GAME.itemEquipReason(playerGeneral(p.gen), p.item);
     if (p.ev === 'peaceoffer' || p.ev === 'longxingPeace') return alive(p.from) && GAME.atWar(P(), p.from);
     if (p.ev === 'leagueMuster') return G().flags.league?.stage === 'ally' && G().flags.league.leader === p.leader;
-    if (p.ev === 'vassalAnnex') return GAME.canAnnexVassal(p.from);
+    if (p.ev === 'vassalAnnex') return false;
     if (p.ev === 'marriageRequest') return alive(p.from) && G().court?.clan?.brides > 0;
     if (p.ev === 'marriageHeir') return GAME.canAcceptMarriageHeir(p.from);
     if (p.ev === 'court_overmighty') return !!COURT.powerBase(p.gen);

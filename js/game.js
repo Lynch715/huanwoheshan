@@ -4841,8 +4841,12 @@ var GAME = (function () {
     }
     return { ok: false, msg: `【${fac(to).name}】婉拒结盟（需好感 70，或 40 且有共同的敌人）。` };
   }
-  function vassalTerms(f, power = totalPower(S.player)) {
+  function isKnownDiplomaticNeighbor(f, neighbors) {
+    return !!fac(S.player).met[f] && (neighbors ?? playerDiplomaticNeighbors()).has(f);
+  }
+  function vassalTerms(f, power = totalPower(S.player), neighbors) {
     if (f === S.player || f === 'rebel' || !fac(f)?.alive || vassalLord(f)) return null;
+    if (!isKnownDiplomaticNeighbor(f, neighbors)) return { ok: false, msg: '只能册封已经结识的邻国。' };
     const r = getRel(S.player, f), rules = DATA.VASSAL;
     if (totalPower(f) >= power * rules.power) return { ok: false, msg: '对方国力必须低于我方的四分之一。' };
     if (r.op < rules.opinion && (!r.war || aiWantsPeace(f, S.player) <= 0)) {
@@ -4852,7 +4856,7 @@ var GAME = (function () {
   }
   function investVassal(f) {
     const terms = vassalTerms(f);
-    if (!terms?.ok) return terms || { ok: false, msg: '此邦不可册封。' };
+    if (!terms?.ok) return terms || { ok: false, msg: '目前无法册封这个国家。' };
     return sealVassalage(f);
   }
   function sealVassalage(f, p = S.player) {
@@ -4867,16 +4871,8 @@ var GAME = (function () {
     log(msg, p === S.player ? 'dip' : 'world');
     return { ok: true, msg };
   }
-  function canAnnexVassal(f) {
-    if (!fac(f)?.alive || vassalLord(f) !== S.player) return false;
-    const r = getRel(S.player, f);
-    return !r.war && coalitionDue(r.vassal.since + DATA.VASSAL.annexSeasons) && r.op >= DATA.VASSAL.annexOpinion;
-  }
-  function annexVassal(f) {
-    if (!canAnnexVassal(f)) return false;
-    return annexVassalTo(f, S.player);
-  }
   function annexVassalTo(f, p) {
+    if (p === S.player || vassalLord(f) !== p) return false;
     const seats = citiesOf(f);
     for (const c of seats) {
       if (c.governor != null) unassign(c.governor);
@@ -4891,8 +4887,7 @@ var GAME = (function () {
     for (const c of S.cities) c.trade = c.trade.filter(t => !atWar(c.f, city(t).f));
     factionDies(f, null, true);
     S._playerThreat = null;
-    if (p === S.player) log(`【${fac(f).name}】纳土归附，${seats.length} 城编入版籍。`, 'big');
-    else log(`${fac(p).name}吞并${fac(f).name}，${seats.length} 座城池归该国。`, 'world');
+    log(`${fac(p).name}吞并${fac(f).name}，${seats.length} 座城池归该国。`, 'world');
     updateVisibility();
     checkVictory();
     return true;
@@ -4931,9 +4926,6 @@ var GAME = (function () {
           declareWar(f, p, true, true);
           log(`【${F.name}】自立后从诸国合纵，举兵犯境。`, 'war');
         }
-      } else if (!r.vassal.petitioned && canAnnexVassal(f)) {
-        r.vassal.petitioned = true;
-        S.pending.push({ ev: 'vassalAnnex', from: f });
       }
     }
   }
@@ -5009,7 +5001,8 @@ var GAME = (function () {
   function canAcceptMarriageHeir(f) {
     if (!fac(f)?.alive || vassalLord(f)) return false;
     const marriage = getRel(S.player, f).marriage, rules = DATA.MARRIAGE;
-    return !!marriage && coalitionDue(marriage.t + rules.heirSeasons) && totalPower(f) < totalPower(S.player) * rules.heirPower;
+    return !!marriage && coalitionDue(marriage.t + rules.heirSeasons) &&
+      totalPower(f) < totalPower(S.player) * rules.heirPower && isKnownDiplomaticNeighbor(f);
   }
   function acceptMarriageHeir(f) {
     if (!canAcceptMarriageHeir(f)) return { ok: false, msg: '此议已不可行。' };
@@ -5017,6 +5010,16 @@ var GAME = (function () {
   }
   function playerBorders() {
     return landBorders(citiesOf(S.player), new Set([S.player]));
+  }
+  function playerDiplomaticNeighbors() {
+    const near = playerBorders(), p = S.player;
+    if ((p === 'song' || p === 'liuqiu') && fac('song')?.alive && fac('liuqiu')?.alive) {
+      const port = S.cities.find(c => c.name === '泉州' && c.f === 'song');
+      if (port && citiesOf('liuqiu').some(c => c.port && port.seas.some(sea => c.seas.includes(sea)))) {
+        near.add(p === 'song' ? 'liuqiu' : 'song');
+      }
+    }
+    return near;
   }
   function marriageTurn() {
     const p = S.player, rules = DATA.MARRIAGE, clan = S.court?.clan;
@@ -5647,7 +5650,7 @@ var GAME = (function () {
     o.tileCity = o.tileCityFmt === 16 ? Int32Array.from(decodeTA(o.tileCity, Int16Array)) : decodeTA(o.tileCity, Int32Array);
     o.explored = decodeTA(o.explored, Uint8Array);
     o.visible = new Uint8Array(GEO.W * GEO.H);
-    o.pending = o.pending || [];
+    o.pending = (o.pending || []).filter(p => p.ev !== 'vassalAnnex');
     if (!o.scale) { o.doy = o.season * 90 + 1; o.T = o.turn; }
     o.scale = 7;
     S = o;
@@ -5842,9 +5845,9 @@ var GAME = (function () {
     PACTS, pact, pactWeeks, pactTerms, signPact, commonRivals, peacePledges, vassalLord, pactCooperation, recordPactAid, warBreach,
     defenseCallReady, defenseObligation, answerDefense,
     leagueMember, coalitionGiftTerms, answerCoalition, intrigueTerms, intrigue,
-    vassalTerms, investVassal, canAnnexVassal, annexVassal, mutiny,
+    vassalTerms, investVassal, mutiny,
     marriageTerms, marry, marriageProtects, marriageTribute, marriageRequestTerms, answerMarriageRequest, canAcceptMarriageHeir, acceptMarriageHeir,
-    playerBorders, coalitionDue,
+    playerBorders, playerDiplomaticNeighbors, coalitionDue,
     totalPower, militaryPower, playerThreat, difficultyRules, citiesOf, hasTech, availableTechs, techCost, setResearch, tradeSlots, routeTargets, routeValue, openRoute, canRoute, captureCity,
     nearPlayer, updateVisibility, revealAround, assignTerritory, sumStr, rebellion, factionDies, checkVictory, finishGame, rnd, ri, pick, clamp,
   };

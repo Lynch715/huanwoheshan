@@ -358,10 +358,11 @@ var AI = (function () {
     }
     if (flags.autoVassalT != null && !GAME.coalitionDue(flags.autoVassalT + 8)) return;
     const power = GAME.totalPower(s.player);
+    const borders = GAME.playerBorders();
     let choice = null, opinion = DATA.VASSAL.opinion - 1;
-    for (const f of GAME.playerBorders()) {
+    for (const f of borders) {
       const op = GAME.getRel(s.player, f).op;
-      if (op > opinion && op >= DATA.VASSAL.opinion && GAME.vassalTerms(f, power)?.ok) {
+      if (op > opinion && op >= DATA.VASSAL.opinion && GAME.vassalTerms(f, power, borders)?.ok) {
         choice = f;
         opinion = op;
       }
@@ -403,11 +404,6 @@ var AI = (function () {
     if (p.ev === 'cityPromotion') {
       const c = GAME.city(p.city);
       return c.role ? 0 : Object.keys(DATA.CITY_ROLES).indexOf(preferredRole(c, isBorder(c, enemiesOf(c.f))));
-    }
-    if (p.ev === 'vassalAnnex') {
-      const owned = S().cities.filter(c => c.f).length;
-      const extraShare = GAME.citiesOf(p.from).length * (1 - DATA.VASSAL.share) / owned;
-      return GAME.playerThreat().score + extraShare >= GAME.difficultyRules().coalition.threat ? 1 : 0;
     }
     return 0;
   }
