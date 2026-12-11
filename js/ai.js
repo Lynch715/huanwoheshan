@@ -25,7 +25,7 @@ var AI = (function () {
     // 本次任官、组军只改将领身份，复用归属名单，挑选时仍读最新身份。
     let officers;
     const roster = () => officers ??= S().generals.filter(g => g.f === f);
-    fillDeputies(f, S().armies, roster);
+    if (f === S().player || F.rebel) fillDeputies(f, S().armies, roster);
     if (f === 'rebel' && !cities.length) {
       for (let i = 0; i < GAME.seasonPulses(MARCHES_PER_SEASON); i++) {
         if (marches) marches.push({ time: GAME.seasonPulseTime(MARCHES_PER_SEASON, i), march: rebelArmies });
@@ -35,14 +35,16 @@ var AI = (function () {
     }
     let enemies = enemiesOf(f);
     if (!F.rebel) manageGrain(F, cities, enemies);
+    const review = [13, 10, 8, 6][S().difficulty];
+    if (!F.rebel && (S().turn === 0 || (S().turn + (F.capital || 0)) % review === 0)) governCities(cities, roster);
     const regional = regionalTurn(F, cities, enemies);
     if (regional?.opened) enemies = enemiesOf(f);
     research(f);
-    const preparing = regional && regionalPrepare(F, cities, enemies, roster, regional.plan);
+    const preparing = regional && regionalPrepare(F, cities, enemies, regional.plan);
     if (!preparing) {
       maintainUnits(F);
       if (f === S().player) dismissForDebt(F, cities, enemies);
-      economy(f, cities, enemies, roster);
+      economy(f, cities, enemies);
       if (f !== S().player && !F.rebel && typeof COURT !== 'undefined') awardRanks(F, roster);
     }
     const declared = f !== 'rebel' && (opportunisticBreach(F, cities, enemies) || diplomacy(f, enemies));
@@ -157,13 +159,10 @@ var AI = (function () {
     return { plan, opened };
   }
 
-  function regionalPrepare(F, cities, enemies, roster, plan) {
+  function regionalPrepare(F, cities, enemies, plan) {
     const week = elapsedWeeks(), weekly = weeklyGrain(F);
     const newTowns = cities.filter(c => c.recentCapture && Math.round((S().T - c.recentCapture.t) * 90) < 26 * 7);
-    if (newTowns.length && week % 4 === 0) {
-      governCities(newTowns, roster);
-      if (weekly < 2) prioritizeFood(F, newTowns);
-    }
+    if (newTowns.length && week % 4 === 0 && weekly < 2) prioritizeFood(F, newTowns);
     if (foodBudgetTight(F)) {
       if (F.food >= 35 && week % 4 === 0 && GAME.foodStorage(F.id, cities) >= F.food + 100) {
         EVENTS.buyFamineGrain(F.id, 1, { target: Math.max(110, -weekly * 12), reserve: 115 });
@@ -184,8 +183,12 @@ var AI = (function () {
         .sort((a, b) => counts[b] - counts[a] || (a < b ? -1 : 1))[0];
     }
     const id = plan.unit, info = GAME.unitStudyInfo(F.id, id, true);
-    if (!info || info.done || info.order || F.gold < 45 && (F.income.gold || 0) <= (F.income.upkeep || 0)) return false;
+    if (!info || info.done || info.order || Object.keys(F.unitStudies || {}).length >= DATA.UNIT_STUDY.aiConcurrent[S().difficulty] ||
+        F.gold < 45 && (F.income.gold || 0) <= (F.income.upkeep || 0)) return false;
     const reserve = enemies.some(foe => foe !== 'rebel') ? 60 : 45, foodNeed = info.food + reserve - Math.min(0, weekly) * 8;
+    const netGold = ((F.income.gold || 0) + (F.income.trib || 0) - (F.income.upkeep || 0)) * GAME.E();
+    const canSave = (gold, food) => F.gold + Math.max(0, netGold) * 13 >= gold + reserve &&
+      F.food + Math.max(0, weekly) * 13 >= food;
     if (info.lacks.length) {
       const key = info.facilities.find(x => !x.ready)?.key;
       if (cities.some(c => c.queue.some(q => q.kind === 'b' && q.id === key))) return false;
@@ -195,49 +198,79 @@ var AI = (function () {
         if (b.blocked || b.unavailable || b.done || b.noSpace) continue;
         if (b.reason === '' && F.gold - b.gold >= reserve && F.food - b.food >= reserve && GAME.queueBuilding(c.id, key)) return true;
         if (week % 4 === 0 && F.food < b.food + reserve) EVENTS.buyFamineGrain(F.id, 1, { target: b.food + reserve, reserve: reserve + b.gold });
-        return true;
+        return canSave(b.gold, b.food + reserve);
       }
       return false;
     }
     if (week % 4 === 0 && F.food < foodNeed && F.food + 100 <= GAME.foodStorage(F.id, cities)) {
       EVENTS.buyFamineGrain(F.id, 1, { target: foodNeed, reserve: info.gold + reserve });
     }
-    if (F.gold - info.gold >= reserve && F.food >= foodNeed) GAME.startUnitStudy(F.id, id, true);
+    if (F.gold - info.gold >= reserve && F.food >= foodNeed && GAME.startUnitStudy(F.id, id, true)) return true;
     // 暂缓非急需支出，粮钱更紧张时仍执行常规补粮与生产。
-    if (GAME.seasonPulses(1)) governCities(cities, roster);
     if (weekly < 1 && week % 4 === 0) prioritizeFood(F, cities);
-    return true;
+    return canSave(info.gold, foodNeed);
   }
 
   function awardRanks(F, roster) {
     const level = S().difficulty, interval = [24, 16, 12, 8][level];
     if (S().turn % interval !== 0 || F.gold < 160) return;
     const reserve = level === 3 ? 100 : 180;
-    const ready = roster().filter(g => (g.lv || 1) >= 2).map(g => ({ g, terms: COURT.rankTerms(g, true) }))
-      .filter(({ terms }) => terms && !terms.reason && F.gold - terms.cost >= reserve)
-      .sort((a, b) => b.terms.rank - a.terms.rank || b.terms.merit - a.terms.merit || a.g.id - b.g.id);
+    const ready = [];
+    for (const g of roster()) {
+      if ((g.lv || 1) < 2) continue;
+      const army = g.status === 'army' ? GAME.army(g.loc) : null;
+      const town = g.status === 'gov' ? GAME.city(g.loc) : null;
+      const civil = GAME.rankIdentity(g) === 'civil';
+      let use = 0;
+      if (civil && town?.f === F.id) use = town.pop * 6;
+      if (civil && army?.deputy === g.id) use = GAME.sumStr(army.units) / 70;
+      if (!civil && army?.gen === g.id) use = GAME.sumStr(army.units) / 40;
+      if (!use) continue;
+      const terms = COURT.rankTerms(g, true);
+      if (terms && !terms.reason && F.gold - terms.cost >= reserve) ready.push({ g, score: use / terms.cost });
+    }
+    ready.sort((a, b) => b.score - a.score || a.g.id - b.g.id);
     if (ready.length) COURT.grantRank(ready[0].g, true);
+  }
+
+  function militaryMix(f, cities) {
+    const counts = {};
+    const count = (units, weight) => {
+      for (const u of units) {
+        const base = DATA.unitBase(u.t);
+        counts[base] = (counts[base] || 0) + u.s * weight;
+      }
+    };
+    for (const c of cities) count(c.garrison, 1);
+    for (const a of S().armies) if (a.f === f && a.frontier == null) count(a.units, 2);
+    return counts;
   }
 
   function trainUnitTypes(F, cities, enemies) {
     const { aiInterval, aiConcurrent } = DATA.UNIT_STUDY, level = S().difficulty;
     const interval = excessCash(F) ? Math.min(4, aiInterval[level]) : aiInterval[level];
     if (F.rebel || foodBudgetTight(F) || S().turn % interval !== 0 || Object.keys(F.unitStudies || {}).length >= aiConcurrent[level]) return;
-    const counts = {};
-    for (const c of cities) for (const u of c.garrison) {
-      const base = DATA.unitBase(u.t);
-      counts[base] = (counts[base] || 0) + u.s;
-    }
-    for (const a of S().armies) if (a.f === F.id) for (const u of a.units) {
-      const base = DATA.unitBase(u.t);
-      counts[base] = (counts[base] || 0) + u.s * 2;
-    }
+    const counts = militaryMix(F.id, cities);
     if (F.id === 'liuqiu') counts.navy = (counts.navy || 0) * 2;
-    const goldReserve = level === 3 ? 35 : 80, foodReserve = enemies.some(f => f !== 'rebel') ? 60 : 32;
+    const smart = F.id !== S().player;
+    const income = F.income || {};
+    const netGold = ((income.gold || 0) + (income.trib || 0) - (income.upkeep || 0)) * 7 / 90;
+    const goldReserve = (level === 3 ? 35 : 80) - (smart ? Math.min(0, netGold) * 8 : 0);
+    const foodReserve = enemies.some(f => f !== 'rebel') ? 60 : 32;
+    const foodAfterReserve = F.food - foodReserve + Math.min(0, weeklyGrain(F)) * 8;
+    const value = (id, info) => {
+      if (!smart) return counts[id];
+      const earlier = DATA.UNIT_STUDY.tiers[info.current - 1], later = DATA.UNIT_STUDY.tiers[info.next - 1];
+      const unit = U[id];
+      const gain = id === 'navy' ? unit.sea * (later.atk - earlier.atk) : unit.atk * (later.atk - earlier.atk);
+      const defense = (id === 'navy' ? unit.sea : unit.def) * (later.def - earlier.def);
+      return counts[id] * (gain + defense) / (info.gold + info.food * .8 + info.weeks * 2);
+    };
     const choices = Object.keys(counts).map(id => ({ id, info: GAME.unitStudyInfo(F.id, id, true) }))
-      .filter(({ info }) => info?.reason === '' && F.gold - info.gold >= goldReserve &&
-        F.food - info.food + Math.min(0, weeklyGrain(F)) * 8 >= foodReserve)
-      .sort((a, b) => counts[b.id] - counts[a.id] || a.info.gold - b.info.gold);
+      .filter(({ id, info }) => info?.reason === '' && (!smart || counts[id] >= 150) &&
+        F.gold - info.gold >= goldReserve && info.food <= foodAfterReserve)
+      .map(({ id, info }) => ({ id, info, value: value(id, info) }))
+      .sort((a, b) => b.value - a.value || a.info.gold - b.info.gold);
     return choices.length > 0 && GAME.startUnitStudy(F.id, choices[0].id, true);
   }
 
@@ -402,17 +435,51 @@ var AI = (function () {
     if (!av.length) return;
     const foodTech = !F.rebel && foodBudgetTight(F) && ['weitian', 'changping'].find(id => av.includes(id));
     if (foodTech) { F.research = foodTech; return; }
-    // 每项先抽一次浮动，排序只比较固定分数。浮动价差仍在六十之内。
-    const options = av.map(id => ({ id, score: DATA.TECHS[id].cost * (1 - (F.techLessons[id] || 0) * 0.2) + rand() * 60 }));
+    const smart = f !== S().player && !F.rebel;
+    let value = () => 0;
+    if (smart) {
+      const cities = GAME.citiesOf(f), ports = cities.filter(c => c.port).length;
+      const mix = militaryMix(f, cities);
+      const soldiers = Object.values(mix).reduce((sum, n) => sum + n, 0);
+      const atWar = enemiesOf(f).some(enemy => enemy !== 'rebel');
+      const seaShare = (mix.navy || 0) / Math.max(1, soldiers);
+      const tradeShare = ports / Math.max(1, cities.length);
+      const short = F.food < 150 && weeklyGrain(F) <= 1;
+      const equipment = new Set(Object.keys(mix).flatMap(base => {
+        const before = U[base], next = U[DATA.UPGRADES[base]];
+        return [before?.tech, next?.tech].filter(Boolean);
+      }));
+      value = id => {
+        const fx = GAME.techEff(id);
+        const support = (fx.foodPct || 0) * (short ? 6 : 2) + (fx.supply || 0) * (short ? 4 : 2) +
+          (fx.prodPct || 0) * 2 + (fx.sciPct || 0) * 2 + (fx.goldPct || 0) * 2 +
+          (fx.tradePct || 0) * tradeShare * 2 + (fx.seaMP || 0) * seaShare / 2;
+        const relevantUnits = Object.entries(fx.unit || {}).reduce((sum, [type, bonus]) =>
+          sum + bonus * (type === 'all' ? 1 : (mix[type] || 0) / Math.max(1, soldiers)), 0);
+        const forces = relevantUnits * 4 + (fx.landMP || 0) * .35 + (fx.morale || 0) * .07 +
+          (equipment.has(id) ? .25 : 0) + (id === 'haichuan' || id === 'zhinanzhen' ? tradeShare * .3 : 0);
+        return support + forces * (atWar ? 1.7 : 1);
+      };
+    }
+    // 先为每项抽一次浮动。排序只使用固定分数。
+    const options = av.filter(id => !smart || id !== 'beiwei' || f === 'song').map(id => ({
+      id, score: DATA.TECHS[id].cost * (1 - (F.techLessons[id] || 0) * .2) / (1 + value(id)) + rand() * (smart ? 35 : 60),
+    }));
     options.sort((a, b) => a.score - b.score);
-    F.research = options[0].id;
+    if (options.length) F.research = options[0].id;
   }
 
-  function chooseUnit(c, atWarNow) {
+  function chooseUnit(c, atWarNow, sustainable) {
     const F = GAME.fac(c.f);
-    const opts = GAME.unitOptions(c).filter(u => GAME.canAffordUnit(c, u));
+    const smart = c.f !== S().player && !F.rebel;
+    const opts = GAME.unitOptions(c).filter(u => GAME.canAffordUnit(c, u) && (!smart || sustainable(u)));
     if (!opts.length) return null;
     const nomad = DATA.NOMAD[F.culture];
+    const local = {};
+    if (smart) for (const unit of c.garrison) {
+      const base = DATA.unitBase(unit.t);
+      local[base] = (local[base] || 0) + unit.s / 100;
+    }
     const w = {};
     for (const o of opts) {
       const base = DATA.unitBase(o);
@@ -426,6 +493,11 @@ var AI = (function () {
       if (base === 'siege') v = atWarNow ? 0.8 : 0.1;
       if (base === 'navy') v = ['japan', 'england', 'venice', 'sicily', 'denmark', 'norway', 'goryeo', 'byz'].includes(c.f) ? 0.6 : 0.05;
       if (base === 'elite') v = 1.5;
+      if (smart) {
+        if (base === 'navy' && c.f === 'liuqiu') v = 2.5;
+        const tier = F.unitTiers?.[base] || 1;
+        v *= (1 + .22 * (tier - 1)) / (1 + .4 * (local[base] || 0));
+      }
       w[o] = o === 'mongol_keshig' && GAME.mongolCampaign(c.f) ? 6 : U[o].home ? v * 0.5 : v;
     }
     let tot = 0; for (const k in w) tot += w[k];
@@ -465,13 +537,31 @@ var AI = (function () {
   }
 
   function governCities(cities, roster) {
-    const vacancies = cities.filter(c => c.governor == null);
-    if (!vacancies.length) return;
-    const civil = roster().filter(g => GAME.availableIdle(g) && g.zheng >= g.tong)
-      .sort((a, b) => b.zheng - a.zheng);
-    if (!civil.length) return;
-    vacancies.sort((a, b) => b.pop - a.pop);
-    for (let i = 0; i < Math.min(vacancies.length, civil.length); i++) GAME.assignGovernor(civil[i].id, vacancies[i].id);
+    if (!cities.length) return;
+    const suited = g => g && g.zheng >= 60 && !(g.wound > 0) &&
+      (GAME.civil(g) || g.zheng >= g.tong && GAME.versatile(g));
+    const candidates = roster().filter(g => GAME.availableIdle(g) && suited(g));
+    if (!candidates.length) return;
+    const F = GAME.fac(cities[0].f), grainWeight = foodBudgetTight(F) ? 2 : 1;
+    const urgency = c => Math.max(0, 55 - c.loyalty);
+    const priority = c => c.pop + (c.cap ? 4 : 0) + urgency(c) * 2 + (c.buildings.academy || 0) * 3;
+    const seats = cities.map(c => ({ c, score: priority(c) })).sort((a, b) => b.score - a.score || a.c.id - b.c.id);
+    for (const { c } of seats) {
+      if (!candidates.length) break;
+      let best = null, benefit = c.governor == null ? 0 : 2;
+      for (const g of candidates) {
+        const gain = GAME.governorGain(g.id, c.id);
+        const score = (gain.food * grainWeight + gain.prod + gain.gold + gain.sci) * GAME.E() +
+          gain.loyalty * (urgency(c) > 0 ? 1 : .25);
+        if (score > benefit) { best = g; benefit = score; }
+      }
+      if (!best) continue;
+      const previous = GAME.gen(c.governor);
+      if (GAME.assignGovernor(best.id, c.id)) {
+        candidates.splice(candidates.indexOf(best), 1);
+        if (GAME.availableIdle(previous) && suited(previous)) candidates.push(previous);
+      }
+    }
   }
 
   function bestBuilding(options, border, c) {
@@ -578,17 +668,136 @@ var AI = (function () {
     }
     return ordered;
   }
-  function economy(f, cities, enemies, roster) {
+
+  function assessBuilding(c, id, quote, y, needs) {
+    const row = DATA.FACILITIES[id];
+    const effect = row?.[quote.level - 1][3] || GAME.bldEff(id);
+    const current = row?.[quote.level - 2]?.[3];
+    const change = key => (effect[key] || 0) - (current?.[key] || 0);
+    const food = change('food') + (GEO.river[c.tile] ? change('riverFood') : 0) +
+      (c.port ? change('coastFood') : 0) + y.food * change('foodPct');
+    // 用本城的产量和可通航港口估算收益。常平仓的入库增量由结算按实计算。
+    const trade = change('tradeSlot') > 0 ? GAME.routeTargets(c).slice(0, change('tradeSlot'))
+      .reduce((sum, port) => sum + GAME.routeValue(c, port), 0) : 0;
+    const gold = change('gold') + (c.port ? change('coastGold') : 0) +
+      (y.gold - y.trade) * change('goldPct') + y.trade * change('tradePct') + trade +
+      (id === 'quechang' ? DATA.STATE_ECONOMY.borderMarketGold : 0);
+    const work = change('prod') + y.prod * change('prodPct');
+    const learning = change('sci') + y.sci * change('sciPct');
+    const elapsed = quote.weeks || Math.ceil(quote.cost * 90 / Math.max(1, y.prod * 7));
+    const horizon = Math.max(0, 65 - elapsed) * 7 / 90;
+    let value = horizon * (food * needs.foodWeight + gold * needs.goldWeight + work * 1.35 + learning * .75);
+    value += change('happy') * (c.loyalty < 45 ? 4 : c.loyalty < 65 ? 2 : 1);
+    value += change('wall') * (needs.threat ? 1.15 : needs.border ? .55 : .07);
+    value += change('recruitCost') * (needs.border ? 90 : 32) + change('iron') * 4;
+    value += change('storage') * .025 + change('disaster') * (c.store < 0 ? 35 : 16);
+    value += change('medicine') * (needs.border && c.garrison.length >= 3 ? 125 : 20) + change('sight') * (needs.border ? 8 : 1);
+    if (needs.scholar) value += change('training') * 180;
+    if (id === 'stable' && needs.horse) value += 21 + change('horse') * 2;
+    if (id === 'arsenal' && quote.level > needs.arsenal) value += needs.drills * (quote.level === 1 ? 20 : 12);
+    if (id === 'waterFort' && quote.level > needs.waterFort) value += needs.fleet * 10;
+    if (id === 'dock' && c.port && needs.fleet) value += 14;
+    if (needs.promotion) {
+      const u = needs.promotion;
+      if (quote.level === 1 && GAME.buildingCount(c) < u.buildings) value += 9;
+      if (id === u.need && !c.buildings[id] || u.anyOf?.includes(id) && !u.anyOf.some(b => c.buildings[b])) value += 24;
+    }
+    return (value - quote.gold * needs.goldCost - quote.food * needs.foodWeight * .30) / (elapsed + 4);
+  }
+
+  function developCities(F, cities, enemies) {
+    const level = S().difficulty;
+    const hostility = enemies.some(f => f !== 'rebel');
+    const weekly = weeklyGrain(F);
+    const upkeep = (F.income.upkeep || 0) * 7 / 90;
+    const cashFloor = Math.max([90, 75, 65, 55][level], upkeep * 10);
+    const grainFloor = (hostility ? 65 : 50) - Math.min(0, weekly) * 8;
+    const goldCost = .24 - richness(F) * .12;
+    const slots = Math.max(1, Math.ceil(cities.length * [.65, .75, .83, .9][level]));
+    const fundedSlots = Math.max(1, Math.ceil(cities.length * [.20, .25, .32, .40][level]));
+    let available = slots, funded = fundedSlots;
+    for (const c of cities) {
+      const active = c.queue[0];
+      if (!active || !['b', 'tier', 'work'].includes(active.kind)) continue;
+      available--;
+      if (active.timed || active.kind === 'work') funded--;
+    }
+    const canSpend = ({ gold, food }) => (!gold || F.gold - gold >= cashFloor) && (!food || F.food - food >= grainFloor);
+    const ships = [...cities.flatMap(c => c.garrison), ...S().armies.filter(a => a.f === F.id && a.frontier == null).flatMap(a => a.units)];
+    const fleet = Math.min(3, fleetStrength(ships) / 1000);
+    const drills = ['inf', 'bow', 'cav'].filter(id => (F.unitTiers?.[id] || 1) < 3 && !F.unitStudies?.[id]).length;
+    const facility = id => cities.reduce((best, c) => Math.max(best, c.buildings[id] || 0,
+      c.queue.find(q => q.kind === 'b' && q.id === id)?.level || 0), 0);
+    const arsenal = facility('arsenal'), waterFort = facility('waterFort');
+    const orders = [];
+    for (const c of cities) {
+      if (c.queue.length) continue;
+      const threat = GAME.enemyAdjacent(c.tile, F.id);
+      const canPromote = !threat && GAME.canUpgradeCity(c);
+      const urgent = canPromote && c.pop >= GAME.cityTier(c).pop - 2;
+      if (!threat && !urgent && available <= 0 || threat && c.garrison.length < 2) continue;
+      const border = threat || isBorder(c, enemies);
+      if (!urgent && hostility && (border || c.cap) && c.garrison.length < 2) continue;
+      const y = GAME.cityYield(c);
+      const u = DATA.CITY_TIERS[c.tier + 1]?.upgrade, gov = GAME.gen(c.governor);
+      const promotion = u && !c.cap && c.pop >= u.pop - 1 && gov && gov.zheng >= (u.governor || 0) ? u : null;
+      if (canPromote) {
+        const weeks = Math.ceil(GAME.tierUpgrade(c).cost * 90 / Math.max(1, y.prod * 7));
+        const score = (50 + y.food + y.prod + y.gold) / (weeks + 4);
+        orders.push({ c, score, tier: true, urgent });
+        if (urgent) continue;
+      }
+      const needs = { border, threat, arsenal, waterFort, drills, fleet, promotion, goldCost,
+        foodWeight: c.store < 0 ? 4 : weekly < .5 || F.food < 120 ? 2.7 : 1.45,
+        goldWeight: F.gold < cashFloor + 160 ? 1.75 : 1,
+        scholar: GAME.civil(gov) && (gov.lv || 1) < 10,
+        horse: DATA.NOMAD[F.culture] || border && F.horse > 5 };
+      const full = GAME.buildingFull(c);
+      for (const id in DATA.BUILDINGS) {
+        if (threat && id !== 'walls' && id !== 'wengcheng') continue;
+        const quote = GAME.buildingInfo(c, id, full);
+        if (quote.reason !== '' || quote.weeks && funded <= 0 || !canSpend(quote)) continue;
+        if (id === 'arsenal' && quote.level <= arsenal || id === 'waterFort' && quote.level <= waterFort) continue;
+        const score = assessBuilding(c, id, quote, y, needs);
+        if (score > 0.15) orders.push({ c, id, score, quote, threat });
+      }
+    }
+    const nationalFacility = new Set();
+    for (const order of orders.sort((a, b) => Number(!!b.urgent) - Number(!!a.urgent) || b.score - a.score || a.c.id - b.c.id)) {
+      const { c, id, quote, tier, threat, urgent } = order;
+      if ((available <= 0 && !threat && !urgent) || (quote?.weeks && funded <= 0) || c.queue.length ||
+          nationalFacility.has(id) || quote && !canSpend(quote)) continue;
+      if (!(tier ? GAME.queueTier(c.id) : GAME.queueBuilding(c.id, id))) continue;
+      available--;
+      if (quote?.weeks) funded--;
+      if (id === 'arsenal' || id === 'waterFort') nationalFacility.add(id);
+      // 仓底留足，再决定是否值得让升城和紧急城防提早完工。
+      if (!quote?.weeks && (tier || threat) && F.gold - GAME.hurryCost(c) >= cashReserve(F) && excessCash(F)) GAME.hurry(c.id);
+    }
+  }
+
+  function openTradeRoutes(cities) {
+    // 海贸不再依赖营造/征兵和换季正好落在同一周。
+    for (const c of cities) {
+      const slots = GAME.tradeSlots(c);
+      for (const t of c.trade.length < slots ? GAME.routeTargets(c) : []) {
+        if (c.trade.length >= slots || !GAME.openRoute(c.id, t.id).ok) break;
+      }
+    }
+  }
+
+  function economy(f, cities, enemies) {
     const F = GAME.fac(f), preserveGrain = !F.rebel && foodBudgetTight(F);
+    const developed = f !== S().player && f !== 'liuqiu' && f !== 'rebel';
+    if (developed && elapsedWeeks() % 4 === 0) openTradeRoutes(cities);
     if (preserveGrain) {
       prioritizeFood(F, cities);
-      if (GAME.seasonPulses(1)) governCities(cities, roster);
       return false;
     }
-    const invested = investCash(F, cities);
+    const invested = !developed && investCash(F, cities);
     const orders = GAME.seasonPulses(1);
     const advanced = f !== 'rebel' && S().turn % DATA.UNIT_STUDY.aiInterval[S().difficulty] === 0;
-    if (advanced) {
+    if (advanced && !developed) {
       const level = S().difficulty;
       const priority = f === 'liuqiu' ? ['arsenal', 'granary', 'waterFort', 'shibosi', 'beacon', 'clinic', 'academy'] :
         ['stable', 'arsenal', 'granary', 'clinic', 'beacon', 'academy', 'waterFort', 'shibosi'];
@@ -607,17 +816,22 @@ var AI = (function () {
       }
     }
     const training = !invested && trainUnitTypes(F, cities, enemies);
-    const wealthyRecruit = !invested && !training && excessCash(F) && S().turn % 4 === 0;
+    const growthRoom = developed && F.food + Math.min(0, weeklyGrain(F)) * 16 >= 130 && excessCash(F);
+    const wealthyRecruit = !invested && S().turn % 4 === 0 && (developed ? growthRoom : !training && excessCash(F));
+    if (developed && (orders || elapsedWeeks() % [5, 4, 3, 2][S().difficulty] === 0)) developCities(F, cities, enemies);
     if (!orders && !S().newSeason && !wealthyRecruit) return;
     const rk = richness(F);
     const atWarNow = enemies.filter(e => e !== 'rebel').length > 0;
     const armies = S().armies.filter(a => a.f === f && a.frontier == null);
-    const units = armies.reduce((s, a) => s + a.units.length, 0) + cities.reduce((s, c) => s + c.garrison.length, 0);
-    const targetUnits = Math.round((cities.length * (atWarNow ? 3.2 : 2) + 2 + (GAME.mongolCampaign(f) ? 10 : 0)) * (1 + 0.5 * rk));
+    // 残营按实兵计，尚未完成的征募则按满营预留钱粮与兵额。
+    const campCount = troops => developed ? GAME.sumStr(troops) / 500 : troops.length;
+    let units = armies.reduce((s, a) => s + campCount(a.units), 0) + cities.reduce((s, c) => s + campCount(c.garrison), 0);
+    const expansionBudget = growthRoom && (atWarNow || F.regionalPlan?.target != null)
+      ? Math.min(cities.length, Math.floor((F.gold - cashReserve(F) - 300) / 50)) : 0;
+    const targetUnits = Math.round((cities.length * (atWarNow ? 3.2 : 2) + 2 + (GAME.mongolCampaign(f) ? 10 : 0)) * (1 + 0.5 * rk) + expansionBudget);
     const inc = F.income || {};
     // 量入为出：粮钱入不敷出时不再扩军
     const broke = (F.food < 150 && weeklyGrain(F) < 0) || (F.gold < 100 && (inc.gold || 0) + (inc.trib || 0) - (inc.upkeep || 0) < 0);
-    if (orders) governCities(cities, roster);
     if (S().newSeason && !broke && f !== 'rebel' && F.gold >= DATA.STATE_ECONOMY.projectReserve) {
       const reserve = Math.max(DATA.STATE_ECONOMY.projectReserve, (F.income.upkeep || 0) * 4);
       if (S().newYear && armies.some(a => a.morale < 85)) {
@@ -634,16 +848,25 @@ var AI = (function () {
     const defending = shoreUpDefenses(f, cities) && atWarNow;
     const reserve = Math.max(500, (F.income.upkeep || 0) * 3);
     const canRush = c => F.gold - GAME.hurryCost(c) >= reserve;
+    const smartRecruit = f !== S().player && !F.rebel;
+    const recruitReserve = S().difficulty === 3 ? 35 : 55;
     // 将已经排队的营也计入粮耗，避免多个城分别通过同一份粮草预算。
     let committedGrain = 0;
     for (const c of cities) for (const q of c.queue) {
-      if (q.kind === 'u' || q.kind === 'elite') committedGrain += U[q.id].food;
+      if (q.kind === 'u' || q.kind === 'elite') {
+        committedGrain += U[q.id].food;
+        if (smartRecruit) units++;
+      }
     }
-    const canSustainRecruit = type => F.rebel || F.food +
-      12 * Math.min(0, weeklyGrain(F) - (committedGrain + U[type].food) * 7 / 90) >= 40;
+    const canSustainRecruit = type => F.rebel || (!smartRecruit || F.gold - Math.ceil(U[type].gold) >= recruitReserve) &&
+      F.food + 12 * Math.min(0, weeklyGrain(F) - (committedGrain + U[type].food) * 7 / 90) >= 40;
+    let rushRecruits = wealthyRecruit && growthRoom ? Math.min(3, Math.ceil(cities.length / 6)) : 0;
     const recruit = (c, type) => {
       if (!canSustainRecruit(type) || !GAME.queueUnit(c.id, type)) return false;
       committedGrain += U[type].food;
+      if (smartRecruit) units++;
+      if (rushRecruits && c.queue[0].cost > GAME.cityYield(c).prod * GAME.E() * 3 &&
+          F.gold - GAME.hurryCost(c) >= cashReserve(F) + 150 && GAME.hurry(c.id)) rushRecruits--;
       return true;
     };
     for (const c of cities) {
@@ -663,31 +886,34 @@ var AI = (function () {
           continue;
         }
       }
-      const ready = GAME.canUpgradeCity(c);
+      const ready = !developed && GAME.canUpgradeCity(c);
       if (ready && c.pop >= GAME.cityTier(c).pop - 2 && GAME.queueTier(c.id)) continue;
       const full = c.garrison.length >= GAME.garrisonCap(c);
       const wantG = 1 + (border ? 2 : 0) + (c.cap ? 1 : 0);
       let did = false;
       if (!full && (c.garrison.length < wantG || (!broke && units < targetUnits && (wealthyRecruit || rand() < 0.6))) && F.gold > 40) {
-        const u = chooseUnit(c, atWarNow);
+        const u = chooseUnit(c, atWarNow, canSustainRecruit);
         if (u && recruit(c, u)) did = true;
       }
-      if (!did && !broke && F.gold > 250 && c.buildings.barracks) did = improveEquipment(c, F);
+      if (!did && !broke && F.gold > (smartRecruit ? 180 : 250) && c.buildings.barracks) {
+        did = improveEquipment(c, F, smartRecruit, atWarNow && border);
+      }
       // 富余而守军已满：淘汰残兵与步卒，换练精兵
       if (!did && full && rk > 0.2 && !broke && rand() < 0.5 * rk) {
-        const better = chooseUnit(c, atWarNow);
+        const better = chooseUnit(c, atWarNow, canSustainRecruit);
         if (better && better !== 'inf' && better !== 'siege' && better !== 'navy') {
           let wi = -1, ws = 1e9;
           for (let i = 0; i < c.garrison.length; i++) { const u = c.garrison[i]; const sc = U[u.t].atk + U[u.t].def + u.s / 20; if ((u.t === 'inf' || u.s < 60) && sc < ws) { ws = sc; wi = i; } }
           if (wi >= 0 && U[better].atk + U[better].def > U[c.garrison[wi].t].atk + U[c.garrison[wi].t].def &&
               recruit(c, better)) {
-            c.garrison.splice(wi, 1);
+            const removed = c.garrison.splice(wi, 1);
+            if (smartRecruit) units -= campCount(removed);
             did = true;
           }
         }
       }
       if (!did && ready) did = GAME.queueTier(c.id);
-      if (!did) {
+      if (!did && !developed) {
         const opts = GAME.buildOptions(c);
         const needWalls = c.tier === 1 && GAME.buildingCount(c) >= GAME.cityTier(c).buildings - 2;
         const pri = [(border || needWalls) && 'walls', 'farm', 'quechang', 'market', 'temple', 'granary', 'academy', 'barracks', 'smithy', 'shibosi', DATA.NOMAD[F.culture] && 'stable', 'walls', 'workshop', c.port && rand() < 0.3 && 'dock'].filter(Boolean);
@@ -698,7 +924,10 @@ var AI = (function () {
           b = bestBuilding(opts.filter(id => !LEG.includes(id)), border);
         }
         if (b) GAME.queueBuilding(c.id, b);
-        else if (F.gold > 60 && !full && !broke) { const u = chooseUnit(c, atWarNow); if (u) recruit(c, u); }
+        else if (F.gold > 60 && !full && !broke) {
+          const u = chooseUnit(c, atWarNow, canSustainRecruit);
+          if (u) recruit(c, u);
+        }
       }
     }
     // 每季拨一次加急工费；周制不能在同一季反复支用整季额度。
@@ -707,16 +936,19 @@ var AI = (function () {
       for (const c of cs.slice(0, 2 + Math.round(6 * rk))) if (F.gold - GAME.hurryCost(c) > 200) GAME.hurry(c.id);
     }
     // 海贸
-    if (S().newSeason) for (const c of cities) {
+    if (!developed && S().newSeason) for (const c of cities) {
       while (c.trade.length < GAME.tradeSlots(c)) {
         const t = GAME.routeTargets(c)[0];
         if (!t || !GAME.openRoute(c.id, t.id).ok) break;
       }
     }
   }
-  function improveEquipment(c, F) {
+  function improveEquipment(c, F, smart, front) {
     const stationed = GAME.armyAt(c.tile);
-    const owners = stationed?.f === c.f && !stationed.path?.length ? [c, stationed] : [c];
+    const canSpareArmy = stationed?.f === c.f && !stationed.path?.length && (!smart || !front);
+    const owners = canSpareArmy ? [c, stationed] : [c];
+    const rate = smart ? GAME.cityYield(c).prod * GAME.E() : 1;
+    const reserve = smart ? Math.max(135, 12 * (F.income.upkeep || 0) * 7 / 90) : 200;
     let best = null;
     for (const owner of owners) {
       const orders = new Map();
@@ -724,10 +956,13 @@ var AI = (function () {
         if (u.training != null) return;
         if (!orders.has(u.t)) orders.set(u.t, GAME.upgradeInfo(owner, index, true));
         const order = orders.get(u.t);
-        if (!order.ok || F.gold - order.cost.gold < 200) return;
+        if (!order.ok || F.gold - order.cost.gold < reserve) return;
+        const weeks = Math.ceil(order.work / rate);
+        if (smart && (u.s < 60 || weeks > (front ? 8 : 12))) return;
         const next = U[order.id], prev = U[u.t];
         const gain = (next.atk + next.def - prev.atk - prev.def) + (next.sea || 0) - (prev.sea || 0);
-        const score = gain * (u.s / 100) * (1 + 0.1 * GAME.unitRank(u)) / (1 + order.cost.gold + order.work * 2);
+        const cost = smart ? order.cost.gold + order.cost.horse * 4 + order.cost.iron * 6 + weeks * 2 : order.cost.gold + order.work * 2;
+        const score = gain * (u.s / 100) * (1 + 0.1 * GAME.unitRank(u)) / (1 + cost);
         if (!best || score > best.score) best = { owner, index, score };
       });
     }
@@ -984,23 +1219,32 @@ var AI = (function () {
     return Pd / Math.max(Pa, 0.001);
   }
 
+  function commandValue(g, naval) {
+    if (!g) return 0;
+    const skill = name => GAME.hasSkill(g, name);
+    return g.tong * .55 + g.wu * .3 + g.zhi * .15 + GAME.rankBonus(g).command * 90 +
+      (skill('撼山') || skill('大汗') ? 16 : 0) + (skill('攻城') ? 7 : 0) + (skill('疾行') ? 5 : 0) +
+      (skill('运筹') ? 7 : 0) + (naval && skill('水战') ? 16 : 0);
+  }
+
   function fillDeputies(f, armies, roster) {
     const vacancies = armies.filter(a => a.f === f && a.frontier == null && a.gen != null && a.deputy == null);
     if (!vacancies.length) return;
     const idle = roster().filter(g => GAME.availableIdle(g) && !(g.wound > 0));
-    const civilian = idle.filter(GAME.civil);
-    const military = idle.filter(g => !GAME.civil(g));
-    for (const a of vacancies) {
-      const pool = civilian.length ? civilian : military;
-      if (!pool.length) break;
+    const priority = vacancies.map(a => ({ a, troops: GAME.sumStr(a.units) }))
+      .sort((a, b) => b.troops - a.troops || a.a.id - b.a.id);
+    for (const { a } of priority) {
+      if (!idle.length) break;
       const chief = GAME.gen(a.gen);
-      const supplement = g => Math.max(0, g.tong - chief.tong) + Math.max(0, g.wu - chief.wu) + Math.max(0, g.zhi - chief.zhi);
-      let best = 0;
-      for (let i = 1; i < pool.length; i++) {
-        const gain = supplement(pool[i]) - supplement(pool[best]);
-        if (gain > 0 || (gain === 0 && pool[i].zhi > pool[best].zhi)) best = i;
+      const supplement = g => Math.max(0, g.tong - chief.tong) * .8 + Math.max(0, g.wu - chief.wu) * .6 +
+        Math.max(0, g.zhi - chief.zhi) + (GAME.civil(g) ? Math.max(0, g.zhi - 50) * .3 : 0) +
+        (GAME.hasSkill(g, '运筹') && !GAME.hasSkill(chief, '运筹') ? 8 : 0);
+      let best = -1, value = 0;
+      for (let i = 0; i < idle.length; i++) {
+        const score = supplement(idle[i]);
+        if (score > value) { best = i; value = score; }
       }
-      GAME.setDeputy(a.id, pool.splice(best, 1)[0].id);
+      if (best >= 0) GAME.setDeputy(a.id, idle.splice(best, 1)[0].id);
     }
   }
 
@@ -1025,9 +1269,14 @@ var AI = (function () {
     const maxArmies = Math.max(1, Math.round(cities.length / 3) + (atWarNow ? 1 : 0) + (aiWar ? 1 : 0) + (GAME.mongolCampaign(f) ? 3 : 0) +
       Math.round(2 * richness(F)) + (fightSong ? rules.armies : 0) + Math.floor(GAME.greatPowerBonus(f, 'armies')));
     const defending = atWarNow && shoreUpDefenses(f, cities);
-    const lead = () => {
-      let best;
-      for (const g of roster()) if (GAME.availableIdle(g) && !(g.wound > 0) && (!best || g.tong > best.tong)) best = g;
+    const lead = (units, minCamps = 0) => {
+      const naval = units.some(u => DATA.unitBase(u.t) === 'navy');
+      let best, value = 0;
+      for (const g of roster()) {
+        if (!GAME.availableIdle(g) || g.wound > 0 || (GAME.civil(g) && g.tong < 65) || GAME.capFor(g.id) < minCamps) continue;
+        const score = commandValue(g, naval);
+        if (score > value) { best = g; value = score; }
+      }
       return best;
     };
     // 组建
@@ -1040,7 +1289,7 @@ var AI = (function () {
         const keep = isBorder(c, enemies) ? (defending ? 4 : 2) : 1;
         if (c.garrison.length < keep + 3 || GAME.armyAt(c.tile)) continue;
         if (!atWarNow && rand() > 0.15) continue;
-        const g = lead()?.id ?? null;
+        const g = lead(c.garrison)?.id ?? null;
         const cap = GAME.capFor(g);
         const take = Math.min(cap, c.garrison.length - keep);
         const idx = c.garrison.map((u, i) => i).sort((i, j) => (U[c.garrison[j].t].atk) - (U[c.garrison[i].t].atk)).slice(0, take);
@@ -1049,9 +1298,12 @@ var AI = (function () {
       }
     }
     // 补将
-    for (const a of armies) if (a.gen == null) {
-      const g = lead();
-      if (g && g.tong > g.zheng - 10) GAME.setArmyGeneral(a.id, g.id);
+    for (const a of armies) {
+      const old = GAME.gen(a.gen);
+      if (old && (GAME.cityAt(a.tile)?.f !== f || a.path?.length || GAME.enemyAdjacent(a.tile, f))) continue;
+      const g = lead(a.units, a.units.length - Math.floor(GAME.greatPowerBonus(f, 'camps')));
+      const naval = a.units.some(u => DATA.unitBase(u.t) === 'navy');
+      if (g && (!old || commandValue(g, naval) >= commandValue(old, naval) + 12)) GAME.setArmyGeneral(a.id, g.id);
     }
     fillDeputies(f, armies, roster);
     for (let round = 0; round < sorties; round++) {

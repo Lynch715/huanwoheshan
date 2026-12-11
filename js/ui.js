@@ -1,6 +1,6 @@
 // 界面与交互
 var UI = (function () {
-  const VERSION = '0.28.4';
+  const VERSION = '0.28.5';
   const CREATOR = '大老师', WECHAT = 'lynchrrr';
   const $ = id => document.getElementById(id);
   const U = DATA.UNITS, B = DATA.BUILDINGS, TECH = DATA.TECHS;
@@ -1105,9 +1105,11 @@ var UI = (function () {
   function centerCapital() { const c = GAME.city(GAME.fac(P()).capital); if (c) RENDER.centerOn(c.tile, 0.9); }
 
   // ---------- 侧栏 ----------
-  function refreshSide() {
+  function refreshSide(anchor) {
     const el = $('side');
     if (!S()) return;
+    const anchorTop = anchor && el.contains(anchor) ? anchor.getBoundingClientRect().top : null;
+    const hadFocus = anchorTop != null && document.activeElement === anchor;
     el.classList.toggle('city-drawer', sel?.type === 'city');
     if (!sel) { el.innerHTML = overviewHTML(); layoutText(el); showDisabledReasons(el); return; }
     if (sel.type === 'city') {
@@ -1125,6 +1127,14 @@ var UI = (function () {
     }
     layoutText(el); showDisabledReasons(el);
     renderOrderBar();
+    if (anchorTop != null) {
+      const { act, arg } = anchor.dataset;
+      const replacement = el.querySelector(`[data-act="${act}"][data-arg="${arg}"]`);
+      if (replacement) {
+        el.scrollTop += replacement.getBoundingClientRect().top - anchorTop;
+        if (hadFocus && !replacement.disabled) replacement.focus({ preventScroll: true });
+      }
+    }
   }
   function overviewHTML() {
     const F = GAME.fac(P());
@@ -1326,6 +1336,18 @@ var UI = (function () {
     }
     return q.kind === 'b' ? B[q.id].name + (q.level ? ' ' + q.level + ' 级' : '') : '募' + unitName(c.f, q.id);
   }
+  function cityQueueRows(c, rate, recruitOnly = false) {
+    let weeks = 0;
+    return c.queue.map((q, index) => {
+      weeks += projectWeeks(q, rate);
+      if (recruitOnly && q.kind !== 'u' && q.kind !== 'elite') return '';
+      const duration = Number.isFinite(weeks)
+        ? `${recruitOnly ? '预计还要' : '预计'} ${weeks} 周`
+        : '当前城中没有足够的工';
+      const cancel = recruitOnly ? '' : `<button class="btn sm" data-act="deq" data-arg="${index}">撤</button>`;
+      return `<div class="row" data-queue-index="${index}"><span class="grow">${cityQueueName(c, q)}<br>${meter(q.prog, q.cost, 'gold')}</span><span class="cost">${duration}</span>${cancel}</div>`;
+    }).join('');
+  }
   function eliteCard(a) {
     const info = GAME.eliteInfo(a), k = info.k;
     return `<div class="row elite-card"><div><b>岳家军亲兵</b><div class="note">招募要求本城有军营和马监。岳家军主将可以招募，其他主将须先研究背嵬法，费用高 30%。每军最多三营。兵种训练按整个势力判断。</div></div>
@@ -1381,14 +1403,7 @@ var UI = (function () {
       h += cityDevelopment(c);
       if (GAME.beaconThreat(c)) h += '<p class="note neg">烽燧发现敌军靠近。</p>';
       h += `<div class="sec">营造队列 ${c.queue.length && !c.queue[0].timed ? `<span class="r"><button class="btn sm" data-act="hurry" ${disabledBecause(fundsShortfall(GAME.fac(P()).gold, GAME.hurryCost(c)))}>加急 ${GAME.hurryCost(c)} 贯</button></span>` : ''}</div>`;
-      let rounds = 0;
-      h += c.queue.length ? c.queue.map((q, k) => {
-        const work = Math.max(0, q.cost - q.prog);
-        rounds += projectWeeks(q, y.prod * GAME.E());
-        const duration = Number.isFinite(rounds) ? '预计 ' + rounds + ' 周' : '当前城中没有足够的工';
-
-        return `<div class="row"><span class="grow">${cityQueueName(c, q)}<br>${meter(q.prog, q.cost, 'gold')}</span><span class="cost">${duration}</span><button class="btn sm" data-act="deq" data-arg="${k}">撤</button></div>`;
-      }).join('') : '<div class="note">空闲——请择一项营建或征兵。</div>';
+      h += cityQueueRows(c, y.prod * GAME.E()) || '<div class="note">空闲——请择一项营建或征兵。</div>';
       {
         const gold = GAME.fac(P()).gold, rk = GAME.reliefCost(c), mk = GAME.migrateCost(c);
         const rOk = GAME.reliefReady(c), mOk = GAME.migrateOk(c);
@@ -1452,6 +1467,8 @@ var UI = (function () {
       if (cap) h += `<div class="note">选择一营或多营进行调动。围城时守军停补，平时每周休整 +${weekly(DATA.UNIT_RECOVERY.garrison)}，耗用丁口。</div>`;
       if (a && a.f === P()) h += `<div class="row click" data-act="selarmy" data-arg="${a.id}"><span class="grow">城中驻有：<b>${esc(GAME.armyName(a))}</b>（${a.units.length} 营）</span><span class="cost">选取 ›</span></div>`;
       h += `<div class="sec">征兵<span class="r"><button class="btn sm" data-act="unit-study">兵种训练</button></span></div>`;
+      const recruitProgress = cityQueueRows(c, y.prod * GAME.E(), true);
+      if (recruitProgress) h += `<div class="recruit-progress"><div class="note">征兵进度</div>${recruitProgress}</div>`;
       if (!c.buildings.stable) h += '<p class="note">骑兵类需要在有马监的城池招募和换装。</p>';
       if (c.f === 'song') h += eliteCard(a?.f === P() ? a : null);
       for (const u of GAME.unitOptions(c)) {
@@ -1706,7 +1723,7 @@ var UI = (function () {
         if (queued) guide('recruit', true);
         else { toast('仅排入 0 营，户口或军资不足'); break; }
         toast(queued < count ? `仅排入 ${queued} 营` : `已排入 ${queued} 营`);
-        refreshSide(); refreshTop();
+        refreshSide(el); refreshTop();
         break;
       }
       case 'deq':
@@ -1744,7 +1761,7 @@ var UI = (function () {
       case 'delegate-all':
         showDelegationBatch(arg === 'on', returnToList(showCities)); break;
       case 'recruit-elite':
-        if (GAME.army(+arg)?.f === P() && GAME.queueElite(+arg)) { refreshSide(); refreshTop(); }
+        if (GAME.army(+arg)?.f === P() && GAME.queueElite(+arg)) { refreshSide(el); refreshTop(); }
         else toast(GAME.eliteInfo(GAME.army(+arg)).reason || '此军不可募背嵬');
         break;
       case 'gpick':

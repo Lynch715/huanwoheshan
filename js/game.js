@@ -3567,6 +3567,27 @@ var GAME = (function () {
       else (g.skills ||= []).push(o.s);
     }
   }
+  const AI_LEVEL_VALUE = {
+    govern: { zheng: 1.5, zhi: 1, '治世': 6, '理财': 6, '劝农': 6, '教化': 6 },
+    command: { tong: 1.5, wu: 1.2, '骁勇': 6, '坚守': 5, '守险': 4, '攻城': 7, '铁骑': 4, '神射': 4, '疾行': 7, '水战': 4 },
+    staff: { zhi: 1.5, tong: 1, '运筹': 6, '守险': 5, '坚守': 5 },
+  };
+  function aiLevelOption(g, track, opts) {
+    const role = AI_LEVEL_VALUE[track] ? track : trainingRole(g);
+    const weights = AI_LEVEL_VALUE[role], primary = TRAINING[role].stats[0];
+    const troops = g.status === 'army' ? army(g.loc)?.units : null;
+    const score = o => {
+      const base = weights[o.s] ?? .5;
+      if (o.k !== 'skill') return (o.v || 0) * (o.s === primary && g[primary] < 80 ? base + .75 : base);
+      const type = { '铁骑': 'cav', '神射': 'bow', '水战': 'navy' }[o.s];
+      const matches = type && troops?.some(u => {
+        const base = DATA.unitBase(u.t);
+        return base === type || type === 'cav' && ['hbow', 'hcav', 'elite'].includes(base) || type === 'bow' && base === 'hbow';
+      });
+      return base + (matches ? 3 : 0);
+    };
+    return opts.reduce((best, o) => score(o) > score(best) ? o : best);
+  }
   function gainExp(gid, amt, share = true, role) {
     const g = gen(gid); if (!g || g.status === 'dead') return;
     if (share && g.status === 'army') {
@@ -3579,7 +3600,7 @@ var GAME = (function () {
       g.lv++;
       const track = role || trainingRole(g), rolls = levelRolls(), opts = levelOptions(g, track, rolls);
       if (g.f === S.player) { S.pending.push({ ev: 'levelup', gen: g.id, lv: g.lv, turn: S._levelTurn ?? S.turn, opts, track, rolls }); log(`${g.name}积功晋升至 ${g.lv} 级。`, track === 'govern' ? 'eco' : 'mil'); }
-      else applyLevel(g, pick(opts));
+      else applyLevel(g, aiLevelOption(g, track, opts));
     }
   }
   function governExp(c, amount, merit) {
@@ -5506,11 +5527,19 @@ var GAME = (function () {
       }
     }
     // AI 自动补将
-    const idle = {}, seats = {};
-    for (const g of S.generals) if (availableIdle(g)) idle[g.f] = (idle[g.f] || 0) + 1;
-    for (const c of S.cities) if (c.f) seats[c.f] = (seats[c.f] || 0) + 1;
+    const idle = {}, seats = {}, civilIdle = {}, vacancies = {}, withoutChief = new Set();
+    for (const g of S.generals) if (availableIdle(g)) {
+      idle[g.f] = (idle[g.f] || 0) + 1;
+      if (g.zheng >= 60 && civil(g)) civilIdle[g.f] = true;
+    }
+    for (const c of S.cities) if (c.f) {
+      seats[c.f] = (seats[c.f] || 0) + 1;
+      if (c.governor == null) vacancies[c.f] = true;
+    }
+    for (const a of S.armies) if (a.frontier == null && a.gen == null) withoutChief.add(a.f);
     for (const f in S.factions) if (f !== S.player && f !== 'rebel' && fac(f).alive && (idle[f] || 0) < Math.ceil((seats[f] || 0) / 6) && Math.random() < 0.3 * E()) {
-      randomGeneral(f, Math.random() < 0.8 ? 'mil' : 'civil', 45 + Math.min(20, seats[f]));
+      const civilChance = vacancies[f] && !civilIdle[f] ? (withoutChief.has(f) ? .35 : .6) : .2;
+      randomGeneral(f, Math.random() < civilChance ? 'civil' : 'mil', 45 + Math.min(20, seats[f]));
     }
   }
 
