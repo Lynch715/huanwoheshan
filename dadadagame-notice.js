@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const campaign = {"gameId":"huanwoheshan","gameName":"还我河山","redeemUrl":"https://dadadagame.com/l/MGct9hYjOkKg","lockAt":1797181067960,"exportSlots":["hwhs_save_auto","hwhs_save_1","hwhs_save_2","hwhs_save_3","hwhs_save_4","hwhs_save_5"],"exportMode":"raw","exportGzipPrefix":"GZ1:"};
+  const campaign = {"gameId":"huanwoheshan","gameName":"还我河山","redeemUrl":"https://dadadagame.com/l/MGct9hYjOkKg","lockAt":1797181067960,"exportSlots":["hwhs_save_auto","hwhs_save_1","hwhs_save_2","hwhs_save_3","hwhs_save_4","hwhs_save_5"],"exportMode":"all","exportGzipPrefix":"GZ1:"};
   if (!campaign) return;
   const lockAt = new Date(campaign.lockAt).getTime();
   if (!Number.isFinite(lockAt) || !/^https:\/\/dadadagame\.com\/l\/[A-Za-z0-9_-]{12}$/.test(campaign.redeemUrl)) return;
@@ -95,7 +95,7 @@
         <div class="dock">
           <div class="actions">
             <a class="claim-link" id="legacy-claim-link" target="_blank" rel="noopener noreferrer">老玩家补领</a>
-            <button type="button" id="notice-save-export" aria-describedby="save-status">导出存档</button>
+            <button type="button" id="notice-save-export" aria-describedby="save-status">导出全部存档</button>
           </div>
           <p id="save-status" role="status" hidden></p>
           <footer>
@@ -222,7 +222,7 @@
   }
 
   function downloadSave(contents, extension) {
-    const file = new Blob([contents], { type: extension === 'json' ? 'application/json;charset=utf-8' : 'application/octet-stream' });
+    const file = contents instanceof Blob ? contents : new Blob([contents], { type: extension === 'json' ? 'application/json;charset=utf-8' : 'application/octet-stream' });
     const url = URL.createObjectURL(file);
     const link = document.createElement('a');
     link.href = url;
@@ -231,6 +231,89 @@
     link.click();
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 30_000);
+  }
+
+  // 一次只触发一次下载。ZIP 使用存储模式，每个栏位保留独立的明文 JSON。
+  function saveArchive(files) {
+    const encoder = new TextEncoder();
+    const table = Uint32Array.from({ length: 256 }, (_, n) => {
+      for (let bit = 0; bit < 8; bit++) n = (n >>> 1) ^ ((n & 1) ? 0xedb88320 : 0);
+      return n;
+    });
+    const now = new Date();
+    const time = (now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1);
+    const date = ((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate();
+    const entries = [], directory = [];
+    let offset = 0, directorySize = 0;
+    for (const { label, text } of files) {
+      const name = encoder.encode(`${campaign.gameName}-${label}.json`);
+      const bytes = encoder.encode(text);
+      let crc = 0xffffffff;
+      for (const byte of bytes) crc = (crc >>> 8) ^ table[(crc ^ byte) & 255];
+
+      const header = new DataView(new ArrayBuffer(30));
+      header.setUint32(0, 0x04034b50, true);
+      header.setUint16(4, 20, true);
+      header.setUint16(6, 0x800, true); // UTF-8 文件名
+      header.setUint16(10, time, true);
+      header.setUint16(12, date, true);
+      header.setUint32(14, ~crc, true);
+      header.setUint32(18, bytes.length, true);
+      header.setUint32(22, bytes.length, true);
+      header.setUint16(26, name.length, true);
+      entries.push(header, name, bytes);
+
+      const record = new DataView(new ArrayBuffer(46));
+      record.setUint32(0, 0x02014b50, true);
+      record.setUint16(4, 20, true);
+      new Uint8Array(record.buffer).set(new Uint8Array(header.buffer, 4), 6);
+      record.setUint32(42, offset, true);
+      directory.push(record, name);
+      directorySize += record.byteLength + name.length;
+      offset += header.byteLength + name.length + bytes.length;
+    }
+    const end = new DataView(new ArrayBuffer(22));
+    end.setUint32(0, 0x06054b50, true);
+    end.setUint16(8, files.length, true);
+    end.setUint16(10, files.length, true);
+    end.setUint32(12, directorySize, true);
+    end.setUint32(16, offset, true);
+    return new Blob([...entries, ...directory, end], { type: 'application/zip' });
+  }
+
+  async function unpackSave(raw) {
+    const prefix = campaign.exportGzipPrefix;
+    if (!prefix || typeof raw !== 'string' || !raw.startsWith(prefix)) return raw;
+    if (typeof DecompressionStream !== 'function') throw new Error('此浏览器无法解压存档，请用支持解压的浏览器在保留此存档的设备上重试。');
+    const bytes = Uint8Array.from(atob(raw.slice(prefix.length)), char => char.charCodeAt(0));
+    const decompressed = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+    return new Response(decompressed).text();
+  }
+
+  async function exportAllSlots(slots) {
+    const files = [], failed = [];
+    for (const slot of slots) {
+      const id = slot.key.slice('hwhs_save_'.length);
+      const label = id === 'auto' ? '自动存档' : '手动存档' + id;
+      try {
+        const raw = await readSlot(slot);
+        if (raw == null) continue;
+        const text = await unpackSave(raw);
+        const state = JSON.parse(text);
+        if (!state || typeof state !== 'object' || Array.isArray(state)) throw new Error();
+        files.push({ label, text });
+      } catch {
+        failed.push(label);
+      }
+    }
+    const warning = failed.length ? `${failed.join('、')}未能导出，请保留原浏览器数据。` : '';
+    if (!files.length) return warning || '这台设备还没有这款游戏的存档。';
+    if (files.length === 1) {
+      downloadSave(files[0].text, 'json');
+      return `已导出${files[0].label}，可在新站直接导入 JSON 文件。` + warning;
+    }
+    downloadSave(saveArchive(files), 'zip');
+    return `已导出 ${files.length} 份存档。请先解压 ZIP 文件，再到新站选择要导入的 JSON 文件。` + warning;
   }
 
   function findExportHook(path) {
@@ -275,6 +358,7 @@
       }
     }
     if (!slots.length) return '这款游戏未提供可在此处导出的本机存档。';
+    if (campaign.exportMode === 'all') return exportAllSlots(slots);
     const readable = await Promise.allSettled(slots.map(async slot => [slot.slot || slot.key, await readSlot(slot)]));
     const saved = readable.flatMap(result => result.status === 'fulfilled' && result.value[1] != null && result.value[1] !== '' ? [result.value] : []);
     if (!saved.length) {
@@ -298,12 +382,7 @@
           raw = { game: wrap.game, map: state[wrap.mapFrom], ver: state[wrap.versionFrom], [wrap.state]: state };
         }
       }
-      if (campaign.exportGzipPrefix && typeof raw === 'string' && raw.startsWith(campaign.exportGzipPrefix)) {
-        if (typeof DecompressionStream !== 'function') throw new Error('此浏览器无法解压存档，请用支持解压的浏览器在保留此存档的设备上重试。');
-        const bytes = Uint8Array.from(atob(raw.slice(campaign.exportGzipPrefix.length)), char => char.charCodeAt(0));
-        const decompressed = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
-        raw = await new Response(decompressed).text();
-      }
+      raw = await unpackSave(raw);
       if (campaign.exportEncodeHook) {
         const encode = findExportHook(campaign.exportEncodeHook);
         if (!encode) throw new Error('游戏的存档导出功能尚未就绪，请稍后再试。');
